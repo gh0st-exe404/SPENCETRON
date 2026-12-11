@@ -1,0 +1,771 @@
+# CYBERTRON — build contract
+
+Self-hosted AI bots that each own a live Linux desktop. Runs locally: a **Windows** host shows the
+GUI; one **Ubuntu 24.04 VM** (WSL2, Hyper-V, VMware, VirtualBox or Parallels) holds everything
+else. Every bot is a separate Linux account with its own XFCE desktop, Chrome and terminal. The
+user watches each desktop live, takes control when needed, chats with bots, feeds them markdown
+"brain" files, and points them at any OpenAI-compatible LLM endpoint (DeepSeek, a datacenter
+vLLM/TGI/Ollama, etc.). Look: Tron — dark grid, neon cyan + orange tracers.
+
+This file is the single source of truth for cross-component interfaces. If you need to deviate,
+keep the interface and note the deviation at the bottom under "Deviations".
+
+## 0. Ground rules
+
+- Ubuntu 24.04, Python 3.12, **apt packages only, no pip, no node, no build step**.
+  Python deps: `python3-aiohttp` (3.9, HTTP+WS server and client). Stdlib for everything else
+  (sqlite3, asyncio, hashlib/scrypt, secrets, json).
+- Works on amd64 and arm64.
+- Web UI: vanilla ES modules, no framework, no bundler, no CDN. CSP `default-src 'self'`, so
+  **no inline scripts or inline style attributes** (set styles through classes or CSSOM in JS).
+- Code is installed at `/opt/cybertron` (root-owned, world-readable). Layout == repo layout.
+- Repo layout:
+
+```
+SPEC.md  README.md
+common/cybertron_common/   toolspecs.py (bot tool schemas), paths.py (constants below)
+server/cybertron/          control server package  (python3 -m cybertron)
+botd/cybertron_botd/       per-bot tool daemon      (python3 -m cybertron_botd)
+web/                      index.html login.html css/tron.css js/*.js
+vm/                       provision.sh gridctl legacy-migrate systemd/*.service session/* nft/*
+windows/                  Install-Cybertron.ps1 Start-Cybertron.ps1 README.md
+scripts/                  mock_llm.py dev-parallels.sh
+tests/                    pytest (stdlib unittest style is fine; run with python3 -m pytest)
+```
+
+`PYTHONPATH=/opt/cybertron/common:/opt/cybertron/server:/opt/cybertron/botd`.
+
+## 1. Machine layout (constants live in `cybertron_common/paths.py`)
+
+| Thing | Value |
+|---|---|
+| Service user / group | `cybertron` / `cybertron` (runs the control server; NOT root) |
+| Bot Linux user | `bot-<slug>`, home `/home/bot-<slug>`, primary group `bot-<slug>`, also in `ngbots` |
+| slug | `^[a-z][a-z0-9-]{0,23}$`, unique, derived from bot name |
+| Data dir | `/var/lib/cybertron` (0750 cybertron) — `grid.db`, `brain/shared/*.md`, `bots/<slug>/brain/*.md` |
+| Config | `/etc/cybertron/cybertron.env` (`CYBERTRON_BIND=` `127.0.0.1` under WSL, `0.0.0.0` on any other VM; `CYBERTRON_PORT=7717`, `CYBERTRON_DATA=...`, `CYBERTRON_AUTH=none`, `CYBERTRON_ALLOW_FROM=<ips/cidrs>`; see §4.1) |
+| Setup token | `/etc/cybertron/setup-token` (0640 root:cybertron) — only with `CYBERTRON_AUTH=password`: needed once to set the admin password. Not created otherwise. |
+| Per-bot config | `/etc/cybertron/bots/<slug>.conf` (0644): `DISPLAY_NUM=`, `CDP_PORT=`, `GEOMETRY=1440x900` |
+| Per-bot secrets env | `/etc/cybertron/bots/<slug>.env` (0640 root:bot-<slug>): `KEY=value` lines for resources |
+| Per-bot run dir | `/run/cybertron/<slug>/` (2770 bot-<slug>:cybertron) |
+| VNC socket | `/run/cybertron/<slug>/vnc.sock` (0660) — Xtigervnc `-rfbunixpath`, no TCP listener, SecurityTypes None |
+| botd socket | `/run/cybertron/<slug>/botd.sock` (0660) |
+| Display | `:<DISPLAY_NUM>` — allocated by the server from 10 upward; `CDP_PORT = 9300 + DISPLAY_NUM` |
+| Bot state dir | `~/.cybertron/` — `terminal.log` (shell transcript), `chrome-profile/`, `inbox/` (user uploads) |
+| systemd units | `cybertron.service`, `cybertron-desktop@<slug>.service`, `cybertron-botd@<slug>.service`, `cybertron-firewall.service` |
+| Server port | 7717 |
+
+The LLM API key never leaves the server process: bots (which have a shell) cannot read it. The
+LLM loop runs in the server; `botd` only executes tools as the bot's user.
+
+## 2. gridctl (root helper) — `vm/gridctl`, installed `/opt/cybertron/vm/gridctl`
+
+Bash or Python, root-only, invoked by the server as `sudo -n /opt/cybertron/vm/gridctl <cmd> ...`
+(sudoers rule: `cybertron ALL=(root) NOPASSWD: /opt/cybertron/vm/gridctl`). Validates every
+argument strictly (slug regex, integers) — it is the privilege boundary. Exit 0 on success and
+print one JSON object on stdout; non-zero and `{"error": "..."}` on failure.
+
+| Command | Effect |
+|---|---|
+| `bot-create <slug> <display_num>` | create user/group/home, `.conf`, empty `.env`, run dir, XFCE defaults (Tron wallpaper/theme, panel, desktop launchers for Chrome + Terminal), enable+start desktop and botd units, firewall-sync. Idempotent. |
+| `bot-delete <slug>` | stop+disable units, kill the user's processes, `userdel -r`, remove conf/env/run dir, firewall-sync |
+| `desktop-start|desktop-stop|desktop-restart <slug>` | start/stop/restart both units (desktop then botd) |
+| `bot-status <slug>` | `{"desktop":"active|inactive|failed|activating","botd":"...","display":N}` |
+| `bot-env <slug>` | replace `<slug>.env` with stdin (validated `^[A-Z_][A-Z0-9_]*=.*$` lines), restart botd |
+| `bot-sudo <slug> on|off` | add/remove `/etc/sudoers.d/cybertron-bot-<slug>` (NOPASSWD ALL) |
+| `bot-internet <slug> on|off` | record in conf (`INTERNET=on|off`), firewall-sync |
+| `firewall-sync` | rebuild nft table `inet cybertron` from all `.conf` files: (a) each `CDP_PORT` on loopback reachable only by that bot's uid; (b) bots with `INTERNET=off` may only reach loopback; (c) bot uids may not connect to other bots' anything on loopback except port 7717 is NOT needed by bots either — block it for `ngbots`; (d) the UI port restriction of §4.1 (chain `input`), from `cybertron.env`. |
+| `access` | read-only: `{"auth","bind","port","restricted":bool,"allow_from":[..],"invalid":[..],"summary":str}` — who may reach the UI port (§4.1) |
+| `allow-from-check <list>` | read-only: validate a `CYBERTRON_ALLOW_FROM` value strictly → `{"allow_from":"a,b","entries":[..]}`, exit 2 on an invalid entry |
+| `list` | `{"bots":[{"slug":..,"display":..,"desktop":..,"botd":..}]}` |
+
+Desktop unit (`cybertron-desktop@.service`, `User=bot-%i`, `PAMName=login`): runs
+`/opt/cybertron/vm/session/desktop-session.sh %i` which starts
+`Xtigervnc :N -geometry $GEOMETRY -depth 24 -SecurityTypes None -rfbunixpath .../vnc.sock -rfbunixmode 0660 -rfbport -1`
+(verify the flag that disables the TCP listener on the real machine) then
+`dbus-run-session -- startxfce4`. XFCE autostarts a terminal window titled "BOT TERMINAL" running
+`tail -n 200 -F ~/.cybertron/terminal.log`, so the user sees every shell command the bot runs.
+botd unit (`cybertron-botd@.service`, `User=bot-%i`, `After=`/`BindsTo=` the desktop unit,
+`EnvironmentFile=` both conf and env, `Environment=DISPLAY=:N` via a wrapper): runs
+`python3 -m cybertron_botd --slug %i`.
+
+Browser binary: amd64 → `google-chrome-stable` (official Google apt repo); arm64 → `chromium`
+from `ppa:xtradeb/apps` (real deb, not snap). provision writes the chosen path to
+`/etc/cybertron/browser` (single line); botd reads it.
+
+## 3. botd — `python3 -m cybertron_botd --slug <slug>`
+
+aiohttp server on the unix socket. JSON in/out.
+
+- `GET /v1/health` → `{"ok":true,"slug":..,"display":":N","browser":"up|down"}`
+- `POST /v1/tool` `{"call_id":str,"name":str,"args":{}}` →
+  `{"ok":bool,"text":str,"images":[{"mime":"image/png","b64":str}],"meta":{}}`.
+  `ok:false` puts the error in `text`. Never raises to the wire. `text` is capped at ~16 000
+  chars (keep head+tail, mark the cut).
+- `POST /v1/cancel` `{"call_id":str}` → kills the process group of a running shell call.
+- `GET /v1/screenshot?max_width=640&format=jpeg` → image bytes (used for thumbnails).
+- `GET /v1/files?path=` → `{"path":..,"entries":[{"name","type":"file|dir","size","mtime"}]}`;
+  `GET /v1/file?path=` → bytes; `PUT /v1/file?path=` body bytes (default dir `~/.cybertron/inbox`).
+
+- stdio MCP servers (`cybertron_botd/mcp.py`; see Deviations "MCP servers and shared resources").
+  botd only starts the processes (as the bot's user) and shuttles JSON-RPC lines; the protocol
+  lives in the control server.
+  - `POST /v1/mcp/start` `{"id":str,"command":str,"args":[str],"env":{K:V},"cwd":str}` →
+    `{"ok":true,"id","pid","started":bool}` (idempotent while the same command line is alive;
+    restarts a dead or changed one). No shell: `command` is looked up on PATH (plus `~/.local/bin`,
+    `~/bin`), `cwd` is confined to the home. 400 `{"error"}` for a bad body or unknown command,
+    409 when 8 servers already run.
+  - `POST /v1/mcp/request` `{"id","send":[message],"wait_id":id|null,"timeout":seconds}` writes
+    the messages (one JSON line each) and waits for the response with that id →
+    `{"ok":true,"response":message|null,"messages":[other server messages],"timeout"?:true}`. It
+    returns early with `response:null` when the server sent requests/notifications of its own;
+    the caller answers them in the next call with the same `wait_id`. A dead server is HTTP 200
+    `{"ok":false,"dead":true,"delivered":bool,"error","stderr","exit_code"}`.
+  - `POST /v1/mcp/stop` `{"id"?}` → `{"ok":true,"stopped":n}` (no id: all).
+    `GET /v1/mcp/status` → `{"ok":true,"max":8,"servers":[{"id","command","pid","alive","exit_code","started_at","error","stderr"}]}`.
+  - Limits: 8 servers per bot, 8 MiB per line (a longer one kills the server), stderr and
+    non-JSON stdout kept in a 60-line ring buffer for error messages, process group SIGTERM
+    then SIGKILL on stop and when botd exits.
+
+Tool schemas (OpenAI function format) live in `cybertron_common/toolspecs.py` as
+`BOT_TOOLS: list[dict]` plus `TOOL_CLASS: dict[name, "read"|"write"|"screen"]` and
+`SCREEN_TOOLS: set` (tools that act on the screen: every `browser_*` and `desktop_*`).
+Implement exactly these:
+
+| Tool | Args | Notes |
+|---|---|---|
+| `shell_exec` | `command`, `timeout_s`=120 (max 1800), `cwd`? | `bash -lc`; persistent cwd across calls; merged stdout+stderr; returns `exit code`, output; appends `$ command` + output to `terminal.log`; env includes `<slug>.env` |
+| `shell_background` | `command` | detached; returns `job_id` |
+| `shell_job` | `job_id`, `action`=`read|kill` | tail of job output / kill |
+| `file_read` | `path`, `offset`?, `limit`? | text with line numbers; refuses binaries > 1 MB |
+| `file_write` | `path`, `content` | creates parents |
+| `file_edit` | `path`, `old`, `new`, `replace_all`? | exact-match replace; error if 0 or (>1 and not replace_all) |
+| `file_list` | `path`? | |
+| `browser_navigate` | `url` | launches the browser on the bot's desktop if needed (visible, maximized, `--remote-debugging-port=$CDP_PORT --remote-debugging-address=127.0.0.1 --user-data-dir=~/.cybertron/chrome-profile --no-first-run --no-default-browser-check`); returns a snapshot |
+| `browser_snapshot` | — | url, title, tab list, numbered interactive elements `[12] button "Sign in"`, then visible page text (truncated). Refs are valid until the next navigation/snapshot. |
+| `browser_click` | `ref` | real mouse events via CDP `Input.dispatchMouseEvent` at the element centre (scroll into view first); returns a fresh snapshot |
+| `browser_type` | `ref`, `text`, `submit`? | focus, select-all, `Input.insertText`, optional Enter; fresh snapshot |
+| `browser_press` | `key` | e.g. `Enter`, `Escape`, `Control+a` |
+| `browser_scroll` | `direction`=`down|up`, `amount`? | |
+| `browser_back` | — | |
+| `browser_tabs` | `action`=`list|new|select|close`, `index`?, `url`? | |
+| `browser_eval` | `js` | `Runtime.evaluate`, returns JSON result |
+| `browser_wait` | `seconds`? `text`? | wait for time or for text to appear (max 30 s) |
+| `desktop_screenshot` | — | PNG in `images` + text list of open windows (`wmctrl -l`) |
+| `desktop_click` | `x`,`y`,`button`=`left`,`double`? | xdotool |
+| `desktop_type` | `text` | xdotool type |
+| `desktop_key` | `keys` | xdotool key, e.g. `ctrl+l` |
+| `desktop_launch` | `command` | start a GUI app detached on the bot's display |
+| `desktop_windows` | `action`=`list|activate|close`, `id`? | wmctrl |
+
+CDP is spoken directly over aiohttp websockets (no Playwright/Selenium).
+
+## 4. Control server — `python3 -m cybertron`
+
+aiohttp, single process, asyncio. SQLite at `$CYBERTRON_DATA/grid.db` (WAL). Serves `web/` at `/`
+and noVNC ES modules from `/usr/share/novnc/` at `/novnc/` (apt `novnc`).
+
+### 4.1 Auth
+
+Setting `CYBERTRON_AUTH` (env / `cybertron.env`): `none` — the **default**, also when unset — or
+`password`. Any other value is a startup error.
+
+**`none`: there is no login.** The machine the UI runs on is already protected by its owner's own
+sign-in, so the UI opens straight into the grid, on first run and ever after.
+
+- Every request is the admin. No cookie is set or read, no session key or ticket is required
+  (`POST /api/ticket` still issues one and `?ticket=` is ignored, so clients need no special
+  case). Audit actor stays `user`.
+- `GET /api/auth` → `{"setup_required":false,"authenticated":true,"auth":"none"}`.
+- `POST /api/login|setup|password|logout` → `409` (`Login is disabled ...`).
+- `/` always serves `index.html`. No setup token is read or generated.
+- What replaces the password is **where the UI can be reached from**:
+  - bind address loopback (`CYBERTRON_BIND=127.0.0.1`, what `provision.sh` writes under WSL;
+    Windows reaches it through WSL localhost forwarding): nothing else to enforce;
+  - any other bind address (`0.0.0.0` on every other VM): only loopback and the sources in
+    `CYBERTRON_ALLOW_FROM` (comma separated IPs / CIDRs, strictly validated with `ipaddress`:
+    an invalid entry allows nothing) may connect to the server port. Enforced twice:
+    `gridctl firewall-sync` puts `iifname "lo" tcp dport P accept`, `ip saddr {..} tcp dport P
+    accept`, `ip6 saddr {..} tcp dport P accept`, `tcp dport P drop comment "ui <digest>"` into
+    chain `input` of table `inet cybertron` (`firewall-check` reloads when the digest of port +
+    list no longer matches), and the server refuses other peers itself with `403` plain text
+    (first middleware, every path). IPv6: `::1` only unless listed. Bots stay blocked from the
+    port by the `skuid` rules in chain `output`: `fib daddr type local tcp dport P` (every
+    address of this machine) and, because a port forward on the host hands a connection back
+    with the host's (allowed) address as its source, `tcp dport P ... comment "ui-port any"`
+    (that port number on any address). Both are required by `firewall-check`. These kernel
+    rules are the ONLY thing that keeps a bot off the UI: the server cannot tell a bot's
+    loopback connection from the admin's. Not covered: a host-side forward listening on a
+    different port number (README, Security model).
+  - a server bound to `127.0.0.1` also listens on `[::1]` (when IPv6 loopback exists and the
+    port is free there; otherwise it logs an error and stays on IPv4), so that no other local
+    program can answer `http://localhost:P`.
+  - `provision.sh` writes `CYBERTRON_ALLOW_FROM` once, when the line does not exist yet: the SSH
+    client it is run from (`SSH_CONNECTION`/`SSH_CLIENT`, also looked up in the environment of
+    its parent processes because `sudo` drops them; `--allow-from-default <list>` overrides the
+    detection), otherwise the directly connected RFC1918 IPv4 subnets (`ip -4 route show scope
+    link`). An existing line is only replaced by `--allow-from <list>`. `--auth none|password`
+    sets the mode (kept on re-runs; an env file without `CYBERTRON_AUTH` gets `none`, and under
+    WSL its bind address becomes `127.0.0.1`). The end of the run prints `UI reachable from: ...`.
+- These checks are the only browser-side protection and apply in **both** modes:
+  - `Host` allow-list on every path (`421`), see Deviations;
+  - every `/api/*` request, `GET`s, the SSE stream and the VNC WebSocket included: an `Origin`
+    header, when present, must match `Host`, and a `Sec-Fetch-Site` header, when present, must be
+    `same-origin` or `none` (`403` otherwise). The VNC WebSocket requires `Origin`; more than
+    one `Origin` header is refused. A request with no `Origin` at all is accepted elsewhere on
+    purpose (curl, scripts, same-origin `GET`s): a foreign page cannot send a mutating request
+    without one, because the mandatory `X-Cybertron` header forces a CORS preflight (never
+    answered: the server sends no `Access-Control-*` header) and CORS requests always carry
+    `Origin`. `GET`/`HEAD` routes never change state (a foreign `<img>` can send those without
+    `Origin` to a plain-http address); responses carry `Cross-Origin-Resource-Policy:
+    same-origin` and `nosniff`, so they cannot be embedded or read either;
+  - every mutating request must carry header `X-Cybertron: 1` (`403` otherwise).
+- `GET /api/state` additionally returns the non-secret `"auth"`, `"bind"`, `"allow_from":[..]`.
+
+**`password`: opt-in** (for people who open the UI to a LAN; `provision.sh --auth password`).
+
+- First run: no admin password. `POST /api/setup {"token","password"}` (token = setup-token
+  file content) sets it (scrypt). After that setup returns 409.
+- `POST /api/login {"password"}` → cookie `ng_session` (HttpOnly, SameSite=Strict, 30 days,
+  random 32 bytes, stored hashed). `POST /api/logout`.
+- Every other `/api/*` route needs the cookie (401 JSON otherwise), plus the session key / ticket
+  described under Deviations. `/api/login` and `/api/setup` do not need `X-Cybertron: 1`.
+- Login rate limit: 5 failures / minute / IP → 429.
+- `GET /api/auth` (no auth needed) → `{"setup_required":bool,"authenticated":bool,"auth":"password"}`.
+- Unauthenticated requests for `/` get `login.html`.
+- `CYBERTRON_ALLOW_FROM` only restricts when it is set (unset = any address that can reach the
+  bind address).
+
+### 4.2 Objects
+
+```jsonc
+// Provider (api_key is write-only)
+{"id":1,"name":"DeepSeek","protocol":"openai|anthropic",   // wire protocol, default "openai"
+ "base_url":"https://api.deepseek.com/v1","model":"deepseek-chat",
+ "has_key":true,"headers":{},"verify_tls":true,"vision":false,"context_tokens":64000,
+ "max_output_tokens":8192,"temperature":null,"extra_body":{},"is_default":true}
+
+// Bot
+{"id":1,"slug":"scout","name":"Scout","role":"Research analyst","color":"cyan|orange|green|magenta|yellow|red",
+ "provider_id":1,"model":null,                    // null = provider default
+ "approval_mode":"auto|ask",                      // ask = confirm write/screen tools
+ "allowed_tools":["shell_exec"],                  // "always allow" list used in ask mode
+ "allow_sudo":false,"allow_internet":true,"max_steps":80,
+ "status":"offline|starting|idle|working|waiting_user|waiting_approval|paused|error",
+ "status_detail":"",                              // e.g. current tool, or error text
+ "desktop":"running|stopped|starting|failed","display":10,
+ "control":"bot|user","paused":false,
+ "last_message":"preview text","last_activity_at":"ISO","created_at":"ISO"}
+
+// Message (UI timeline entry; ids ascend)
+{"id":12,"bot_id":1,"run_id":5,"role":"user|assistant|tool|system",
+ "kind":"text|tool_call|notice|question|error",
+ "content":"markdown text","reasoning":"model thinking text or ''",
+ "tool":{"call_id":"..","name":"shell_exec","args":{...},
+         "status":"awaiting_approval|running|ok|error|denied|cancelled",
+         "result":"truncated result text","has_image":true,"approval_id":3},   // only kind=tool_call
+ "source":"user|routine|system","streaming":false,"created_at":"ISO"}
+
+// Approval
+{"id":3,"bot_id":1,"message_id":12,"tool":"shell_exec","args":{...},"status":"pending|approved|denied|expired","created_at":"ISO"}
+
+// Brain file
+{"name":"IDENTITY.md","size":1200,"mode":"always|reference","enabled":true,"scope":"bot|shared","updated_at":"ISO","writable_by_bot":false}
+
+// Resource (per bot, or shared with every bot)
+{"id":1,"name":"Build NAS","kind":"url|ssh|smb|api|database|note|mcp","location":"smb://nas/builds",
+ "notes":"how/when to use it","env":{"NAS_USER":"..."},  // env values are returned as "" with env_keys list
+ "env_keys":["NAS_USER"],"scope":"bot|shared",
+ "mcp":McpConfig}                                         // only when kind == "mcp"
+
+// McpConfig (the "mcp" object of a Resource of kind "mcp")
+{"transport":"http|stdio","enabled":true,"timeout_seconds":60,   // 5..600, per request
+ "disabled_tools":["tool name as the server calls it"],
+ // transport "http" (Streamable HTTP; the control server connects):
+ "url":"https://mcp.example.com/mcp",                    // http/https only, no user:password@, no #fragment
+ "headers":{"Authorization":""},"header_keys":["Authorization"],   // values are write-only, like env
+ "verify_tls":true,
+ // transport "stdio" (runs as the bot's Linux user):
+ "command":"npx","args":["-y","@scope/server"],          // one argument per item, no shell
+ "env":{"API_TOKEN":""},"env_keys":["API_TOKEN"],        // only for this process; write-only
+ "cwd":"projects/tools",                                 // optional, relative to the bot's home (or ~/...)
+ // read-only, ignored on PUT:
+ "status":"ok|error|untested","last_error":"","fetched_at":"ISO|null",
+ "server":{"name","version","protocol"}|null,
+ "tools":[{"name","description","enabled":bool,"exposed_as":"mcp__<slug>__<tool>","note"?}],
+ "tool_count":5,"dropped_tools":0,"slug":"server_slug",
+ "state_bot_id":1|null}                                  // stdio only: the bot whose instance the state above describes
+
+// Routine
+{"id":1,"bot_id":1,"name":"Morning scan","schedule":"0 9 * * 1-5" | "every 30m","prompt":"..",
+ "enabled":true,"last_run_at":"ISO|null","next_run_at":"ISO|null","last_status":"ok|error|null"}
+```
+
+### 4.3 HTTP API (all JSON; errors are `{"error":"message"}` with a 4xx/5xx status)
+
+```
+GET  /api/auth | POST /api/setup | POST /api/login | POST /api/logout
+GET  /api/state                         → {"version","kill":bool,"bots":[Bot],"providers":[Provider],"pending_approvals":[Approval],"browser":"chrome|chromium","hostname"}
+POST /api/kill {"on":bool}              → kill switch: stops every run, refuses new ones while on
+
+GET/POST /api/providers                 PUT/DELETE /api/providers/{id}
+POST /api/providers/{id}/test           → {"ok":bool,"detail":"reply text or error","latency_ms":int,"tools_ok":bool}
+GET  /api/providers/{id}/models         → {"models":["..."]}   (GET {base_url}/models; [] on failure)
+
+GET/POST /api/bots                      POST body: {"name","role","color","provider_id","model","approval_mode","identity"?,"brain_review"?: bool}
+GET/PUT/DELETE /api/bots/{id}           PUT accepts any of the editable Bot fields (incl. allow_sudo, allow_internet → gridctl)
+POST /api/bots/{id}/desktop {"action":"start|stop|restart"}
+POST /api/bots/{id}/control {"holder":"user|bot"}
+GET  /api/bots/{id}/vnc                 WebSocket (binary) ↔ vnc.sock, raw RFB byte proxy; cookie auth
+GET  /api/bots/{id}/screenshot          JPEG thumbnail (proxied from botd, cached ≥2 s); 503 if desktop down
+
+GET  /api/bots/{id}/messages?before=<id>&limit=100   → {"messages":[Message] ascending,"has_more":bool}
+POST /api/bots/{id}/messages {"text"}   → {"message":Message}; starts a run, or is delivered to the
+                                          running run at its next step (steering). Answers a pending question.
+POST /api/bots/{id}/stop                stop current run (cancel LLM stream + running tool)
+POST /api/bots/{id}/pause | /resume     paused bots finish nothing new until resumed
+POST /api/bots/{id}/reset               new conversation (history cleared, brain kept)
+GET  /api/bots/{id}/messages/{mid}/image  PNG of a screenshot tool result
+
+GET  /api/approvals                     → {"approvals":[Approval pending]}
+POST /api/approvals/{id} {"decision":"approve|deny","always":bool}
+
+GET  /api/bots/{id}/brain               → {"files":[BrainFile (bot + shared)],"always_chars":int,"budget_chars":48000}
+GET  /api/bots/{id}/brain/{name}        → {"name","content","mode","enabled"}
+PUT  /api/bots/{id}/brain/{name} {"content"?, "mode"?, "enabled"?}   (create or update; name ^[A-Za-z0-9._ -]{1,80}\.md$)
+DELETE /api/bots/{id}/brain/{name}
+GET/PUT/DELETE /api/brain/shared[/{name}]   same shapes; shared files apply to every bot
+POST /api/bots/{id}/brain/import?filename=<name>.zip   raw zip body (application/zip, ≤ 50 MB) → {"archive","imported":[{"name","source","chars"}],
+POST /api/brain/shared/import?filename=<name>.zip        "skipped":[{"source","reason"}],"delivered":bool}; 400 = refused archive, 413 = too large
+POST /api/bots/{id}/brain/review        start the brain structure review run now → {"ok":true,"message":Message}; 409 if busy or kill switch on
+
+GET/PUT /api/bots/{id}/resources        PUT {"resources":[Resource]} replaces the bot's list (env "" = keep existing value)
+                                        → {"resources":[own],"shared":[shared, read-only here]}
+GET/PUT /api/resources/shared           same, for the resources shared with every bot → {"resources":[..],"warnings"?:[str]}
+POST /api/bots/{id}/resources/{rid}/mcp/test            connect to an MCP server (own or shared) as that bot, list its tools, cache them
+POST /api/resources/shared/{rid}/mcp/test[?bot=<id>]    same for a shared one; ?bot is required for transport "stdio"
+                                        → {"ok":bool,"server":{"name","version","protocol"}|null,"tools":[..],"error":str|null,"resource":Resource}
+GET/POST /api/bots/{id}/routines        PUT/DELETE /api/routines/{id}     POST /api/routines/{id}/run
+GET  /api/bots/{id}/files?path=         GET /api/bots/{id}/file?path=     PUT /api/bots/{id}/file?path= (upload, raw body, ≤ 200 MB)
+GET  /api/audit?limit=200               → {"entries":[{"id","at","actor":"user|bot:<slug>|system","action","detail"}]}
+GET  /api/events                        SSE, see 4.4
+```
+
+### 4.4 SSE `/api/events`
+
+`event: <type>` / `data: <json>`; heartbeat comment every 15 s. Types:
+
+| type | data |
+|---|---|
+| `bot.updated` | `{"bot":Bot}` |
+| `bot.deleted` | `{"id":int}` |
+| `message.created` | `{"message":Message}` |
+| `message.delta` | `{"bot_id","message_id","field":"content|reasoning","text":"appended chunk"}` |
+| `message.updated` | `{"message":Message}` (also sent when streaming ends, tool status changes) |
+| `approval.created` / `approval.resolved` | `{"approval":Approval}` |
+| `grid.updated` | `{"kill":bool}` |
+| `providers.updated` | `{}` |
+| `brain.updated` | `{"bot_id":int|null}` |
+| `resources.updated` | `{"bot_id":int|null}` (null: the shared list; also sent when an MCP server's cached tool list or error changes) |
+
+### 4.5 Database schema (owner: `server/cybertron/db.py`; everyone uses it as written)
+
+`db.py` exposes `Database(path)` with `q(sql, params=()) -> list[dict]`, `one(sql, params=()) -> dict|None`,
+`x(sql, params=()) -> int` (lastrowid/rowcount), `tx()` context manager, and creates this schema:
+
+```sql
+settings(key TEXT PRIMARY KEY, value TEXT);                 -- admin_pw, kill, schema_version
+sessions(token_hash TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT);
+providers(id INTEGER PRIMARY KEY, name TEXT, base_url TEXT, api_key TEXT, model TEXT, headers TEXT,
+          verify_tls INTEGER, vision INTEGER, context_tokens INTEGER, max_output_tokens INTEGER,
+          temperature REAL, extra_body TEXT, is_default INTEGER, protocol TEXT DEFAULT 'openai');
+bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, role TEXT, color TEXT, provider_id INTEGER,
+     model TEXT, approval_mode TEXT, allowed_tools TEXT, allow_sudo INTEGER, allow_internet INTEGER,
+     max_steps INTEGER, display INTEGER UNIQUE, paused INTEGER, created_at TEXT, last_activity_at TEXT,
+     brain_review TEXT DEFAULT 'off');                      -- first-start brain review: off | pending | done
+messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, role TEXT, kind TEXT, content TEXT,
+         reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);
+history(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, msg TEXT, created_at TEXT);  -- LLM-format message JSON, in order
+runs(id INTEGER PRIMARY KEY, bot_id INTEGER, source TEXT, status TEXT, steps INTEGER, started_at TEXT,
+     ended_at TEXT, error TEXT, prompt_tokens INTEGER, completion_tokens INTEGER);
+approvals(id INTEGER PRIMARY KEY, bot_id INTEGER, message_id INTEGER, tool TEXT, args TEXT, status TEXT, created_at TEXT);
+brain_meta(bot_id INTEGER, name TEXT, mode TEXT, enabled INTEGER, PRIMARY KEY(bot_id, name));  -- bot_id 0 = shared
+resources(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, kind TEXT, location TEXT, notes TEXT, env TEXT,
+          mcp TEXT, mcp_state TEXT);  -- bot_id 0 = shared; mcp = McpConfig incl. secrets (JSON), mcp_state = tool cache (JSON)
+routines(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, schedule TEXT, prompt TEXT, enabled INTEGER,
+         last_run_at TEXT, next_run_at TEXT, last_status TEXT);
+audit(id INTEGER PRIMARY KEY, at TEXT, actor TEXT, action TEXT, detail TEXT);
+```
+
+JSON columns: `headers`, `extra_body`, `allowed_tools`, `tool`, `msg`, `args`, `env`.
+
+### 4.6 Internal split of the server (two builders work in parallel on these)
+
+**Foundation** (`app.py`, `__main__.py`, `db.py`, `auth.py`, `events.py`, `api_*.py`, `bots.py`,
+`brain.py`, `gridctl.py`, `botd_client.py`, `vnc.py`, `audit.py`, `serialize.py`):
+
+```python
+class Ctx:                      # app["ctx"]; built in app.py
+    db: Database
+    events: EventBus            # events.publish(type: str, data: dict)
+    brain: BrainStore           # list(bot_id) / read(bot_id, name) / write(bot_id, name, content, by_bot=False) / shared variants
+    botd: BotdClient            # await call_tool(slug, call_id, name, args, timeout) -> dict ; await cancel(slug, call_id) ; await health(slug) ; await screenshot(slug, max_width)
+    gridctl: Gridctl            # await run("bot-create", slug, str(display)) -> dict
+    bots: BotService            # get(bot_id) -> Bot dict (serialized, incl. live status); publish(bot_id) emits bot.updated
+    runtime: "Runtime"          # set by app.py after constructing Runtime(ctx)
+    audit: Audit                # audit.log(actor, action, detail)
+    data_dir: pathlib.Path
+serialize.message(row) -> Message dict ; serialize.approval(row) ; serialize.provider(row)
+```
+
+`BotService` asks `ctx.runtime.status(bot_id)` for the live part of a Bot
+(`status`, `status_detail`, `control`) and gridctl/botd health for `desktop`.
+
+**Runtime** (`runtime.py`, `llm.py`, `prompt.py`, `tools_server.py`, `scheduler.py`, `compact.py`):
+
+```python
+class Runtime:
+    def __init__(self, ctx): ...
+    async def start(self): ...                 # resume scheduler; mark interrupted runs
+    async def close(self): ...
+    def status(self, bot_id) -> dict           # {"status","status_detail","control"}
+    async def submit(self, bot_id, text, source="user") -> dict   # returns the created Message row (serialized)
+    async def stop(self, bot_id): ...
+    async def set_paused(self, bot_id, paused: bool): ...
+    async def set_control(self, bot_id, holder: str): ...   # "user"|"bot"
+    async def resolve_approval(self, approval_id, decision, always=False): ...
+    async def reset(self, bot_id): ...
+    async def set_kill(self, on: bool): ...
+    async def bot_deleted(self, bot_id): ...
+    async def test_provider(self, provider_row) -> dict      # for POST /api/providers/{id}/test
+    async def list_models(self, provider_row) -> list[str]
+    async def run_routine(self, routine_id): ...
+```
+
+Runtime writes `messages`, `history`, `runs`, `approvals` rows itself and publishes the SSE events
+for them. Foundation routes only call the methods above for anything run-related.
+
+### 4.7 Agent loop behaviour (Runtime)
+
+- One run at a time per bot; user messages while running are queued and injected before the next
+  LLM call (steering). Different bots run concurrently.
+- Request: OpenAI Chat Completions, `POST {base_url}/chat/completions`, `stream:true`,
+  `stream_options:{"include_usage":true}`, `tools` = BOT_TOOLS + server tools, merged with
+  provider `extra_body`. `Authorization: Bearer <key>` only when a key is set. Honour `verify_tls`.
+  Retries with backoff on 429/5xx/connection errors (3 tries). Tolerate providers that send
+  tool-call arguments in one chunk or many, omit `usage`, or return non-streaming JSON.
+  A provider with `protocol: "anthropic"` is reached through the native Messages API instead
+  (`llm_anthropic.py`; Deviations "Provider protocols"); everything above the client is the same.
+- **DeepSeek/“reasoning” models**: collect `delta.reasoning_content` (also `delta.reasoning`)
+  into `Message.reasoning`. Within one run, send `reasoning_content` back on assistant messages
+  that carry `tool_calls`; strip it from earlier runs. Strip `<think>…</think>` blocks from
+  content into reasoning for models that inline them.
+- Server tools: `brain_read{name}`, `brain_search{query}`, `memory_write{content, mode:"append|replace"}`
+  (writes the bot's `MEMORY.md`, cap 24 000 chars), `ask_user{question}` (status `waiting_user`,
+  resumes when the user sends the next message — which becomes the tool result),
+  `request_human{reason}` (asks the user to take control of the desktop, e.g. to sign in or solve
+  a CAPTCHA; resumes when control returns to the bot).
+- System prompt (`prompt.py`): base operating rules; bot name/role; environment facts (Ubuntu
+  24.04, user, home, display size, browser, sudo yes/no, internet yes/no, date); how to use
+  browser snapshot refs; brain files with mode `always` in full (shared first, then bot,
+  `IDENTITY.md` first, `MEMORY.md` last), then an index of `reference` files (name, size, first
+  heading) to open with `brain_read`; resources (name, kind, location, notes, env var NAMES only).
+  Budget: `always` content beyond 48 000 chars is demoted to reference for that run.
+- Screen control: while `control == "user"`, every tool in `SCREEN_TOOLS` is refused with
+  "A human has control of the desktop…"; shell/file tools still work. When control returns the
+  next screen tool result is prefixed with "Note: a human just used the desktop; re-inspect it".
+- Approvals (`approval_mode == "ask"`): tools with `TOOL_CLASS` `write` or `screen` (except
+  `browser_snapshot`, `browser_wait`, `desktop_screenshot`, `browser_scroll`, `desktop_windows` list)
+  need approval unless in `allowed_tools`; create Approval, status `waiting_approval`, wait (no
+  timeout while the UI is the only client; expire after 24 h). `always:true` adds the tool to the
+  bot's `allowed_tools`. Deny → tool result "Denied by the user." and the run continues.
+- Vision: if provider `vision`, a tool result with images is followed by a `user` message holding
+  the image (`image_url` data URI); keep only the 3 most recent images in the request. Otherwise
+  images are dropped from the LLM request (still stored for the UI).
+- Context: estimate tokens as chars/3.5. When history exceeds 75 % of `context_tokens`, replace
+  the oldest turns with an LLM-written summary (`compact.py`); old tool results are clipped to
+  2 000 chars first. Never split an assistant tool_calls message from its tool results.
+- Limits: `max_steps` LLM calls per run → notice message and stop. Tool timeout default 180 s
+  (shell uses its own `timeout_s` + 15). Unknown tool / bad JSON args → error tool result, continue.
+- Stop: cancels the stream and the running tool (`botd.cancel`), closes dangling tool_calls in
+  history with a "cancelled" tool result so the transcript stays valid.
+- Crash safety: on server start, runs left `running` are marked `interrupted`, dangling tool
+  calls closed, bots return to `idle`.
+- Kill switch on: all runs stopped; `submit` raises (API returns 409); routines skipped.
+- Routines (`scheduler.py`): 5-field cron (`*`, lists, ranges, steps) and `every <N>(m|h|d)`;
+  fire `submit(bot_id, prompt, source="routine")`; skipped while paused/kill.
+- Every tool call, approval decision, control change and config change goes to `audit`.
+- MCP tools (`mcp.py`, `ctx.mcp`): each run adds the tools of the bot's enabled MCP servers (own,
+  then shared) to `tools`, named `mcp__<server-slug>__<tool>`; details under Deviations
+  "MCP servers and shared resources".
+
+## 5. Web UI (`web/`)
+
+Single page, Tron look (see `web/css/tron.css` seed tokens below). Layout:
+
+```
+┌ topbar: ◆ CYBERTRON · grid status · [GRID VIEW] [SETTINGS] ......................... [KILL] ┐
+│ sidebar (260px)      │ centre                               │ computer pane (resizable)   │
+│  search              │  bot header: avatar name role status │  "<BOT>'S COMPUTER"  ● LIVE │
+│  bot list:           │  tabs: CHAT · BRAIN · RESOURCES ·    │  [TAKE CONTROL]/[HAND BACK] │
+│   avatar name status │        ROUTINES · FILES · SETTINGS   │  [fullscreen] [restart] [x] │
+│   last message       │  chat timeline (markdown, thinking   │  live desktop (noVNC canvas,│
+│  [+ NEW PROGRAM]     │   blocks, tool cards, approval cards)│   scaled to fit, view-only  │
+│                      │  composer  [STOP] [PAUSE]            │   until Take control)       │
+└──────────────────────┴──────────────────────────────────────┴─────────────────────────────┘
+```
+
+- **Desktop**: `import RFB from '/novnc/core/rfb.js'`; connect to
+  `ws(s)://host/api/bots/{id}/vnc`; `scaleViewport=true`; `viewOnly=true` until the user presses
+  TAKE CONTROL (calls `/control {"holder":"user"}`, orange frame + "YOU HAVE CONTROL" banner);
+  HAND BACK calls `{"holder":"bot"}`. Leaving the bot/closing the pane hands back automatically.
+  Reconnect with backoff when the socket drops; show state when the desktop is stopped with a
+  START button. Fullscreen mode gives the desktop the whole window.
+  Clipboard: paste button sends text via `rfb.clipboardPasteFrom`.
+- **Grid view**: tiles of every bot with a live thumbnail (`/screenshot`, refresh 3 s), status,
+  current activity; click opens the bot.
+- **Chat**: streaming assistant text; collapsible "thinking"; tool cards (icon, name, one-line
+  arg summary, status glow, expandable args/result, screenshot image); approval cards with
+  APPROVE / DENY / ALWAYS ALLOW; question cards; notices. A call of an MCP tool
+  (`mcp__<slug>__<tool>`) is titled `MCP <SERVER> · <tool>` with a plug icon and its arguments
+  as `key=value`. Enter sends, Shift+Enter newline.
+  Sending while the bot works steers it. STOP, PAUSE/RESUME, RESET CONVERSATION.
+- **Brain**: list of markdown files (bot + shared, badge for each), drag-and-drop / file-picker
+  upload of multiple `.md` files, in-app editor (textarea + rendered preview), mode toggle
+  ALWAYS / REFERENCE, enable toggle, delete, budget meter (`always_chars / budget_chars`).
+  `IDENTITY.md` is pinned first; `MEMORY.md` shows "written by the bot".
+- **Resources**: editable list (name, kind, location, notes, secret env vars), toggles for
+  internet access and sudo. Kind *MCP server* swaps the location for the connection: transport
+  HTTP (URL, secret header rows, verify TLS) or Command (command, arguments one per line, working
+  folder, env rows; the hint says the values are readable by the program and that npx/uvx need
+  Node/uv on the VM), enabled, timeout, and TEST CONNECTION (saves the list when it has unsaved
+  changes, then calls the test route) with the result, the server name/version/protocol, the last
+  error and the tool list with one switch per tool (`disabled_tools`, stored with SAVE). An MCP
+  card is headed by badge `MCP`, transport, tool count and a status light (connected / error /
+  not tested / switched off). Below the bot's own list a read-only group **Shared** lists the
+  shared resources (with TEST for MCP servers, run as this bot) and links to the settings. The
+  editor reloads on `resources.updated`; with unsaved edits only the connection state is updated.
+- **Routines**: list + editor (name, schedule with examples, prompt, enabled, RUN NOW).
+- **Files**: browse the bot's home, download, upload (drag-and-drop → `~/.cybertron/inbox`).
+- **Bot settings**: name, role, colour, provider/model, approval mode, max steps, delete.
+- **Global settings** (modal/page): LLM providers (add/edit/test/list models; presets as two
+  groups of chips: Cloud = DeepSeek `https://api.deepseek.com/v1`, Claude
+  `https://api.anthropic.com` (protocol `anthropic`), OpenAI `https://api.openai.com/v1`; Your
+  own = Corporate (OpenAI-compatible server or gateway), Local `http://host:11434/v1` (Ollama,
+  LM Studio, vLLM); a Protocol control "OpenAI-compatible" / "Claude (Anthropic)"; LIST MODELS
+  saves the form first, like TEST; for a provider that is not added yet it stores the model `choose-a-model` when none is set, for a saved provider an empty model field is left out of the PUT so the stored model stays; `choose-a-model` is a placeholder everywhere: the UI shows "no model", the welcome screen does not count such a provider as connected, and `ProviderConfig` reads it as no model, so a request fails with "No model is chosen for this provider yet" instead of sending the name), shared brain, shared resources (the Resources editor against
+  `/api/resources/shared`; a shared Command server is tested as a program chosen there), audit log, change password, logout (the last two only
+  with `CYBERTRON_AUTH=password`; without a login the last tab shows one read-only line instead:
+  "Access: no login — reachable from <bind / allow-from summary>").
+- **New program wizard**: name, role, colour, provider, optional starting IDENTITY (templates),
+  optional brain uploads → creates the bot and opens it while the desktop boots.
+- First-run setup screen (token + new password) and login screen in `login.html` — password mode
+  only. Without a login the UI never shows or redirects to it, stores no session key, and treats
+  a 401 as an ordinary error.
+- Markdown renderer is local (small safe subset: headings, lists, code, inline code, links,
+  bold/italic, tables) and escapes HTML. No `innerHTML` with untrusted text.
+- Keyboard accessible, visible focus, `prefers-reduced-motion` respected, works at 1280×720+.
+
+Tron tokens: `--bg:#05070a; --cyan:#00e5ff; --orange:#ff8a00; --red:#ff2a4d; --ok:#7be36a;
+--text:#cfefff; --muted:#7896a8; --line:rgba(0,229,255,.35); --panel:rgba(3,14,21,.86);
+--grid:rgba(0,229,255,.08)`; mono body font, uppercase letter-spaced labels, glow on focus/hover,
+perspective grid floor, subtle scanlines, animated tracer border on the active/working bot.
+Bot terminology in the UI: bots are "PROGRAMS", the user is "USER", the VM is "THE GRID".
+
+## 6. Windows host (`windows/`)
+
+- `Install-Cybertron.ps1 [-Mode wsl|ssh] [-SshHost user@ip] [-Distro Cybertron] [-KeepWindowsDrives] [-Uninstall [-RemoveDistro]]`
+  - `wsl` (default): ensure WSL2 + a dedicated `Cybertron` distro (Ubuntu 24.04; an existing distribution is never taken over without `-Force`), enable systemd in `/etc/wsl.conf`, copy
+    the repo to `/opt/cybertron`, run `vm/provision.sh`, keep the distro alive, create Start Menu +
+    Desktop shortcuts.
+  - `ssh`: for any Ubuntu 24.04 VM (Hyper-V/VMware/VirtualBox): `scp` the repo, run
+    `sudo vm/provision.sh` over ssh, save the VM address.
+- `Start-Cybertron.ps1`: start the VM/distro if needed, wait for `http://<addr>:7717/api/auth`,
+  open the UI as a desktop app window (`msedge --app=URL`, fallback Chrome, fallback default
+  browser). No login by default: nothing is shown or fetched. Only when `/api/auth` says
+  `"auth":"password"` does it show the setup token on first run (`-ShowToken` again).
+- ssh mode passes `--allow-from-default=${SSH_CLIENT%% *}` (expanded by the VM's shell before
+  `sudo`) so a first installation lets exactly this PC reach the UI; `-AllowFrom auto|<list>`
+  passes `--allow-from` and replaces the stored list.
+- PowerShell 5.1 compatible, no admin needed except for the WSL feature install.
+
+## 7. Dev/test helpers
+
+- `scripts/mock_llm.py [--port 8099]`: OpenAI-compatible fake (`/v1/models`,
+  `/v1/chat/completions`, streaming + tool calls) that follows scripted directives embedded in
+  the last user message, e.g. `!tool shell_exec {"command":"echo hi"}` then answers with the tool
+  result; plain text otherwise is echoed. Used by tests and the e2e smoke. The same server and
+  script language also speak the Anthropic Messages API (`POST /v1/messages`, streaming or not,
+  `GET /v1/models` when the request has `anthropic-version`; needs `x-api-key` and
+  `anthropic-version`, and answers 400 to what the real API refuses: missing `max_tokens`, roles
+  that do not alternate, empty text blocks, a `tool_use` without `tool_result` blocks at the start
+  of the next message, a trailing assistant turn, sampling parameters from version 2026-10-21 on).
+  `--reject-max-tokens` / `--reject-temperature` make the chat-completions endpoint refuse
+  `max_tokens` / a non-default `temperature` the way newer OpenAI models do.
+- `scripts/mock_mcp.py --stdio | --http [--port 8765]`: dependency-free MCP server for tests and
+  for trying the feature (tools `echo`, `add`, `fail`, `slow`, `big`). Flags: `--sse` (answer on
+  an SSE stream), `--require-header NAME=VALUE` (401 without it), `--page-size N`,
+  `--extra-tools N`, `--crash-tool`, `--probe` (server pings the client and asks for roots during
+  a call), `--list-changed`, `--expire-after N` (session 404 after N requests),
+  `--sse-disconnect` (close the stream before the answer; resumed with `Last-Event-ID`),
+  `--protocol REV`. `make run-fake` sets `CYBERTRON_FAKE_MCP=1`, which lets the simulated botd run
+  stdio MCP servers as the current user (without it they answer "not in simulation mode").
+- `scripts/dev-parallels.sh`: sync the repo to a VM over ssh and re-provision/restart.
+- `tests/`: unit tests that run on macOS/Linux without a VM (server with fake gridctl/botd via
+  env `CYBERTRON_FAKE=1`, runtime against `mock_llm`, botd shell/file tools, cron parser, markdown
+  brain budget). `CYBERTRON_FAKE=1` makes `Gridctl` and `BotdClient` use in-process fakes so the
+  whole server runs on a dev machine.
+
+## 8. Upgrading from NeonGrid (`vm/legacy-migrate`, `vm/session/home-migrate.sh`)
+
+Cybertron was called NeonGrid; an installation of it carries that name in every artifact of §1
+and §2 (`/opt/neongrid`, `/etc/neongrid/neongrid.env` with `NEONGRID_*` keys, `/var/lib/neongrid`,
+`/var/lib/neongrid-tmp`, `/run/neongrid`, account and group `neongrid`, `neongrid*.service`, nft
+table `inet neongrid`, `/etc/sudoers.d/neongrid` and `neongrid-bot-<slug>`, tmpfiles/polkit/D-Bus/
+AppArmor/browser-policy files, `~/.neongrid` and `neongrid-*` launchers in bot homes). Unchanged
+by the rename: group `ngbots`, `bot-<slug>`, `grid.db`, the per-bot conf variables, the database
+schema (it stores no absolute paths).
+
+- Linux VM route: copy the new folder, `sudo bash vm/provision.sh`. provision.sh calls the tool
+  three times (block between the `legacy_migration` markers; no-ops when nothing of NeonGrid is
+  found, decided by plain file tests so a fresh machine needs no python3 yet):
+  1. `legacy-migrate check` right after the root check, before anything is written. Exit 4
+     (provisioning ends, nothing touched) when NeonGrid data (`neongrid.env`, `setup-token`,
+     `bots/*.conf|env`, `grid.db`) and Cybertron data (the same files under the new names) both
+     exist and no migration is in progress. Exit 4 as well for everything a later step would
+     refuse (`detect()` -> `layout_problems()`, a read-only run of the same rules `merge_move`
+     applies): `/etc/neongrid`, `/var/lib/neongrid` or `/var/lib/neongrid-tmp` is a mount point; an
+     old directory or its new name is not a directory; an entry exists on both sides and differs
+     (also `neongrid.env` vs `cybertron.env`, and unit drop-in directories); and when
+     `/proc/self/cgroup` puts the caller inside `(neongrid|cybertron)[-desktop@*|-botd@*].service`
+     (`step_stop` would kill it). In state `started` the same checks run and refuse before any
+     further step; the message then does not claim an untouched machine. provision.sh words its
+     exit-4 message by `check` + no `started` marker ("nothing was changed") vs. anything else.
+     Not a second installation: only `/var/lib/cybertron/...` data, `/var/lib/cybertron` is a mount
+     point and `/var/lib/neongrid` is absent or empty without `grid.db` (the operator re-mounted
+     the data volume as the mount-point refusal says).
+  2. `legacy-migrate run --src <tree>` after the package section, before section 2 creates
+     anything: `begin` (state dir, list of enabled desktops, tar of the old config), `stop`,
+     `units`, `firewall`, `sudoers`, `system-files`, `account`, `dirs`, `config`,
+     `account-cleanup`, `homes`, `verify`. Every step tests what is really there, so the whole
+     list is simply run again after an interruption.
+  3. `legacy-migrate finish [--no-start]` after the server restart: `systemctl enable` of
+     `cybertron-desktop@`/`cybertron-botd@` for every slug that had `neongrid-desktop@<slug>`
+     enabled, `gridctl desktop-start` for each (not with `--no-start`), then the `complete` marker.
+- State is renamed, never copied over something: `merge_move` moves a directory, or its entries
+  one by one when the target exists, and stops (exit 4) when an entry exists on both sides with
+  different content (exceptions: `.gridctl.lock` and `browser` are regenerated, the old copy is
+  dropped; `masked-user-managers` is merged). Across file systems it copies next to the target,
+  compares, renames, and only then removes the source. A mount point is refused (by `check`, see
+  above). A symbolic link to a directory is renamed as a link when the new name is free (the data
+  stays where it is; `chown` then gets the path with a trailing slash); any other link is refused.
+- Operator drop-ins `/etc/systemd/system/neongrid[-firewall|-firewall-check|-desktop@*|-botd@*]
+  .{service,timer}.d` are moved (same `merge_move`) to the `cybertron...` name in step `units`,
+  content untouched, copied into `etc-neongrid.tar` first; a file in them that mentions the old
+  name produces a warning; `verify` fails while one is left. `purge` leaves them and says so.
+- Removed because provisioning writes them again: old unit files and enablement links, the nft
+  table, `/etc/sudoers.d/neongrid`, tmpfiles/polkit/D-Bus/resolved drop-in/AppArmor profile,
+  `/opt/neongrid` (+ `.new.*`, `.old.*`, `-src`, `-bootstrap.sh`), `/run/neongrid`. Renamed because
+  they are only written on some runs: browser policy JSON, `apt/preferences.d/*-xtradeb`,
+  `apparmor.d/local/*-chromium`, `/etc/.neongrid-dedicated` (Windows installer's marker).
+- Account: `groupmod`/`usermod --login` (uid/gid stay); when both names exist the old one is
+  deleted after `chown -R`; when neither exists the new one is created.
+- `cybertron.env`: `NEONGRID_<KEY>=` -> `CYBERTRON_<KEY>=` for active and commented assignments;
+  names in comment lines follow; values are not rewritten, except that the value of an active
+  `NEONGRID_*`/`CYBERTRON_*` assignment that IS a path equal to or below `/opt/neongrid`,
+  `/etc/neongrid`, `/var/lib/neongrid`, `/var/lib/neongrid-tmp` or `/run/neongrid` follows that
+  directory (logged). Any other active assignment whose value still mentions one of them is
+  reported as a warning and left alone.
+  Per-bot `*.conf` get the same treatment (a conf written by gridctl contains nothing to change);
+  `*.env` (secrets) are moved byte for byte.
+- Bot homes are only ever touched as the bot (`runuser -u bot-<slug> -- bash -s <
+  home-migrate.sh`; `desktop-session.sh` calls the same script before it creates `~/.cybertron`):
+  `~/.neongrid` -> `~/.cybertron` plus a compatibility link `~/.neongrid -> .cybertron` (the
+  moved directory carries the empty marker `.legacy-link`; a later run that finds the marker and
+  no `~/.neongrid` creates the link again; a link that cannot be created is exit 1); the
+  NeonGrid launcher/autostart files and defaults stamp are removed so `bot-defaults.sh` rewrites
+  every file that pointed at `/opt/neongrid`. Exit 3 and no change when both directories hold
+  data.
+- Marker directory `/var/lib/cybertron-migration` (0700 root): `started` (in progress),
+  `enabled-bots` (written once, before anything is disabled), `etc-neongrid.tar`, `phase1-done`,
+  `complete`, `log`, `lock`. `provision.sh --uninstall` runs `legacy-migrate purge` (stops and
+  removes everything old-named, migrated or not, and this directory). Before that it runs
+  `legacy-migrate uninstall-check` (`uninstall_guard`): exit 4 and nothing removed when NeonGrid
+  and Cybertron data both exist and no migration is in progress, unless `--uninstall-both` was
+  given. The `user@<uid>.service -> /dev/null` masks are lifted for the uids recorded in
+  `/etc/cybertron/masked-user-managers` AND `/etc/neongrid/masked-user-managers`, both read before
+  the purge removes the latter.
+- Output contract and test seam as gridctl: one JSON object on stdout, progress on stderr;
+  `DRY_RUN=1` records commands instead of running them, `LEGACY_ROOT=<dir>` (only with
+  `DRY_RUN=1`) maps every path below that directory and really moves files there;
+  `LEGACY_FAIL_AFTER=<step>` (only with `DRY_RUN=1`) interrupts `run`. `plan`/`status` are
+  read-only. The tool is root-only and deliberately not a gridctl command (not reachable through
+  the service account's sudo rule).
+
+## Deviations
+
+(add notes here)
+- **No login by default (owner decision; rewrites §4.1, supersedes "Session key is the default" below for the default mode).** `CYBERTRON_AUTH=none` is the default: no password, no setup token, no login screen, no cookie, no session key. The former behaviour is `CYBERTRON_AUTH=password`, unchanged and opt-in; everything the notes below say about sessions, session keys, tickets, rate limits and the setup token applies to that mode only. `provision.sh` no longer writes `CYBERTRON_SESSION_KEY=required` unless the mode is `password`, and removes the line from an existing env file when the mode is `none`. Access is restricted by network instead (bind address + `CYBERTRON_ALLOW_FROM`, nft chain `input` + the server's own peer check, new module `server/cybertron/access.py`, new `gridctl access` / `allow-from-check`). New in both modes: the Origin check covers every `/api` request (not just mutating ones) and `Sec-Fetch-Site: cross-site|same-site` is refused on `/api`. `create_app()` gained `auth_mode=`, `bind=`, `allow_from=`; `Ctx.access` is the `AccessPolicy`. `/api/auth` gained `"auth"`, `/api/state` gained `"auth"`, `"bind"`, `"allow_from"`. `scripts/e2e_smoke.py`: `--password` is optional (mode detected from `/api/auth`); `make run-fake|smoke-fake` take `AUTH=password`. Windows: `-ShowToken` is a no-op that explains this unless the server is in password mode; the installer never reads the setup token; new `-AllowFrom`. Security review additions: bots are also rejected from the server port number on non-local addresses (nft rule `comment "ui-port any"`, required by `firewall-check`; closes the way back in through a host-side port forward on the same port); a `127.0.0.1` bind also holds `[::1]` (`__main__.listen_hosts`); more than one `Origin` header is refused.
+- Foundation (server): additions, nothing removed. `POST /api/password {"current","password"}` changes the admin password (for the "change password" setting in §5). `/api/login` and `/api/setup` do not require the `X-Cybertron` header (Origin check still applies); every other mutating route does. `BrainStore.list(bot_id)` returns only the bot's own files (`list_shared()` for shared, `list_all(bot_id)` = shared then bot); `bot_id` 0/None means shared everywhere. Default brain mode: `IDENTITY.md`/`MEMORY.md` = always, other files = reference. `ctx.bots.get()`/`publish()` are synchronous (their results may also be awaited). In `CYBERTRON_FAKE=1` the screenshot endpoint returns a PNG (Content-Type says so).
+- Foundation (server) response envelopes where §4.3 is silent: lists are `{"bots":[..]}`, `{"providers":[..]}`, `{"routines":[..]}`, `{"resources":[..]}`; single objects from GET/POST/PUT are returned both wrapped and flat (`{"bot":Bot, ...Bot fields}`, same for `provider`, `routine`); brain PUT returns the same shape as brain GET (plus BrainFile fields); bot actions (desktop/control/stop/pause/resume/reset) return `{"ok":true,"bot":Bot}`; deletes and other actions return `{"ok":true}`. Provider `api_key`: omitted or "" keeps the stored key, `null` clears it. Deleting a provider that bots use resets those bots to the default provider (`provider_id: null`).
+- VM/gridctl: additions, nothing removed. `gridctl` is Python; extra internal command `session-prep <slug>` (ExecStartPre=+ of the desktop unit: creates `/run/cybertron/<slug>`, fixes WSLg's read-only `/tmp/.X11-unix`, clears stale X locks). `bot-status` also returns `"internet"` and `"sudo"`; `bot-create` returns `{"ok","slug","user","uid","display","cdp_port","created","firewall"[,"warning"]}`. `display_num` must be 10-255. `bot-env` additionally rejects reserved names (same list as the server plus `CYBERTRON_*`) and duplicates. The desktop session also writes `/run/cybertron/<slug>/session.env` (DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR) which `botd-run.sh` loads, uses an X authority cookie (`~/.Xauthority`), and exports `CYBERTRON_SLUG` to botd. botd unit uses `KillMode=process` (browser survives a botd restart); the desktop unit `Wants=` the botd unit. Firewall: cross-bot loopback is blocked for CDP ports, the server port and the VNC/X11 TCP range only (nft cannot match the owner of a destination socket). `vm/session/browser.sh [url]` opens the bot's browser with the §3 flags (used by the desktop launcher). Optional `/etc/cybertron/xvnc-tcp-flags` overrides the Xtigervnc TCP-disabling flags.
+
+- **Runtime / reasoning_content (4.7)** — DeepSeek's current thinking-mode docs require *all* earlier
+  `reasoning_content` to be sent back once tools are in play (omitting it is a 400), including
+  turns from earlier runs. The runtime therefore starts in mode "all" (echo every stored
+  `reasoning_content`); if a provider answers HTTP 400/422 mentioning "reasoning" it falls back to
+  the rule written in 4.7 ("run": only this run's assistant messages that carry `tool_calls`),
+  then to "none". The choice sticks per provider for the life of the process. Reasoning that came
+  from inline `<think>` tags is shown in the UI but never echoed.
+- **Runtime extras (4.6)** — `submit` raises `runtime.KillSwitchError` (a `RuntimeError` → 409).
+  `Runtime.scheduler` is the `Scheduler`; `scheduler.validate_schedule(text)`,
+  `scheduler.next_run_iso(text)` and `Scheduler.poke()` are available to API code. User actions
+  (stop/pause/control/reset/kill) are audited by the API layer; the runtime audits tool calls
+  (`tool.<name>`, actor `bot:<slug>`), approval decisions and scheduler-fired routines.
+  `request_human` can also be answered with a chat message (the bot is told the user declined).
+- **Web UI (§5, §4.4)** — the client understands two optional additions and works without them: `message.delta` may carry `"offset"` (length of that field on the server *before* this chunk; Python `len()` code points or UTF-16 units are both accepted), which lets the UI detect a gap, refetch and join the text instead of appending past a hole; and `GET /api/bots/{id}/messages` may return the live text with `"streaming": true` for a message that is still streaming. Deltas without `offset` are appended blindly as before. "Send clipboard text" requires TAKE CONTROL first (noVNC drops clipboard text while view-only). The pane's minimum width is 380 px. The UI hands control back on pane close, program switch, the 1100 px auto-close, logout and page unload; nothing in the browser can cover a crash or an expired session, so a server-side release is still needed for those.
+- **Runtime review fixes (4.6/4.7)** — behaviour others must know. (1) New SSE event `message.deleted {bot_id, message_id}`: a streamed assistant message that ended with no content and no reasoning is removed (row deleted); whitespace-only output before tool calls no longer creates a message at all. (2) New table `pending_inputs(message_id PK, bot_id, source, routine_id, text, llm_text)`, created by the runtime itself (`CREATE TABLE IF NOT EXISTS`): messages accepted by `submit` but not yet given to the model. On start they go back into a paused bot's queue, otherwise into `history` (no run is started at boot; routine firings are dropped). (3) `ask_user` always waits for a user message sent *after* the question; queued messages are never used as the answer. (4) Routines: a routine prompt is never injected into a run in progress — it starts its own run (source `routine`) afterwards, and its message row has `run_id` null until then; a routine that is still queued/running is not fired again (`Runtime.routine_busy(bot_id, routine_id)`; scheduler writes `last_status = "skipped: busy"`, RUN NOW → 409). `last_status` may also be `"skipped: stopped"` / `"skipped: server restarted"`. (5) Context: the compaction budget is `min(75 % of context_tokens, context_tokens − max_output_tokens − 2 %)`, scaled by a per-model ratio learnt from `usage.prompt_tokens`; a provider error saying the prompt exceeds the context triggers one forced compaction (summary, then cutting oversized message bodies in `history` only — the UI timeline keeps the original) and one retry. (6) A tool call cut off by the output limit (`finish_reason` `length`) gets a specific tool result; three such steps in a row end the run with an error. (7) Reasoning-echo mode (supersedes the note above): keyed per provider row + base URL + model + extra_body, changed only by a 400/422 that names `reasoning_content` (moves toward "all" when the provider says it is missing), remembered only after a request succeeded; `Runtime.forget_provider(provider_id)` clears it. (8) Cron on the night clocks go back: the repeated hour counts twice (a fixed time inside it fires in both passes); `next_run()` is always strictly after `after`.
+- **Windows host (§6)** — WSL mode installs into a DEDICATED distribution: `-Distro` now defaults to `Cybertron` (created with `wsl --install -d Ubuntu-24.04 --name Cybertron`, or export/import on WSL < 2.4.4; a pre-existing distribution is never touched and is only provisioned with `-Distro <name> -Force`). The repository is streamed into the distribution over stdin (tar via `cmd.exe` redirection, unpacked in root-only `/opt/cybertron-src`); nothing depends on `/mnt/c`, `wslpath` or Windows interop, which `provision.sh` switches off unless `-KeepWindowsDrives` (→ `--wsl-keep-windows-drives`) is given; the installer verifies the lock-down and restarts the distribution to apply it. All options are persisted in `%LOCALAPPDATA%\Cybertron\config.json` (extra keys `sshPort`, `withNode`, `keepWindowsDrives`, `createdDistro`) and reused by a plain re-run; `--port` is only passed to `provision.sh` when `-Port` is typed. New switches: `-Force`, `-KeepWindowsDrives`, `-NoAutostart`, `-Uninstall [-RemoveDistro]` (runs `provision.sh --uninstall`). A distribution created by the installer carries the marker file `/etc/.cybertron-dedicated`. `keepalive.pid` has the distribution name on a second line.
+- **botd (review fixes)** — additions and behaviour changes other components rely on:
+  `GET /v1/health` also returns `"browser_sandbox": "on"|"off"|"unknown"` and, only when something is wrong, `"browser_error": str` (sandbox cannot start / CDP port held by another account). Browser tool results carry `meta.browser_sandbox`. botd never falls back to `--no-sandbox` by itself: it launches sandboxed, and only if that fails AND the root-owned opt-in file `/etc/cybertron/allow-no-sandbox` exists does it retry without (reported in health, the journal and the next browser tool result); otherwise the browser tool fails with an operator-facing message. Sandbox-disabling flags in `CYBERTRON_BROWSER_ARGS` are dropped without the opt-in file.
+  botd attaches to the CDP port only when the listening socket is owned by its own uid (`/proc/net/tcp{,6}`) and connects to `ws://127.0.0.1:<CDP_PORT>/devtools/browser/<id>` rebuilt from the path alone; a foreign listener is a clear tool error (`browser` = `down`, `browser_error` set), never an attach or a launch.
+  `POST /v1/cancel` also stops a running `browser_*`/`desktop_*` call (`cancelled:true`; the tool call answers `ok:false`, `meta.cancelled:true`); file tools and `shell_background`/`shell_job` are not cancellable (`cancelled:false`).
+  Background jobs survive a botd restart (matching `KillMode=process`): each has `~/.cybertron/jobs/<id>.json` (pid/pgid/start time) next to `<id>.log`, and `shell_job read|kill` works on jobs started by an earlier botd. On shutdown botd kills only foreground `shell_exec` calls (TERM, then KILL) and in-flight screen tools.
+  `shell_exec`: when processes it started in the background still hold its output, the result says so (`meta.background_output:true`) and their later output goes to `terminal.log` only.
+  `<slug>.env` values are taken verbatim after the first `=` (no trimming, unquoting or comment handling; `cybertron_common.paths.parse_env_file_raw`); botd reads the file itself for every child process and never passes on copies inherited from its own environment, so the unit does not need (and should not have) `EnvironmentFile=<slug>.env`. Browser and xdotool/wmctrl helpers get no resource variables.
+  `browser_click`/`browser_press` intercept file choosers (no native dialog): the snapshot notes it and `browser_type` on the clicked element with a file path answers it. `file_read`/`file_edit` refuse non-regular files (FIFOs, devices); `file_edit` refuses files over 20 MB; `file_write`/`file_edit` never fall back to an in-place rewrite on ENOSPC/EIO (only when the directory is not writable).
+- **Foundation security fixes (§3 client, §4.1–4.3)** — behaviour others must know. (1) **Host allow-list**: every request (pages, static, `/api`, VNC WebSocket) whose `Host` is not an IP literal, `localhost`/`*.localhost`, the machine's own host name (`gethostname()`, also `<name>.local`) or a name in env `CYBERTRON_ALLOWED_HOSTS` (comma separated in `/etc/cybertron/cybertron.env`; `.example.com` = any sub-domain) gets `421` plain text. Health checks/launchers must use an IP or `localhost`. (2) **Session key** (cookie alone is sent to every port of the host): `POST /api/login|setup|password` accept `"session_key": true` and then return `{"ok":true,"session_key":"…"}`; such a session only authenticates with cookie **and** header `X-Cybertron-Key: <key>` on every `/api` request (GETs too). Header-less GETs (VNC WebSocket, `<img>`, downloads) use a one-time ticket: `POST /api/ticket {"path":"/api/bots/3/vnc"}` → `{"ticket","expires_in":30,"param":"ticket"}`, appended as `?ticket=…` to exactly that path (single use, GET only, same session). `GET /api/auth` reports `authenticated:false` for a bound session without its key; `/` still serves `index.html` on the cookie alone. Clients that do not ask keep cookie-only sessions unless env `CYBERTRON_SESSION_KEY=required` (then every session is bound and old ones need a new login). (3) **Rate limits** reserve their slot before reading the body: login 5 attempts/min/IP, then one attempt per 5 s (429 + `Retry-After` otherwise; success clears); setup 5/min/IP; password change 5/min per session (own bucket). Password hashing runs on one dedicated worker; a full queue answers 503 + `Retry-After`. (4) **Provider `headers` values are write-only** like `api_key`: returned as `{"name": ""}` plus `header_keys`; on PUT `""` keeps the stored value (names case-insensitive), an omitted name is removed, `""` for a new name is a 400. (5) **VNC WebSocket requires an `Origin` header** (browsers always send it). (6) **botd/VNC sockets are authenticated by peer uid** (`SO_PEERCRED` must equal the uid of `bot-<slug>`; mismatch → 503 and audit `security.socket_peer_mismatch`), `/v1/health` must report the bot's own slug, and the server sends `X-Cybertron-Slug: <slug>` on every botd request. Everything read from botd is size-capped (health/cancel/errors 64 KiB, listing 8 MiB and 5000 entries (`"truncated":true` beyond), screenshot 8 MiB, tool result 16 MiB) and re-validated: tool `text` is clipped to 20 000 chars, `images` to ≤ 2 real PNG/JPEG/WebP/GIF (mime taken from the bytes), `meta` dropped above 16 KiB, listings/health rebuilt from the documented fields only. (7) CSP is `connect-src 'self'` (no `ws:`/`wss:` scheme sources).
+- **VM/gridctl hardening (review fixes)** — behaviour others must know. (1) **Fail closed**: `gridctl bot-create` now fails (exit 1, `{"error"}`) when the isolation rules cannot be loaded and does not start the units (callers roll back with `bot-delete`, which still succeeds while nft is broken); `desktop-start|desktop-restart` and every unit start (`session-prep`) refuse to start a desktop whose rules are not in the live nft table. `bot-create` no longer reports `"firewall":"error…"`/a firewall `warning` (only `warning` = "desktop defaults not applied" remains). `bot-status` additionally returns `"firewall":"ok"|"missing"`. New commands: `firewall-check` (timer `cybertron-firewall-check.timer`, repairs a flushed table) and internal `resolver-sync`. `firewall-sync` now applies *all* per-bot isolation: nft table, D-Bus policy `/etc/dbus-1/system.d/cybertron-offline.conf` + deny ACL on the systemd-resolved/snapd sockets for `INTERNET=off` bots, `/etc/cron.deny`, masks of `user@<uid>.service`, the per-bot `/tmp` directories. (2) **Bot units**: no `PAMName=` (no logind session, no `systemd --user`); `XDG_RUNTIME_DIR=/run/cybertron/<slug>/xdg` (0700 bot); both units have `BindPaths=/var/lib/cybertron-tmp/<slug>:/tmp` (**each bot has a private `/tmp`**; the X socket is `/tmp/.X11-unix/X<N>` only *inside* the units, nothing outside them can rely on it) and hide `/mnt/wslg` and `/run/WSL`. `botd-run.sh` waits for `/run/cybertron/<slug>/session.env` only. `desktop-stop`/`desktop-restart`/`bot-delete` kill **every** process of the bot's uid, not just the units' cgroups. `session-prep` no longer touches the shared `/tmp/.X11-unix` (no WSLg umount, no `X0` symlink) and kills all processes of a *bot* account that holds another bot's abstract X socket name. (3) **provision.sh**: restarts running `cybertron-botd@*` on every run (before the server; desktops only with `--restart-bots`); new options `--allow-no-sandbox` (creates `/etc/cybertron/allow-no-sandbox`, sticky), `--wsl-keep-windows-drives`, `--uninstall`; under WSL writes `[interop] enabled=false`, `appendWindowsPath=false`, `[automount] enabled=false` to `/etc/wsl.conf` and still exits 0 — the lock-down needs a distribution restart, and until then desktops refuse to start (override marker `/etc/cybertron/allow-wsl-host-access`, written by `--wsl-keep-windows-drives`). Exit code 3 keeps its meaning (systemd not running). Installs `/etc/apparmor.d/cybertron-chromium` (userns for `/usr/lib/chromium/chromium`), `/etc/polkit-1/rules.d/49-cybertron.rules` (polkit denies everything to group `ngbots`), a `systemd-resolved` drop-in, and a commented `#CYBERTRON_ALLOWED_HOSTS=` line in `cybertron.env`.
+- **Closing integration (cross-component contracts after the review fixes)** — what each side may rely on now.
+  (1) **Session key is the default in password mode** (see "No login by default" above). The web UI always sends `"session_key": true` on `/api/login`, `/api/setup` and `/api/password`, keeps the returned key in origin-scoped storage (`localStorage` key `cybertron.session-key`) and sends `X-Cybertron-Key` on every request (fetch wrapper, upload XHR, SSE). The VNC WebSocket and file downloads use `POST /api/ticket`; screenshots and chat images are fetched with the header and shown as `blob:` URLs. `provision.sh` writes `CYBERTRON_SESSION_KEY=required` to `cybertron.env` (new installs and upgrades without that line), so cookie-only sessions are refused on a provisioned machine; `make run-fake` leaves it unset. `scripts/e2e_smoke.py` uses the key as well.
+  (2) **`message.delta` carries `"offset"`** (code points of that field before the chunk), and `GET /api/bots/{id}/messages` returns, for a message that is streaming right now, the text published as deltas so far with `"streaming": true` (`Runtime.live_messages(bot_id)`). The web client handles `message.deleted`.
+  (3) **Bot gains `"alerts": [str]`** (operator warnings, empty when all is well): the browser runs without its sandbox (`browser_sandbox == "off"` in botd health), botd reports a `browser_error`, or `gridctl bot-status` says `"firewall": "missing"` (checked whenever the desktop is down and at most once a minute while it is up). A new alert is audited once as `security.bot_alert`; the UI shows a warning badge in the program header. The reply to `POST /api/bots` may carry `"warning"` (gridctl's non-fatal bot-create warning; also audited as `bot.create_warning`).
+  (4) **Taking control cancels the bot's hands.** `Runtime.set_control(bot, "user")` sends `/v1/cancel` for a `browser_*`/`desktop_*` call in flight; the model is told the call was interrupted because a human has control. `BotdClient.cancel_detail()` returns `{"told","cancelled"}`; a timed-out tool is only described as "cancelled" when botd confirmed it stopped something.
+  (5) **Control comes back by itself.** When the last VNC viewer of a desktop is gone and none returns within 45 s (`vnc.CONTROL_GRACE`) while control is `user`, the server sets control to `bot`, audits `desktop.control_released` and publishes the bot. Same countdown when control is taken with no viewer connected. Not in fake mode (no live view there).
+  (6) **botd refuses requests for another bot**: a request whose `X-Cybertron-Slug` header (sent by the control server on every request) differs from its own slug gets `421 {"error"}` before any handler runs.
+  (7) **`cybertron-botd@.service` no longer loads `<slug>.env`** (botd reads it itself, verbatim, per shell command), and `gridctl bot-env` no longer restarts botd. `cybertron.service` has `MemoryHigh=1536M` / `MemoryMax=2G`.
+  (8) Provider update/delete call `Runtime.forget_provider(id)`; `POST /api/kill` is audited before the runtime is awaited; `pending_inputs` is part of the schema in `db.py`. §6 above describes the installer before the dedicated distribution: the default `-Distro` is `Cybertron` (see the Windows host note).
+- **Zip brain import and first-start review** — additions, nothing removed.
+  (1) **Import** (`brain_import.py`, routes in `api_brain.py`): `POST /api/bots/{id}/brain/import` and `POST /api/brain/shared/import` take the raw archive as the body (streamed like the Files upload, so the 4 MB JSON limit does not apply; Host/Origin/`X-Cybertron`/session checks as for every mutating route) and the original name in `?filename=`. Hard limits, enforced while reading and never from the zip headers alone: archive ≤ 50 MB (413), ≤ 2000 entries, any entry ≤ 20 MB, ≤ 200 MB unpacked, no encryption, no zip64/multi-part; breaking one is a 400 and whatever that request had imported is removed again. Every entry is streamed through a byte counter in an executor thread. Nothing is written under a path from the archive: `.md/.markdown/.mdown/.txt` entries that are UTF-8 (BOM allowed), non-empty and ≤ `MAX_FILE_CHARS` become brain files via `BrainStore.write` (mode `reference`, enabled) named from their path — one common top-level folder dropped, folders and stem joined with `" - "`, sanitised to `NAME_RE`, 80 characters including `.md`. Existing files are never overwritten: a clash gets `" 2"`, `" 3"`, … before `.md` (not `" (2)"`: parentheses are not in `NAME_RE`); `IDENTITY.md`/`MEMORY.md` arrive as `Imported IDENTITY.md`/`Imported MEMORY.md`. Directories and macOS/Windows clutter (`__MACOSX/`, `.DS_Store`, `._*`, `Thumbs.db`) are dropped silently; symlinks, absolute paths, `..`, backslashes, hidden files, other file types, non-text and whatever no longer fits (`MAX_FILES`) are listed in `skipped` with a reason. A Zip64 locator in front of the end record is refused before the zip parser runs (the parser would take the entry count from the Zip64 record), and the central directory must lie before the end record. Imports into one scope run one at a time (`ctx.review.import_lock`), and files are created with `BrainStore.write(..., create_only=True)` (hard link, never a replace; `BrainExists` when the name appeared meanwhile, then the next free name is used), so a roll-back only removes files that request created. Audit `brain.import` carries counts only. `BrainStore.touch(bot_id)` publishes `brain.updated` without a write; `BrainStore.changed_at` holds the time of the last change per scope.
+  (2) **Archive for the program**: a bot-scoped import keeps the original under `<data>/bots/<slug>/imports/<sanitised>.zip` (never overwritten: `-2`, `-3`; newest 10 kept) and copies it to `~/brain-import/<name>.zip` through `BotdClient.write_file`, so it is owned by the bot. A `<name>.zip.delivered` marker records success; `"delivered": false` when the desktop is not up yet, and delivery is retried right before every review run. The program unpacks it itself (`unzip`, already in `provision.sh`; `python3 -m zipfile -e` as fallback).
+  (3) **Review** (`brain_review.py`, `ctx.review`): `bots.brain_review` is `off` (default, also for bots that existed before), `pending` (set by `POST /api/bots {"brain_review": true}`; the wizard's checkbox) or `done`. It is not part of the Bot object. When `BotService` sees the desktop of a `pending` bot answer (also after a server restart: such bots are watched from start-up), the server waits until the bot's brain has been quiet for 5 s and no import is in flight (the wizard creates the bot first and uploads afterwards) and the bot is not busy, flips the state to `done` and enqueues ONE run via `Runtime.submit(bot_id, text, source="system", llm_text=...)`: a visible message "Brain structure review" whose model-facing text is `brain_review.REVIEW_PROMPT` plus a table of the bot's and the shared brain files (mode, characters) and the delivered archives. No own file besides `IDENTITY.md`/`MEMORY.md` and no archive → `done` without a run (audit `brain.review_skipped`). Kill switch on → stays `pending` and is tried again at the next desktop probe. The run only reads the brain and writes `~/brain-review/REPORT.md` and `~/brain-review/proposed/`. `POST /api/bots/{id}/brain/review` starts the same run on demand (409 while working, waiting or holding queued input) and also settles a `pending` state. `Runtime.submit` accepts the keyword `llm_text` (already used by routines).
+  (4) **Web UI**: the wizard's brain step and the Brain tab accept `.zip` in pickers and drops (≤ 50 MB, checked client-side), upload it with `api.js upload(path, blob, {method: 'POST', contentType: 'application/zip'})` and toast "Imported N files from X.zip, skipped M" with the skipped list one click away; the Brain tab of a program has **Review structure**.
+- **MCP servers and shared resources** — additions; existing resource kinds and routes behave as before (the bot GET/PUT reply gained `"shared"`, every Resource gained `"scope"`).
+  (1) **Protocol**: a hand-written client in `server/cybertron/mcp.py` (stdlib + aiohttp, no SDK) for Model Context Protocol revision **2025-11-25**; servers answering `initialize` with 2025-06-18, 2025-03-26 or 2024-11-05 are accepted, anything else is an error. Transports: **Streamable HTTP** (POST with `Accept: application/json, text/event-stream`; JSON or SSE replies; `Mcp-Session-Id` and `MCP-Protocol-Version` headers; 404 on a stale session ⇒ one re-initialise and repeat; SSE streams that close before the answer are resumed with GET + `Last-Event-ID`, honouring `retry`; DELETE on close) and **stdio** (through botd, §3). The legacy HTTP+SSE transport of 2024-11-05 (separate `/sse` endpoint) is **not** implemented. Client capabilities are empty: server→client `ping` is answered, every other server request (sampling, roots, elicitation) gets `-32601`; `notifications/tools/list_changed` marks the cached tool list stale; a timeout or cancellation sends `notifications/cancelled`. Only tools are used (no MCP resources/prompts). No OAuth: authentication is by configured headers.
+  (2) **Where it runs**: HTTP servers are contacted by the control server, so secret headers never reach a bot; one session per (bot, resource), opened lazily, re-initialised after a failure. Redirects: only same-origin 307/308 are followed (a redirect to another origin or one that changes the method is an error, so headers never travel). Caps: 8 MiB per message, 32 MiB per SSE stream, per-request timeout `timeout_seconds` (default 60, 5..600), `verify_tls` default true. The URL is not restricted to public addresses (local MCP servers are a main use; the server is single-user and the URL is entered by its owner). stdio servers run as the bot's Linux user under botd: at most 8 per bot (own + shared enabled ones; enforced with a 400 at PUT and a 409 in botd), restarted on next use when dead, stopped on stop/pause/reset/delete/kill switch/desktop stop and with botd. A stdio server's `env` is given to that process only (it is not written to the bot's env file); the bot's resource secrets are not passed to MCP servers.
+  (3) **Tools**: function name `mcp__<slug>__<tool>` (`^[a-zA-Z0-9_-]{1,64}$`): slug = resource name lower-cased, non-alphanumerics → `_`, ≤ 24 chars; two servers with the same slug: shared ones keep it, the other gets a 4-hex suffix derived from the resource id. Tool names are sanitised the same way; on overflow or collision the name ends in an 8-hex hash of the real name; the reverse map is kept per run. Description = `[MCP: <resource name>] ` + description, ≤ 1024 chars. `inputSchema` must be an object schema ≤ 16 KiB, otherwise `{"type":"object","additionalProperties":true}` is offered and the tool carries a `note`. Caps: 64 tools per server (`dropped_tools`), 128 MCP tools per bot (own servers first; logged and reported in a notice). Discovery: at run start for enabled servers without a cache, with an error, marked stale, or with a cache older than 10 min, waiting at most 10 s per server (in parallel); a server that fails or is slow is left out of that run, its `last_error` stored, and the run gets **one** system notice naming all such servers (a slow connection attempt continues in the background). The tool list is fixed for the run. Results: text blocks joined with newlines; `structuredContent` as compact JSON when there is no text; `[image omitted]`, `[audio omitted]`, `[resource: <uri>]` (+ embedded text); `isError` ⇒ failed tool result; truncated like every tool result (20 000 chars); configured header values that appear in a result or error are replaced by `***`.
+  (4) **Rules**: the system prompt lists each enabled MCP server under Resources (name, "MCP server", "shared with every bot", notes, function-name prefix; never URL, command or headers) and its untrusted-content rule names MCP descriptions and results. `approval_mode == "ask"`: **every** `mcp__` call needs approval unless that exact function name is in `allowed_tools` (note: `allowed_tools` is this codebase's "always allow" list, not a filter — hiding a tool is `disabled_tools`). Audit: `tool.mcp` `{"server","tool","name","arg_keys","run_id"}` (argument values are not logged); `resources.update` / `resources.shared_update` log header and env names, the URL origin and the command (not args); `mcp.test`. **Pause also cancels an in-flight MCP call** (the tool result says so); other tools keep their existing pause behaviour.
+  (5) **Secrets**: header and env values are write-only (`""` keeps the stored value, matched case-insensitively for headers; `""` for a new header is a 400). Stored header values are only reused while the URL keeps its origin (scheme, host, port): after a change to another origin each header value must be entered again (400 otherwise). The cached tool list is kept across edits that do not change how the server is reached (name, notes, `enabled`, `disabled_tools`, `timeout_seconds`) and cleared otherwise.
+  (6) **Shared resources**: `bot_id = 0`. All kinds apply to every bot: listed in each bot's prompt (after its own, marked shared), env variables written to every bot's env file (shared first, then the bot's own, so the bot's value wins on a name clash) — on every shared PUT, on a bot's own PUT and when a bot is created. The shared PUT saves first and then writes the env files; a bot whose file could not be written is reported in `warnings` (and audit `resources.env_failed`) and retried with the next resource change. Test routes: 200 with `ok:false` + `error` when the server cannot be reached; 400 not an MCP resource / stdio without `?bot`; 404 unknown resource or bot; 409 while the kill switch is on. The UI flow is save, then test.
+  (8) **Per-bot state of command servers**: a stdio server runs one instance per bot as that bot's user, so its connection state (tools, server, last_error, fetched_at, stale) is stored per bot: `mcp_state = {"bots": {"<bot id>": state}}`; HTTP resources keep one flat state. A bot's toolset, prompt and `GET /api/bots/{id}/resources` (own and `shared`) use that bot's instance only; `GET /api/resources/shared` shows the most recently updated instance and names it in `state_bot_id`; the shared test route with `?bot=` returns that bot's. Deleting a bot drops its entries.
+  (9) **Hardening after review**: (a) `call()` masks header **and** stdio env values in results and stored errors. (b) Kill switch: `stop_all()` takes the bots from the database (every bot with a stdio resource, own or shared), so servers left under botd by an unclean control-server exit are stopped too; `Runtime.stop()` stops a bot's servers even when it has had no run in this process. (c) Schemas: besides the size and root-type checks, a root-level `anyOf/oneOf/allOf/not/enum/$ref` or a `properties` that is not an object of objects gives the permissive schema plus `note`; `required` is kept only as a list of names present in `properties`; root `$schema`/`$id` are dropped. (d) Discovery back-off: a failed discovery stores `retry_ts` (60 s, doubling to 300 s) and is not repeated before then (the run gets the stored error as notice, without waiting); a run does not wait a second time for a discovery an earlier run already timed out on; the test routes and a connection change always try at once. Errors from a call do not start a pause. (e) A stdio server that is initialised and then times out is stopped and replaced at the next use; the test route always starts a fresh process. (f) A JSON reply cut off mid-body is a transport error ("closed the connection before the reply was complete") and the connection is dropped. (g) **Grants**: after every resource save (bot or shared) each affected bot's `allowed_tools` loses every `mcp__<slug>__…` entry whose slug no longer stands for the same resource id as before the save (rename, delete, another server taking the name); audit `approval.grants_removed`, `bot.updated` is published. (h) `_store` re-reads `mcp_state` inside the transaction, so state written while the env file was being updated is kept. (i) **Not restricted, by design, and documented in README**: HTTP MCP servers are contacted by the control server, so they are available to bots with Internet off; and a loopback URL with a port ≥ 1024 can be taken over by a bot while the real server is down (it would receive the headers) — the editor warns, the owner must keep such a server running or use a port below 1024. (j) UI: in Settings > Shared resources the "Test as program" choice belongs to each card (default: the program in `state_bot_id`, else the first); it is never sent in the PUT body.
+  (7) **Simulation**: with `CYBERTRON_FAKE=1` stdio servers are refused unless `CYBERTRON_FAKE_MCP=1` (then they run as the current user in a temporary home).
+- **Provider protocols (`protocol`; native Anthropic Messages API; newer OpenAI models)** — additions to §4.2/§4.3/§4.5/§4.7, nothing removed.
+  (1) **Field**: Provider gains `"protocol": "openai" | "anthropic"` (column `providers.protocol TEXT DEFAULT 'openai'`; `db.py` adds it to an existing database and sets empty values to `openai` on every start). Returned by every provider read (`GET /api/providers`, `/api/state`, POST/PUT replies); accepted on POST (default `openai`) and PUT (left alone when absent); any other value, including `null`, is a 400. With `protocol: "anthropic"` on POST, `base_url` may be omitted or `""` and becomes `https://api.anthropic.com`. No other response field is new. `ProviderConfig.protocol` carries it inside the server.
+  (2) **Anthropic protocol** (`server/cybertron/llm_anthropic.py`, raw HTTP through aiohttp, no SDK): `POST {root}/v1/messages` and `GET {root}/v1/models?limit=1000` (pagination via `has_more`/`last_id` → `after_id`), where `root` is `base_url` without a trailing `/` or `/v1` (both spellings work). Headers: `x-api-key: <key>` (not sent when the key is empty or the provider's custom headers contain `x-api-key` or `Authorization`), `anthropic-version: 2026-10-21` (a custom `anthropic-version` header replaces it), then the custom headers. The runtime, compaction, brain review, TEST and LIST MODELS still build OpenAI-shaped messages/tools and get an `LLMResult`; the client translates. *Request*: leading `system` messages → top-level `system` (one text block); a `system` message later in the conversation → a user text block wrapped in `<system-reminder>`; user text / `image_url` parts → `text` / `image` blocks (data URL → `base64` source for jpeg/png/gif/webp, http(s) URL → `url` source, anything else → a text note); assistant `content` + `tool_calls` → `text` + `tool_use` blocks (`arguments` parsed to an object, `{}` when unusable; ids reduced to `[A-Za-z0-9_-]`); `tool` messages → `tool_result` blocks; consecutive messages of one role are merged, so all results of one assistant turn and the screenshot message that follows them form ONE user message with the results first; a call without a result gets an `is_error` result, a result without its call directly before it becomes plain text; empty and whitespace-only text is dropped; the list always starts and ends with a user message (a trailing assistant turn would be a prefill, so `Continue.` is appended). Tools → `{name, description, input_schema}`. `max_tokens` is always sent: the caller's limit, else the provider's `max_output_tokens`, else 64000 (streaming) / 16000. `extra_body` is merged last (`messages`, `tools`, `stream`, `system` cannot be overridden). *Response* (SSE events or one JSON message): `text_delta` → content, `thinking_delta` → the reasoning channel (`Message.reasoning`; several thinking blocks are joined with a blank line), `tool_use` + `input_json_delta` → tool calls (argument text kept verbatim, so a call cut off by the output limit reaches the existing truncated-call handling), `stop_reason` → `finish_reason`: `end_turn`/`stop_sequence`/`pause_turn` → `stop`, `tool_use` → `tool_calls`, `max_tokens` → `length`, `model_context_window_exceeded` → `context_window` (see (7)); `refusal` raises an error that ends the run with the refusal category. `usage`: `prompt_tokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, `completion_tokens = output_tokens`, and the two cache counters under their own names when the API reports them. *Errors*: `{"type":"error","error":{type,message}}` is shown as the endpoint's message; 429, 5xx and 529 are retried like before (`Retry-After` honoured), and so is an `overloaded_error`/`api_error`/`rate_limit_error`/`timeout_error` event inside a stream as long as nothing was streamed. "prompt is too long" (400) and 413 are recognised by the existing overflow detection and trigger the forced compaction.
+  (3) **Temperature**: API version 2026-10-21 refuses `temperature`/`top_p`/`top_k` on every model, so the provider's temperature is NOT sent on the anthropic protocol, and these three keys are also removed when they come from `extra_body`, unless the custom headers select an older version (e.g. `anthropic-version: 2023-06-01`); then it is sent, limited to 0–1, and dropped for good when the model answers 400 that it does not support it (most current Claude models).
+  (4) **Thinking**: no `thinking` parameter is sent by default. Models that think on their own still do; summaries only arrive when `extra_body` asks for them (`{"thinking": {"type": "adaptive", "display": "summarized"}}`; depth via `{"output_config": {"effort": "low|medium|high|xhigh|max"}}`), otherwise thinking blocks are empty and the UI shows no reasoning. Thinking blocks are never sent back and their signatures are not stored: a signature is only valid for the exact system prompt, tool list and message prefix that produced it, Cybertron edits history (compaction, clipping, steering merges, a system prompt rebuilt each run), and a replayed block would then be refused with a 400. Leaving out all thinking blocks is always accepted. Consequences: the model does not see its earlier reasoning between tool calls, and an older model for which `extra_body` turns on `{"type":"enabled","budget_tokens":N}` thinking may refuse tool-result turns — use adaptive thinking or none. Reasoning is not stored in `history` on this protocol (`reasoning_content` is an OpenAI-protocol mechanism). The compaction summary request is capped at 8000 output tokens instead of 2000 and the provider TEST at 2048, because thinking counts against `max_tokens`.
+  (5) **Prompt caching**: the system block carries `cache_control: {"type":"ephemeral"}` (one breakpoint; covers tools + system prompt, which do not change during a run). `extra_body: {"cache_control": false}` removes it; `extra_body: {"cache_control": {"type":"ephemeral"}}` additionally turns on the API's automatic caching of the conversation. Not sent: `eager_input_streaming` on tools, `tool_choice`, beta headers, server-side fallbacks.
+  (6) **OpenAI protocol, newer OpenAI models**: the client still sends `max_tokens` and `temperature` (DeepSeek, vLLM, LiteLLM, Ollama need them). A 400 that names `max_tokens` as unsupported makes it repeat the request at once with `max_completion_tokens`; a 400 that names `temperature` as unsupported repeats it without temperature; a server that later refuses `max_completion_tokens` gets `max_tokens` back. Errors that merely mention the fields (a limit that is too large, a context overflow, a temperature out of range) change nothing: only the server's own words are read (`llm.server_said`: message, code and location of each error of a JSON body, never the request content some servers echo back, e.g. pydantic's `input`), the field and the complaint must stand in one sentence, and when the error names a `param` it must be that field. These repeats do not count against the 3 tries, each happens at most once per request, and the result is remembered per provider row + base URL + model + extra_body for the life of the process (`LLMClient(quirks=...)`, `Runtime._quirks`), together with the existing `stream_options` memory; `Runtime.forget_provider` clears it.
+  (7) **Incomplete and context-full replies** (anthropic protocol): a stream that ends without `stop_reason` and without `message_stop` (a body closed cleanly half-way) is an `LLMError` "The model stream ended before the reply was complete", retried like a dropped connection while nothing has been shown yet; it is never returned as a finished reply or a runnable tool call. `finish_reason == "context_window"` (`llm.FINISH_CONTEXT`) means prompt + output filled the model's window: the runtime corrects its token estimate (`_note_overflow`), forces a compaction before that bot's next model call, records a cut-off tool call with `CONTEXT_CALL` instead of the output-limit text, shows a notice that names the context window (not max output tokens), and after 3 such steps in a row stops the run pointing at the provider's context tokens.
+  (8) **tool_use ids** are made unique across the whole converted conversation (history written by an OpenAI-compatible server may reuse an id in every turn): a repeated id gets `_2`, `_3`… and its `tool_result` follows it.

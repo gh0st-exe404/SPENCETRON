@@ -1,0 +1,599 @@
+# CYBERTRON
+
+Self-hosted AI bots that each own a live Linux desktop.
+
+Cybertron runs entirely on your own machine. A Windows PC shows the interface; one Ubuntu 24.04
+virtual machine (WSL2, Hyper-V, VMware, VirtualBox or Parallels) holds everything else. Every bot
+("PROGRAM") is a separate Linux account with its own XFCE desktop, browser and terminal. You watch
+each desktop live, take control of it when a human is needed, chat with the bots, feed them
+markdown "brain" files, and point them at any OpenAI-compatible LLM endpoint or at the
+Anthropic API.
+
+No cloud service, no account, no build step: Python 3.12 from Ubuntu's own packages and a
+vanilla-JS web UI.
+
+## Screenshots
+
+Captured from a running grid (Ubuntu 24.04 VM, two programs, a local Ollama model).
+
+**A program at work: chat and tool calls on the left, its live desktop on the right**
+
+![Chat with a live desktop](docs/screenshots/01-bot-chat-live-desktop.png)
+
+**Take control: your mouse and keyboard drive the desktop, the program's screen tools pause**
+
+![Take control](docs/screenshots/08-take-control.png)
+
+**Grid view: every desktop at once**
+
+![Grid view](docs/screenshots/02-grid-view.png)
+
+**Brain: markdown files that shape each program**
+
+![Brain editor](docs/screenshots/03-brain-editor.png)
+
+| | |
+|---|---|
+| ![New program wizard](docs/screenshots/09-new-program.png) New program wizard | ![LLM providers](docs/screenshots/10-global-settings.png) LLM providers |
+| ![Resources](docs/screenshots/04-resources.png) Resources, secrets and MCP servers | ![Routines](docs/screenshots/05-routines.png) Scheduled routines |
+| ![Files](docs/screenshots/06-files.png) Files | ![Program settings](docs/screenshots/07-bot-settings.png) Program settings |
+| ![Shared resources](docs/screenshots/11-shared-resources.png) Shared resources (Settings) | |
+
+## Architecture
+
+```
+ Windows host                         Ubuntu 24.04 VM  ("THE GRID")
+┌──────────────────────┐   HTTP/WS   ┌───────────────────────────────────────────────────────────┐
+│ Cybertron app window  │────────────▶│ cybertron.service   user "cybertron"   port 7717            │
+│ (Edge/Chrome --app)  │   :7717     │  control server: web UI, API, SSE, agent loop, scheduler  │
+│                      │             │  SQLite /var/lib/cybertron/grid.db  + brain files          │
+│ Start-Cybertron.ps1   │             │  holds the LLM API keys ──────────────▶ LLM endpoint      │
+│  keeps the VM alive  │             │        │ sudo gridctl (root helper, validated arguments)  │
+└──────────────────────┘             │        ▼                                                  │
+                                     │  per bot  "bot-<slug>"  (own Linux user, own home)        │
+                                     │ ┌───────────────────────────────────────────────────────┐ │
+                                     │ │ cybertron-desktop@<slug>   Xtigervnc :N + XFCE         │ │
+                                     │ │    └ /run/cybertron/<slug>/vnc.sock  ◀─ live view      │ │
+                                     │ │ cybertron-botd@<slug>      tool daemon (shell, files,  │ │
+                                     │ │    └ /run/cybertron/<slug>/botd.sock    browser, GUI)  │ │
+                                     │ │ Chrome/Chromium  (DevTools port 9300+N, loopback)     │ │
+                                     │ └───────────────────────────────────────────────────────┘ │
+                                     │  nft table "inet cybertron": bots cannot reach the server, │
+                                     │  each other's browser ports, or (optionally) the internet;│
+                                     │  port 7717 only answers this PC (there is no login)       │
+                                     └───────────────────────────────────────────────────────────┘
+```
+
+- The **agent loop runs in the control server**, not in the bot's account. The bot has a shell,
+  so anything in its account is readable by it; the LLM API key therefore never leaves the server.
+- **botd** only executes tools (shell, files, browser over CDP, mouse/keyboard) as the bot's user.
+- The **live desktop** is the bot's real X display. The browser connects to
+  `/api/bots/<id>/vnc` (a WebSocket that only the UI's own origin may open) and the server relays
+  to the bot's VNC unix socket. There is no VNC TCP port.
+- **There is no login.** The UI opens straight into the grid. The PC it runs on is protected by
+  your own sign-in; what protects Cybertron is that its port only answers that PC (see
+  [Security model](#security-model-and-its-limits)).
+- **gridctl** is the only code that runs as root. The server reaches it through one sudoers rule.
+
+Repository layout: `server/` control server, `botd/` tool daemon, `common/` shared constants and
+tool schemas, `web/` UI, `vm/` provisioning + root helper + systemd units, `windows/` installer and
+launcher, `scripts/` dev helpers, `tests/`. [`SPEC.md`](SPEC.md) is the interface contract.
+
+## Quick start on Windows (WSL2)
+
+Requirements: Windows 10 2004+ or Windows 11, virtualization enabled, about 6 GB of free disk,
+8 GB RAM or more (each running bot desktop with a browser uses roughly 0.5-1 GB).
+
+1. Put this folder on a local drive, for example `C:\Cybertron`.
+2. Open **Windows PowerShell** in that folder and run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\windows\Install-Cybertron.ps1
+   ```
+
+   It creates a dedicated WSL distribution called `Cybertron` (Ubuntu 24.04; an Ubuntu you already
+   have is not touched), provisions it (5-15 minutes the
+   first time) and creates a **Cybertron** shortcut on the Desktop and in the Start menu.
+   If WSL itself was never installed, the script tells you the one command that needs an
+   administrator PowerShell and a reboot.
+3. The Cybertron window opens, straight into the grid. There is nothing to type: no password, no
+   setup token, on the first run or later. (A password login still exists as an opt-in for people
+   who open the UI to a network: `--auth password`, see the security section.)
+
+Using a "real" VM instead (Hyper-V, VMware, VirtualBox, Parallels), or installing by hand:
+see [`windows/README.md`](windows/README.md). On any Ubuntu 24.04 machine the whole Linux side is:
+
+```bash
+sudo bash vm/provision.sh        # idempotent; prints the URL and who can reach it
+```
+
+Run over ssh, it lets the machine you are connecting from open the UI (and nothing else); run at
+the VM's console, the VM's private subnets. `--allow-from <ip[,ip/cidr...]>` sets the list
+explicitly.
+
+## Connecting an LLM
+
+**SETTINGS → LLM providers → add.** Any endpoint that speaks the OpenAI Chat Completions API
+with streaming and tool calls works, and so does the Anthropic Messages API (Claude models).
+Which of the two a provider speaks is its **protocol**: `openai` (the default) or `anthropic`.
+Press **TEST** after saving: it checks a plain reply and a tool call.
+
+The form starts from a preset. **Cloud** presets only need an API key pasted: **DeepSeek**,
+**Claude**, **OpenAI**. **Your own** presets need the address of your server: **Corporate** and
+**Local**. A preset fills in the protocol, base URL and sensible limits; everything stays
+editable. **LIST MODELS** saves the form and asks the endpoint what it offers, so it also works
+before a model is chosen. A provider added that way has no model yet (it is stored as
+`choose-a-model`, shown as "no model"): pick one and press **Save**, otherwise programs that use
+the provider's default model stop with "No model is chosen for this provider yet". On a provider
+that already has a model, LIST MODELS with an empty model field leaves the stored model alone.
+
+| Provider | Base URL | Model (example) | Notes |
+|---|---|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` or `deepseek-reasoner` | API key from the DeepSeek console. Reasoning text is shown as a collapsible "thinking" block. |
+| Corporate: an OpenAI-compatible server or gateway in your network (vLLM, TGI, LiteLLM, ...) | `https://llm.example.internal/v1` | whatever the server lists | Use **LIST MODELS**. Extra headers and a "verify TLS" switch are available for internal gateways with private certificates. The model must support tool/function calling. |
+| Local: Ollama, LM Studio, vLLM on your own machine | `http://<host>:11434/v1` (Ollama's port) | e.g. `qwen2.5:14b` | No API key. Pick a model with tool support. |
+| OpenAI | `https://api.openai.com/v1` | whatever **LIST MODELS** shows | Protocol `openai`. Models that want `max_completion_tokens` instead of `max_tokens`, or accept only their default temperature, are detected from the first refusal and handled from then on. |
+| Claude (Anthropic) | `https://api.anthropic.com` | e.g. `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5` | Protocol `anthropic`. API key from the Claude Console. `/v1` at the end of the URL is accepted too. Tick **vision**; set the context size to the model's window (1 000 000 for the models named here). |
+
+Notes for the `anthropic` protocol:
+
+- **Max output tokens** is always sent (the API requires it) and includes the model's thinking.
+  8192 is fine for everyday work; raise it if replies or large file writes are cut off.
+- **Temperature** is not sent: the current API version refuses it on every model (the same goes
+  for `temperature`, `top_p` and `top_k` in the extra body, which are left out too). To use it
+  with an older model, add the header `anthropic-version: 2023-06-01` to the provider; it is then
+  sent limited to 0–1, the range that API accepts.
+- **Extra body** is merged into the Messages request as it is. Fields of the OpenAI dialect
+  (`reasoning_effort`, `max_completion_tokens`, ...) left over from a provider that was switched
+  to this protocol are refused by the API ("Extra inputs are not permitted"): remove them.
+- **Context tokens** must not be higher than the model's real window. If a reply stops because the
+  window is full, the grid condenses the conversation and says so; it does not help to raise max
+  output tokens in that case.
+- **Thinking**: current Claude models think on their own, but return no thinking text unless
+  asked. To see it in the "thinking" block, put
+  `{"thinking": {"type": "adaptive", "display": "summarized"}}` into the provider's *extra body*.
+  `{"output_config": {"effort": "low"}}` (or `medium`, `high`, `xhigh`, `max`) sets how hard the
+  model works. Cybertron shows thinking but does not send it back to the model on later steps.
+- **Prompt caching** of the system prompt and tool list is on (cheaper, faster steps within a
+  run). `{"cache_control": false}` in the extra body turns it off.
+- Gateways that speak the Anthropic API (LiteLLM, a company proxy) work the same way: their URL
+  as base URL, and custom headers if they want `Authorization: Bearer ...` instead of `x-api-key`.
+
+Reaching an LLM server that runs **on the Windows host** from inside the VM: `localhost` inside
+the VM is the VM itself. Use the Windows machine's LAN address, make the LLM server listen on all
+interfaces (for Ollama: set `OLLAMA_HOST=0.0.0.0`) and allow it through the Windows firewall.
+
+Set the provider's **context size** honestly: Cybertron compacts old conversation turns when the
+history passes 75 % of it. Tick **vision** only for models that accept images; screenshots are
+then sent to the model, otherwise the bot works from text snapshots of the page.
+
+## Creating a bot
+
+**+ NEW PROGRAM** → name, role, colour, provider, optional starting identity → create. The server
+allocates a display, `gridctl` creates the Linux user `bot-<slug>` and starts its desktop; the
+live view appears on the right after a few seconds. Then just type in the chat.
+
+- **Approval mode** `auto` lets the bot act freely; `ask` makes every state-changing tool call
+  (shell, file writes, clicks, typing) wait for APPROVE / DENY / ALWAYS ALLOW.
+- Sending a message while the bot is working **steers** it at its next step. **STOP** cancels the
+  current run, **PAUSE** holds the bot, **KILL** (top right) stops every bot and refuses new runs.
+- The window titled **BOT TERMINAL** on each desktop is a live transcript of every shell command
+  the bot runs.
+- **Routines** run a prompt on a schedule (`every 30m`, or cron such as `0 9 * * 1-5`).
+- **Resources** tell a bot about systems it may use (URLs, shares, hosts) and can carry secret
+  environment variables that are exported into the bot's shell. The bot can read those values.
+
+### MCP servers
+
+A resource of kind **MCP server** connects a bot to a [Model Context Protocol](https://modelcontextprotocol.io)
+server; its tools appear to the bot as extra functions named `mcp__<server>__<tool>`.
+
+- **HTTP server**: choose transport *HTTP*, enter the URL (for example `https://mcp.example.com/mcp`)
+  and, if the server wants a token, a header such as `Authorization` = `Bearer …`. **TEST CONNECTION**
+  saves the list and connects: the server's tools are listed and each can be switched off (save
+  again to keep the switches). The control server makes
+  the connection, so the header values never reach the bot's desktop, the model or the logs, and
+  they are never shown again (leave a value empty to keep it; after changing the address to
+  another host they must be entered again).
+- **Command server**: choose transport *Command* and give the program and its arguments one per
+  line, exactly as you would type them without a shell, e.g. `npx` with `-y` and
+  `@modelcontextprotocol/server-filesystem` and `/home/bot-scout/projects`. It runs inside the
+  VM as the bot's own Linux user, with the bot's permissions and network policy, at most 8 per
+  bot. What the command needs (`node`, `uvx`, …) must be installed for that user. Variables
+  entered here are given to this process only.
+- **Shared resources** (Settings, next to Shared brain; the same editor) apply to every bot and
+  show read-only under *Shared* in each bot's Resources tab. To test a shared command server,
+  pick the program to run it as. They work like this: an MCP server added
+  there is available to all of them, notes and locations appear in every bot's prompt, and secret
+  variables are exported into every bot's shell (a bot's own resource wins when both define the
+  same name).
+
+Security notes: an MCP server is third-party code and text. Tool descriptions and results are
+treated as untrusted content, but a server you add can still mislead a bot or receive whatever
+the bot passes to it, so add only servers you trust. In approval mode `ask` every MCP tool call
+waits for approval (ALWAYS ALLOW is per tool of one server: it ends when that resource is
+renamed or removed, or when another server takes over its name). KILL, STOP and PAUSE cancel
+running MCP calls and stop command servers.
+
+- **A local HTTP server must hold its port.** The control server sends the configured headers
+  to whoever answers at the URL. On the VM any bot can listen on a free port of 1024 or above
+  (the firewall cannot tell who owns a listening socket), so for a URL such as
+  `http://127.0.0.1:8098/mcp` a bot could take the port while your server is down and would be
+  handed the headers at the next run or TEST CONNECTION. Run such a server as a service that
+  starts before the bots and stays up, or give it a port below 1024. The editor warns about
+  such addresses.
+- **HTTP MCP servers work for bots with Internet off.** They are contacted by the control
+  server, not from the bot's desktop, so the bot's firewall is not involved: a bot with Internet
+  off is still offered the tools of its own and of every shared HTTP MCP server and can pass
+  data to them as tool arguments. Do not share an external MCP server if one of your bots must
+  stay offline; use per-bot MCP resources for the others instead. (Command servers do follow
+  the bot's network policy.)
+- **Command servers are per bot.** A shared command server runs once per bot, as that bot's
+  user, and each bot is offered only what its own instance lists; one bot cannot change the
+  tools another bot sees. Variables given to a command server can be read by that bot; they are
+  masked (`***`) in tool results and error messages, like header values.
+- A server whose tool list cannot be read is left out of the run and tried again after a pause
+  (1 minute, growing to 5); TEST CONNECTION tries at once and, for a command server, always
+  starts a fresh process. A command server that stops answering is stopped and started again at
+  the next use. Tool schemas a model provider would refuse (for example `anyOf` at the top
+  level) are replaced by "any arguments" and marked in the tool list.
+
+Supported: protocol revision 2025-11-25 (and 2025-06-18, 2025-03-26,
+2024-11-05 servers) over Streamable HTTP and stdio; the old HTTP+SSE transport, OAuth sign-in,
+sampling and MCP resources/prompts are not supported. To try it without a real server:
+`python3 scripts/mock_mcp.py --http --port 8098` and add `http://127.0.0.1:8098/mcp`.
+
+## Brain files
+
+A bot's long-term context is a set of markdown files (tab **BRAIN**): drag and drop `.md` files or
+edit them in place.
+
+- `IDENTITY.md` - who the bot is and how it should work. Always first.
+- `MEMORY.md` - written by the bot itself (`memory_write`); what it wants to remember.
+- Anything else you add: procedures, glossaries, project notes.
+- **ALWAYS** files are put into the system prompt in full on every run (budget 48 000 characters;
+  what does not fit is demoted for that run). **REFERENCE** files are only listed, and the bot
+  opens them on demand.
+- **Shared brain** (Settings) applies to every bot.
+
+### Zip import and structure review
+
+Drop a `.zip` (up to 50 MB, 2000 entries, 200 MB unpacked) into the brain step of the New Program
+wizard or into the **BRAIN** tab. The grid reads it without unpacking it to disk: every `.md`,
+`.markdown`, `.mdown` or `.txt` file inside becomes a **REFERENCE** brain file named after its
+path (`guides/deploy/rollback.md` becomes `guides - deploy - rollback.md`). Nothing you already
+have is replaced: a clashing name gets a number, and an `IDENTITY.md` or `MEMORY.md` from the
+archive arrives as `Imported IDENTITY.md` / `Imported MEMORY.md`. Everything else (images, PDFs,
+oversized or non-UTF-8 files, symlinks, hidden files) is listed as skipped with the reason.
+Encrypted archives are refused.
+
+For a program (not the shared brain) the original archive is also placed in its home as
+`~/brain-import/<name>.zip`, so it can unpack and inspect the parts that did not become brain
+files.
+
+With **Review brain structure on first start** ticked in the wizard (the default), the program's
+first run, as soon as its desktop is up, is a read-only audit of its brain: it reads every file,
+unpacks the archives, checks for one topic per file, clear titles, duplicated or contradicting
+instructions, files that are too large for **ALWAYS**, secrets that belong in Resources, and so
+on. It writes `~/brain-review/REPORT.md`, puts proposed restructured files in
+`~/brain-review/proposed/`, and ends with a summary in chat. It never changes the brain itself;
+you apply what you agree with. **Review structure** in the BRAIN tab runs the same audit at any
+time.
+
+## Take control
+
+The desktop pane is view-only until you press **TAKE CONTROL**. From then on your mouse and
+keyboard drive the bot's desktop and the bot's screen tools are refused (shell and file tools
+keep working), so you can sign in to a site, solve a CAPTCHA or fix something by hand. **HAND
+BACK** returns control; the bot is told a human used the desktop and re-inspects it. A bot can
+also ask for this itself ("request human"). Fullscreen gives the desktop the whole window; the
+paste button sends your clipboard text into the desktop.
+
+Logins you perform stay in that bot's browser profile (`~/.cybertron/chrome-profile`).
+
+## Security model and its limits
+
+What Cybertron enforces:
+
+- **One Linux account per bot.** Homes are `0750`; a bot cannot read another bot's files or the
+  server's data directory. Each bot has its own private `/tmp` (so files you want to hand to a bot
+  go into its home, not into `/tmp`).
+- **A bot only runs inside its two systemd units** (`cybertron-desktop@<slug>`, `cybertron-botd@<slug>`).
+  There is no login session and no `systemd --user` manager for bot accounts, cron and `at` are
+  denied (`/etc/cron.deny`), lingering and every other polkit action are refused for the group
+  `ngbots`. Inside the units a bot does not see other accounts' processes
+  (`ProtectProc=invisible`). **Stopping a desktop ends every process of that account**, wherever
+  it was started.
+- **Browser sandbox stays on.** On Ubuntu 24.04 Chromium only gets its sandbox through an AppArmor
+  profile, which `provision.sh` installs (`/etc/apparmor.d/cybertron-chromium`). If the sandbox
+  cannot start, the bot's browser does not start either; running it with `--no-sandbox` is an
+  explicit operator decision (`provision.sh --allow-no-sandbox`, undo by deleting
+  `/etc/cybertron/allow-no-sandbox`).
+- **Keys stay in the server.** LLM API keys live in the server's SQLite database
+  (`/var/lib/cybertron`, mode `0750`, owner `cybertron`). Bots never receive them.
+- **No exposed desktops.** VNC is a unix socket per bot (`0660`, group `cybertron`) and each X
+  display requires that bot's X authority cookie.
+- **No login - the network is the lock** (`CYBERTRON_AUTH=none`, the default). The UI asks for
+  nothing; it is as protected as the PC it runs on, which you already sign in to. What Cybertron
+  enforces instead is *who can connect to port 7717 at all*:
+  - **WSL:** the server listens on `127.0.0.1` inside the distribution (`CYBERTRON_BIND`). Windows
+    reaches it through WSL's localhost forwarding; no other machine can.
+  - **Any other VM:** the server listens on `0.0.0.0`, and everything except the VM itself and the
+    addresses in `CYBERTRON_ALLOW_FROM` (`/etc/cybertron/cybertron.env`, comma separated IPs/CIDRs)
+    is dropped - twice: by the firewall (`nft` table `inet cybertron`, chain `input`, rebuilt by
+    `gridctl firewall-sync` and checked every minute) and again by the server itself, so a
+    flushed ruleset does not open the UI. The list is written once, when Cybertron is first
+    installed: the address the installer's ssh connection came from (your Windows PC), or, when
+    provisioned at the console, the VM's directly connected private subnets. Re-provisioning
+    never changes it; only `--allow-from` does. IPv6 is loopback-only unless you list addresses.
+    `sudo /opt/cybertron/vm/gridctl access` shows the policy in force, and so does
+    Settings > About in the UI.
+  - **Bots stay locked out** of the port by their own firewall rule, wherever the server listens.
+- **Web pages cannot drive the UI.** With no login, these checks are the only thing between a
+  page open in your browser (including one served by a bot) and the grid, and they apply to every
+  request: the server only answers to its own host names (IP addresses, `localhost`, the machine
+  name; `CYBERTRON_ALLOWED_HOSTS` adds more - this is what stops DNS rebinding); every `/api`
+  request whose `Origin` is not the UI's own address is refused, as is anything the browser
+  itself marks as coming from another site (`Sec-Fetch-Site`); the live-desktop WebSocket must
+  carry the UI's own `Origin`; every state-changing request must carry the `X-Cybertron: 1`
+  header, which a foreign page cannot add.
+- **Firewall** (`nft list table inet cybertron`): bots cannot connect to the control server port
+  (on any address of the VM, nor to that port number anywhere else),
+  a browser DevTools port is reachable only by its own bot, and bots with internet access switched
+  off can only reach loopback. For those bots DNS is closed too, including the system resolver's
+  own API (systemd-resolved over D-Bus and its varlink socket), which would otherwise look names
+  up on the bot's behalf.
+- **Fail closed.** A desktop does not start unless that bot's rules are present in the live
+  ruleset, and a bot is not created when they cannot be loaded. A restart of `nftables.service`
+  reloads the table; a watchdog timer (`cybertron-firewall-check.timer`, every minute) reloads it
+  if anything else flushed it.
+- **One audited root entry point.** The server is unprivileged; `gridctl` validates every
+  argument and never evaluates config files. Tool calls, approvals and control changes are in the
+  audit log.
+
+What it does **not** protect against - read this before giving a bot real credentials:
+
+- **Whoever can reach the UI owns the bots.** There is no password in front of it. That means
+  **any local process and any user account on the Windows PC** (through `localhost` in WSL mode,
+  from the PC's address in VM mode - including other WSL distributions, which share Cybertron's
+  network stack), **and every machine or address listed in `CYBERTRON_ALLOW_FROM`**, has full
+  control: it can read every chat and file, drive every desktop, read the secrets you gave the
+  bots, and run commands as any bot. Malware on the PC needs no further step. A whole subnet in
+  the list (the default when provisioning at the VM's console) means every device on that
+  network. The traffic is plain HTTP and addresses can be spoofed on a hostile LAN: keep the VM
+  on a host-only/NAT network. If that is not the trust you want, **turn the password back on**:
+
+  ```bash
+  sudo bash /opt/cybertron/vm/provision.sh --skip-packages --auth password
+  ```
+
+  This sets `CYBERTRON_AUTH=password` and `CYBERTRON_SESSION_KEY=required` and prints the **setup
+  token** (`/etc/cybertron/setup-token`) with which the admin password is chosen in the browser on
+  the next visit. Sessions are then an HttpOnly/SameSite=Strict cookie plus a session key kept in
+  the browser's storage for exactly this address and port. `CYBERTRON_ALLOW_FROM` keeps applying
+  if it is set; remove the line (and run `sudo /opt/cybertron/vm/gridctl firewall-sync && sudo
+  systemctl restart cybertron`) to open a password-protected UI to a whole LAN. `--auth none`
+  switches back.
+- **The firewall is the only thing between a bot and the UI.** A bot is a local process: it
+  connects over loopback like you do, and the server cannot tell the two apart. What keeps bots
+  out is the nft rule on their user ids, nothing else (there used to be a password behind it).
+  If root or another tool flushes the nft ruleset (`nft flush ruleset`, a firewall manager, a
+  bot with `allow sudo`), every bot can drive the whole grid until the watchdog reloads the
+  table (within a minute). For other machines the server's own check of the client address
+  stays in force meanwhile; for bots it does not. If bots must stay locked out even then, use
+  `--auth password`.
+- **Do not forward the UI port on the host.** A port forward on the PC (VirtualBox/VMware NAT
+  port forwarding, `netsh interface portproxy`, an ssh `-R`/`-L` listener, a reverse proxy) that
+  a bot can reach hands the bot's connection back to Cybertron with the PC's own, allowed address.
+  The firewall stops bots from connecting to the UI port *number* on any address, which covers
+  a forward on the same port; a forward listening on a **different** port cannot be recognised.
+  Reach the VM by its own address instead, or use `--auth password` behind a forward or proxy.
+- **A bot is an untrusted program with a shell.** Whatever it can reach (the internet, your LAN,
+  the secrets you put in its Resources, sites you signed in to on its desktop) it can use or leak,
+  including under the influence of a web page it reads (prompt injection). Use `ask` mode and
+  dedicated low-privilege accounts for anything that matters.
+- **`allow sudo` is root on the VM.** A bot with sudo can read the server's database (API keys),
+  rewrite the firewall and reach other bots. Treat it as "this bot owns the VM".
+- **The VM is the trust boundary, not the bot account.** Bots share a kernel; a local privilege
+  escalation in Ubuntu breaks the separation between bots. Do not put anything in the VM that no
+  bot may ever see.
+- **WSL2 is a thinner wall than a real VM.** By default a WSL distribution can start Windows
+  programs as you ("interop": `powershell.exe`, or `wsl.exe -u root` straight back in as root) and
+  mounts your Windows drives readable *and writable* (`/mnt/c`). `provision.sh` therefore writes
+  `[interop] enabled=false`, `appendWindowsPath=false` and `[automount] enabled=false` to
+  `/etc/wsl.conf`, and hides WSLg (`/mnt/wslg`, the X/Wayland server that draws on your Windows
+  desktop) from the bots. **This applies after the distribution restarts** (`wsl --terminate
+  <distro>` or `wsl --shutdown`; the Windows installer does it for you); until then bot desktops
+  refuse to start. `--wsl-keep-windows-drives` (Windows installer: `-KeepWindowsDrives`) keeps the Windows access - for every bot. A bot
+  with `allow sudo` can undo all of it. For a machine that only runs Cybertron in WSL, also set
+  `guiApplications=false` under `[wsl2]` in `%USERPROFILE%\.wslconfig`. A normal VM
+  (Hyper-V/VMware/VirtualBox) isolates better.
+- **Loopback services of other bots.** The firewall cannot tell who owns a listening socket: if
+  bot A starts a web server on `127.0.0.1:3000`, bot B can connect to it.
+- **Internet "off" does not cover HTTP MCP servers.** They are reached through the control
+  server (see MCP servers above), so a bot with Internet off can still use them.
+- **Internet "off" is network-level only.** It blocks sockets, not ideas: such a bot still talks
+  to the LLM through the server (its messages and tool results go to your LLM provider), can use
+  services on loopback, including ones another bot runs, and can be given `allow sudo`, which
+  removes every limit.
+- **Display names are not private.** Another bot cannot read or draw on a desktop (X authority
+  cookie, private `/tmp`), but X also uses a machine-wide socket *name* per display. A bot that
+  grabs the name of another bot's display keeps that desktop from starting; Cybertron detects this
+  at the next start of the victim, kills every process of the offending bot and logs it
+  (`journalctl -u 'cybertron-desktop@*' | grep SECURITY`).
+- **Plain HTTP.** The UI is served without TLS on port 7717. Never expose it to the internet,
+  with or without the password. To bind differently: `sudo bash /opt/cybertron/vm/provision.sh
+  --skip-packages --bind <address>`.
+
+## Upgrading from NeonGrid
+
+Cybertron is the new name of NeonGrid. An installed NeonGrid is upgraded in place: every bot
+keeps its Linux account and home folder, its browser profile (logins included), chat history,
+brain files, routines, resources and their secrets, its "allow sudo" and internet switches; the
+grid keeps its providers and API keys, port, bind address, allow-list and login mode. Nothing
+is reinstalled and no bot is created again.
+
+**Linux VM (Hyper-V, VMware, VirtualBox, Parallels, bare Ubuntu):**
+
+1. Make a backup first. The simplest one is a snapshot of the VM. Without snapshots:
+   `sudo systemctl stop neongrid 'neongrid-botd@*' 'neongrid-desktop@*'` and then
+   `sudo tar -C / -czf /root/neongrid-backup.tgz etc/neongrid var/lib/neongrid home etc/sudoers.d`.
+2. Copy the new Cybertron folder into the VM (anywhere, for example your home directory; not into
+   `/opt/neongrid`).
+3. Optional, changes nothing: `sudo python3 vm/legacy-migrate plan` lists what will happen.
+4. Run `sudo bash vm/provision.sh` from that folder, with the options you would normally use.
+
+On Windows the Linux side is this same script, run inside the existing WSL distribution; see
+[`windows/README.md`](windows/README.md) for the installer.
+
+What `provision.sh` does when it finds NeonGrid (each step is logged; the bots are down from
+step 2 until the end of the run, typically a minute or two):
+
+1. Checks first, and refuses before anything is changed (the message says what it found and what
+   to do) when:
+   - the machine has a NeonGrid **and** a Cybertron installation that both hold data (settings,
+     bots or a database): merging two grids would be a guess;
+   - `/var/lib/neongrid` or `/etc/neongrid` is a mount point (its own volume), is not a directory,
+     or a file exists under both the old and the new name with different content;
+   - the script was started from inside a bot's desktop or tool daemon (or the server itself),
+     which the migration has to stop: run it from an ssh session, the console, or
+     `wsl -d <distribution> -u root`.
+2. Installs packages as usual (NeonGrid keeps running meanwhile), then stops the NeonGrid server,
+   the firewall watchdog and every bot desktop and tool daemon the regular way, so browsers write
+   their profiles.
+3. Removes what is going to be written again under the new name, so that nothing named NeonGrid
+   stays active: the `neongrid*.service` units and their enablement, the nft table
+   `inet neongrid`, `/etc/sudoers.d/neongrid`, the tmpfiles, polkit, D-Bus and AppArmor files,
+   `/opt/neongrid` and left-over copies of it.
+4. Renames what holds your data instead of copying it: `/etc/neongrid` becomes `/etc/cybertron`
+   (`neongrid.env` becomes `cybertron.env`, with `NEONGRID_*` keys rewritten to `CYBERTRON_*` and
+   values left as they are, except a value that is a path inside one of the renamed directories,
+   such as `NEONGRID_WEB=/opt/neongrid/web`: it follows its directory; anything else that still
+   mentions an old directory is listed in a warning for you to edit), `/var/lib/neongrid` becomes
+   `/var/lib/cybertron`, each `/etc/sudoers.d/neongrid-bot-<slug>` becomes `cybertron-bot-<slug>`,
+   and the account and group `neongrid` become `cybertron` with the same uid and gid. Drop-ins you
+   made for the units (`systemctl edit neongrid`, i.e. `/etc/systemd/system/neongrid*.service.d/`)
+   move to the matching `cybertron*.service.d/` unchanged; one that still mentions NeonGrid paths
+   or variables is named in a warning. Nothing is overwritten.
+5. In every bot's home, as that bot: `~/.neongrid` becomes `~/.cybertron` (a link `~/.neongrid`
+   stays, so paths in old conversations and brain files still work), and the old desktop
+   launchers are removed; the new ones are written when the desktop starts.
+6. Continues with normal provisioning, then enables and starts the desktops that were enabled
+   before.
+
+If a run is interrupted (power loss, a failed step), run `sudo bash vm/provision.sh` again: it
+continues where it stopped. The record is in `/var/lib/cybertron-migration` (root only): `log`,
+the list of desktops that were enabled, and `etc-neongrid.tar`, a copy of the old `/etc/neongrid`
+and sudoers files as they were (it contains the resource secrets; delete the directory once you
+are satisfied). `provision.sh --uninstall` removes it too, along with anything else a NeonGrid
+installation left on the machine, migrated or not. On a machine that has both a NeonGrid and a
+Cybertron installation with data, `--uninstall` refuses and changes nothing, because it would
+delete both with all their bots; `--uninstall-both` does exactly that.
+
+Not renamed, on purpose: the group `ngbots`, the bot accounts `bot-<slug>`, and the database file
+`grid.db`. Old journal entries stay under their old unit names (`journalctl -u neongrid`). If you
+set `NEONGRID_DATA` to a directory of your own, the data stays there and only changes owner. If
+`/var/lib/neongrid` is a symbolic link to a directory (data on another disk), the link itself is
+renamed to `/var/lib/cybertron` and the data stays where it is. If it is a separate mounted
+volume, the run stops at the first check, before anything is changed, and tells you how to mount
+the volume at `/var/lib/cybertron`; the next run then uses it. Going back to NeonGrid afterwards
+means restoring the backup.
+
+## Operating it
+
+| Task | Command (inside the VM) |
+|---|---|
+| Server log | `journalctl -u cybertron -f` |
+| A bot's desktop / tool daemon log | `journalctl -u cybertron-desktop@<slug> -u cybertron-botd@<slug> -f` |
+| List bots and unit states | `sudo /opt/cybertron/vm/gridctl list` |
+| Restart one desktop | `sudo /opt/cybertron/vm/gridctl desktop-restart <slug>` |
+| Show the firewall | `sudo nft list table inet cybertron` |
+| Reload the firewall and all bot isolation rules | `sudo /opt/cybertron/vm/gridctl firewall-sync` |
+| Update after changing the code | `sudo bash vm/provision.sh --skip-packages` - restarts the server and the tool daemons of running bots; desktops and browsers keep running. Add `--restart-bots` when the update notes say the desktop units changed (it closes the bots' browsers). |
+| Remove Cybertron from the VM | `sudo bash /opt/cybertron/vm/provision.sh --uninstall` (bots, their homes and the server data are deleted; so is a NeonGrid installation that was never upgraded. With both a NeonGrid and a Cybertron installation that hold data it refuses: `--uninstall-both` removes both) |
+| Who can reach the UI | `sudo /opt/cybertron/vm/gridctl access` (and `grep -E 'AUTH|BIND|ALLOW_FROM' /etc/cybertron/cybertron.env`) |
+| Let another address in / change the list | `sudo bash /opt/cybertron/vm/provision.sh --skip-packages --allow-from <ip[,ip/cidr...]>` - or edit `CYBERTRON_ALLOW_FROM` in `/etc/cybertron/cybertron.env`, then `sudo /opt/cybertron/vm/gridctl firewall-sync && sudo systemctl restart cybertron` |
+| Turn the password login on / off | `sudo bash /opt/cybertron/vm/provision.sh --skip-packages --auth password` / `--auth none` |
+| Lost admin password (password mode only) | stop the server, `sudo sqlite3 /var/lib/cybertron/grid.db "DELETE FROM settings WHERE key='admin_pw'"`, start it, set up again with the setup token |
+
+On Windows: `Start-Cybertron.ps1 -Stop` shuts the WSL distribution down. `Install-Cybertron.ps1
+-AllowFrom auto` (ssh mode) lets this PC in again after its address changed.
+
+Development without a VM (macOS/Linux): `make test` runs the unit tests, `make run-fake` starts
+the server with simulated desktops against the mock LLM (no login; `make run-fake AUTH=password`
+for the password mode). `scripts/dev-parallels.sh user@vm`
+syncs the repository to a VM over ssh and re-provisions it.
+
+## Troubleshooting
+
+**The Cybertron window says it cannot connect / the launcher times out.**
+In the VM: `systemctl status cybertron` and `journalctl -u cybertron -n 50`. Under WSL, check that
+systemd is running (`wsl -d Cybertron -u root systemctl is-system-running`; older installs live in `Ubuntu-24.04`); if not, run
+`wsl --update`, `wsl --shutdown`, and start Cybertron again. Re-running the installer is always safe.
+
+**The desktop pane stays on "starting" or shows a stopped desktop.**
+`journalctl -u cybertron-desktop@<slug> -n 80`. Typical causes:
+- *Xtigervnc refuses an option* (different TigerVNC build): the one invocation is in
+  `/opt/cybertron/vm/session/desktop-session.sh`; the TCP-listener flags can be replaced without
+  editing it by writing them to `/etc/cybertron/xvnc-tcp-flags` (for example `-localhost`).
+- *`gridctl session-prep` fails* (it runs as root before every start and is the safety gate;
+  its message is in `systemctl status cybertron-desktop@<slug>`):
+  - "firewall rules ... refusing to start": `sudo /opt/cybertron/vm/gridctl firewall-sync` shows
+    why the rules do not load (the kernel must support nftables: `sudo nft list ruleset`).
+  - "Windows interop is enabled" / "Windows drive mounted" (WSL): restart the distribution once
+    from Windows, `wsl --terminate <distro>` or `wsl --shutdown`, then start Cybertron again.
+  - "X display :N is in use by ...": something that is not a bot occupies that display number.
+- *Status `226/NAMESPACE`*: the bot's private `/tmp` directory is missing;
+  `sudo /opt/cybertron/vm/gridctl firewall-sync` recreates it.
+- The unit hit its restart limit: `sudo /opt/cybertron/vm/gridctl desktop-restart <slug>`.
+
+**The bot says the browser will not start.**
+`cat /etc/cybertron/browser` must name an existing binary; try it by hand on the bot's desktop
+(TAKE CONTROL → the browser icon). On arm64 the browser is Chromium from `ppa:xtradeb/apps`;
+on amd64 it is Google Chrome. Re-run `sudo bash vm/provision.sh` if the download failed.
+"No usable sandbox": the AppArmor profile is missing or was refused; `sudo bash
+/opt/cybertron/vm/provision.sh --skip-packages` installs it and tests the sandbox (look for
+"browser sandbox: ok"), `sudo dmesg | grep -i apparmor` shows denials. Only if the sandbox cannot
+be made to work on your kernel: `--allow-no-sandbox`.
+
+**Provider TEST fails.**
+The error text is the endpoint's own answer. Check the base URL ends in `/v1` (protocol
+`openai`; for `anthropic` it is just `https://api.anthropic.com`), that the protocol matches the
+endpoint, the model name exists (LIST MODELS), and that the VM can reach the host
+(inside the VM: `curl -v <base_url>/models` for protocol `openai`, `curl -v <base_url>/v1/models`
+for `anthropic`, e.g. `https://api.anthropic.com/v1/models`; any HTTP answer, even 401 without a
+key, means the host is reachable). "tools_ok: false" means the model answered but did not produce a tool call: pick a model
+with function-calling support.
+
+**A bot cannot reach the internet / can reach it although switched off.**
+`grep INTERNET /etc/cybertron/bots/<slug>.conf` and `sudo nft list table inet cybertron`. If the
+table is missing: `sudo systemctl restart cybertron-firewall` and read its log; the kernel must
+support nftables (`nft list ruleset` must work). `gridctl bot-status <slug>` reports
+`"firewall": "missing"` while a bot's rules are not live.
+
+**The UI does not load from my PC (VM mode), but `curl http://127.0.0.1:7717/api/auth` works inside the VM.**
+The VM only accepts the addresses in `CYBERTRON_ALLOW_FROM`, and your PC is not (or no longer) one
+of them - typically after its address changed. `sudo /opt/cybertron/vm/gridctl access` shows the
+list; the server log (`journalctl -u cybertron`) names the refused address. Fix it from Windows with
+`Install-Cybertron.ps1 -AllowFrom auto`, or in the VM with `sudo bash /opt/cybertron/vm/provision.sh
+--skip-packages --allow-from <address of the PC>`.
+
+**WSL: the window stays empty / "did not answer".**
+In WSL the server listens on `127.0.0.1` and relies on WSL's localhost forwarding. Make sure
+`localhostForwarding=false` is not set in `%UserProfile%\.wslconfig` (then `wsl --shutdown`).
+
+**WSL: bots stop when I close the window.**
+WSL shuts idle distributions down. The launcher keeps one hidden `wsl.exe` process alive for this;
+start Cybertron through the shortcut (or install with `-Autostart` to start it at sign-in).
+
+**Something is stuck after an experiment.**
+Deleting a bot in the UI removes its Linux user, home, desktop and firewall rules. Removing
+Cybertron entirely under WSL: `powershell -ExecutionPolicy Bypass -File .\windows\Install-Cybertron.ps1
+-Uninstall` removes Cybertron from the distribution, the launcher and the shortcuts; add
+`-RemoveDistro` to delete the dedicated `Cybertron` distribution as well (a distribution the
+installer did not create is never unregistered). In a VM: `sudo bash /opt/cybertron/vm/provision.sh
+--uninstall`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

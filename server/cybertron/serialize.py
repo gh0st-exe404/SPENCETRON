@@ -1,0 +1,255 @@
+"""Row -> API object conversion (SPEC 4.2). Secrets never pass through here unmasked."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+BOT_COLORS = ("cyan", "orange", "green", "magenta", "yellow", "red")
+APPROVAL_MODES = ("auto", "ask")
+RESOURCE_KINDS = ("url", "ssh", "smb", "api", "database", "note", "mcp")
+MCP_TRANSPORTS = ("http", "stdio")
+
+# Columns of ``messages`` without the image blob; use this in SELECTs that feed message().
+MESSAGE_COLUMNS = (
+    "id, bot_id, run_id, role, kind, content, reasoning, tool, source, created_at, "
+    "(image IS NOT NULL) AS has_image"
+)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def loads(value: Any, default: Any) -> Any:
+    """Decode a JSON column, tolerating NULL/garbage and already-decoded values."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        out = json.loads(value)
+    except (TypeError, ValueError):
+        return default
+    if default is not None and not isinstance(out, type(default)):
+        return default
+    return out
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def provider(row: dict) -> dict:
+    # Header values are write-only like api_key: custom headers are where Azure-style
+    # ("api-key"), gateway and proxy credentials live. Names are returned with "" values.
+    headers = loads(row.get("headers"), {})
+    header_names = [str(k) for k in headers]
+    return {
+        "id": row["id"],
+        "name": row.get("name") or "",
+        "protocol": row.get("protocol") or "openai",
+        "base_url": row.get("base_url") or "",
+        "model": row.get("model") or "",
+        "has_key": bool(row.get("api_key")),
+        "headers": {name: "" for name in header_names},
+        "header_keys": header_names,
+        "verify_tls": bool(row.get("verify_tls", 1)),
+        "vision": bool(row.get("vision")),
+        "context_tokens": int(row.get("context_tokens") or 64000),
+        "max_output_tokens": int(row.get("max_output_tokens") or 8192),
+        "temperature": row.get("temperature"),
+        "extra_body": loads(row.get("extra_body"), {}),
+        "is_default": bool(row.get("is_default")),
+    }
+
+
+def bot_static(row: dict) -> dict:
+    """The stored part of a Bot. BotService adds status/desktop/control/last_message."""
+    return {
+        "id": row["id"],
+        "slug": row["slug"],
+        "name": row.get("name") or "",
+        "role": row.get("role") or "",
+        "color": row.get("color") or "cyan",
+        "provider_id": row.get("provider_id"),
+        "model": row.get("model") or None,
+        "approval_mode": row.get("approval_mode") or "auto",
+        "allowed_tools": loads(row.get("allowed_tools"), []),
+        "allow_sudo": bool(row.get("allow_sudo")),
+        "allow_internet": bool(row.get("allow_internet")),
+        "max_steps": int(row.get("max_steps") or 80),
+        "display": row.get("display"),
+        "paused": bool(row.get("paused")),
+        "last_activity_at": row.get("last_activity_at"),
+        "created_at": row.get("created_at"),
+    }
+
+
+def message(row: dict) -> dict:
+    kind = row.get("kind") or "text"
+    tool = None
+    if kind == "tool_call" or row.get("tool"):
+        tool = loads(row.get("tool"), {})
+        if isinstance(tool, dict) and tool:
+            if "image" in row:
+                tool["has_image"] = row["image"] is not None
+            elif "has_image" in row:
+                tool["has_image"] = bool(row["has_image"])
+            else:
+                tool["has_image"] = bool(tool.get("has_image"))
+            tool.setdefault("args", {})
+            tool.setdefault("status", "running")
+            tool.setdefault("result", "")
+        else:
+            tool = None
+    return {
+        "id": row["id"],
+        "bot_id": row.get("bot_id"),
+        "run_id": row.get("run_id"),
+        "role": row.get("role") or "assistant",
+        "kind": kind,
+        "content": row.get("content") or "",
+        "reasoning": row.get("reasoning") or "",
+        "tool": tool,
+        "source": row.get("source") or "user",
+        "streaming": bool(row.get("streaming", False)),
+        "created_at": row.get("created_at"),
+    }
+
+
+def approval(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "bot_id": row.get("bot_id"),
+        "message_id": row.get("message_id"),
+        "tool": row.get("tool") or "",
+        "args": loads(row.get("args"), {}),
+        "status": row.get("status") or "pending",
+        "created_at": row.get("created_at"),
+    }
+
+
+def mcp_state_of(row: dict, bot_id: int | None = None) -> tuple[dict, int | None]:
+    """The connection state (cached tools, server info, last error) of an mcp resource as it
+    applies to ``bot_id``, and the bot that state belongs to.
+
+    An HTTP server is contacted from the control server, so there is one state per resource
+    (second value None). A command (stdio) server runs one instance per bot, as that bot's
+    user: what one bot's instance answers must never decide what another bot is offered, so
+    its state is kept per bot: ``{"bots": {"<bot id>": state}}``. For a shared stdio resource
+    and no ``bot_id`` (the Settings list) the most recently updated instance is shown."""
+    cfg = loads(row.get("mcp"), {})
+    raw = loads(row.get("mcp_state"), {})
+    if not isinstance(raw, dict):
+        raw = {}
+    if cfg.get("transport") != "stdio":
+        return raw, None
+    per = raw.get("bots") if isinstance(raw.get("bots"), dict) else {}
+    owner = row.get("bot_id") or bot_id
+    if owner:
+        state = per.get(str(owner))
+        return (dict(state) if isinstance(state, dict) else {}), int(owner)
+    best: tuple[float, str, dict] | None = None
+    for key, state in per.items():
+        if not isinstance(state, dict) or not str(key).isdigit():
+            continue
+        stamp = state.get("updated_ts")
+        stamp = float(stamp) if isinstance(stamp, (int, float)) else 0.0
+        if best is None or stamp > best[0]:
+            best = (stamp, str(key), state)
+    if best is None:
+        return {}, None
+    return dict(best[2]), int(best[1])
+
+
+def mcp_public(row: dict, info: dict | None = None, bot_id: int | None = None) -> dict:
+    """The ``mcp`` part of a Resource: configuration without secret values (header and env
+    values are write-only: names are returned with "" values) plus the read-only state of the
+    last connection (for a command server: of ``bot_id``'s instance, see ``mcp_state_of``).
+    ``info`` = ``{"slug", "names": {tool: function name}}`` from McpManager."""
+    cfg = loads(row.get("mcp"), {})
+    state, state_bot = mcp_state_of(row, bot_id)
+    transport = cfg.get("transport") if cfg.get("transport") in MCP_TRANSPORTS else "http"
+    disabled = [str(n) for n in cfg.get("disabled_tools") or [] if isinstance(n, str)]
+    names = (info or {}).get("names") or {}
+    tools = []
+    for tool in state.get("tools") if isinstance(state.get("tools"), list) else []:
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            continue
+        entry = {"name": tool["name"], "description": str(tool.get("description") or ""),
+                 "enabled": tool["name"] not in disabled, "exposed_as": names.get(tool["name"])}
+        if tool.get("note"):
+            entry["note"] = str(tool["note"])
+        tools.append(entry)
+    error = str(state.get("last_error") or "")
+    out: dict = {
+        "transport": transport,
+        "enabled": cfg.get("enabled") is not False,
+        "timeout_seconds": int(cfg.get("timeout_seconds") or 60),
+        "disabled_tools": disabled,
+        # -- read-only state -----------------------------------------------------------------
+        "status": "error" if error else ("ok" if state.get("fetched_at") else "untested"),
+        "last_error": error,
+        "fetched_at": state.get("fetched_at") or None,
+        "server": state.get("server") if isinstance(state.get("server"), dict) and state.get("server") else None,
+        "tools": tools,
+        "tool_count": len(tools),
+        "dropped_tools": int(state.get("dropped") or 0),
+        "slug": (info or {}).get("slug"),
+    }
+    if transport == "http":
+        headers = cfg.get("headers") if isinstance(cfg.get("headers"), dict) else {}
+        out.update({"url": str(cfg.get("url") or ""), "headers": {str(k): "" for k in headers},
+                    "header_keys": [str(k) for k in headers], "verify_tls": cfg.get("verify_tls") is not False})
+    else:
+        env = cfg.get("env") if isinstance(cfg.get("env"), dict) else {}
+        out.update({"command": str(cfg.get("command") or ""),
+                    "args": [str(a) for a in cfg.get("args") or []],
+                    "env": {str(k): "" for k in env}, "env_keys": [str(k) for k in env],
+                    "cwd": str(cfg.get("cwd") or ""),
+                    # the program whose instance the state above describes (None: never run)
+                    "state_bot_id": state_bot if state else None})
+    return out
+
+
+def resource(row: dict, mcp_info: dict | None = None, bot_id: int | None = None) -> dict:
+    env = loads(row.get("env"), {})
+    out = {
+        "id": row["id"],
+        "name": row.get("name") or "",
+        "kind": row.get("kind") or "note",
+        "location": row.get("location") or "",
+        "notes": row.get("notes") or "",
+        "env": {k: "" for k in env},  # values are write-only
+        "env_keys": list(env.keys()),
+        "scope": "bot" if row.get("bot_id") else "shared",
+    }
+    if out["kind"] == "mcp":
+        out["mcp"] = mcp_public(row, mcp_info, bot_id)
+    return out
+
+
+def routine(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "bot_id": row.get("bot_id"),
+        "name": row.get("name") or "",
+        "schedule": row.get("schedule") or "",
+        "prompt": row.get("prompt") or "",
+        "enabled": bool(row.get("enabled")),
+        "last_run_at": row.get("last_run_at"),
+        "next_run_at": row.get("next_run_at"),
+        "last_status": row.get("last_status"),
+    }
+
+
+def audit_entry(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "at": row.get("at"),
+        "actor": row.get("actor") or "system",
+        "action": row.get("action") or "",
+        "detail": row.get("detail") or "",
+    }

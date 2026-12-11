@@ -1,0 +1,685 @@
+// Resources: what a program may reach (SPEC §5 "Resources"), including MCP servers.
+//
+// One editor serves both lists: a program's own (Resources tab, PUT /api/bots/{id}/resources)
+// and the shared one (Settings › Shared resources, PUT /api/resources/shared). The list is
+// edited locally and saved as a whole. Secret values (env, MCP headers, MCP env) are
+// write-only: the server returns "" plus the names; "" on save keeps the stored value.
+
+import { api, listOf, errorText } from '../api.js';
+import { add, h, button, icon, clear, replace, busy, ago, debounce } from '../dom.js';
+import { getBot, botList, scope } from '../store.js';
+import { confirmDialog, toast, toastError } from '../modal.js';
+import { segmented } from '../forms.js';
+import {
+  KINDS, kindLabel, toDraft, toPayload, validateDrafts, mcpState, mcpFacts, MCP_STATUS_LABEL,
+  TIMEOUT_MIN, TIMEOUT_MAX, pickTestBot, keepTestBots, localPortRisk,
+} from '../resource-model.js';
+
+const LOCATION_HINT = {
+  url: 'https://intranet.example.com/wiki',
+  ssh: 'deploy@build01.example.com',
+  smb: 'smb://nas/builds',
+  api: 'https://api.example.com/v2',
+  database: 'postgres://db.example.com:5432/app',
+  note: '(optional)',
+};
+const STORED_HINT = '•••••••• stored — leave blank to keep';
+
+/** What the server sent, without the parts that change on their own (connection state). */
+function signature(resources) {
+  return JSON.stringify(resources.map((r) => {
+    if (!r.mcp) return r;
+    const { status, last_error, fetched_at, server, tools, tool_count, dropped_tools, slug, ...config } = r.mcp;
+    return { ...r, mcp: config };
+  }));
+}
+
+/** Badge, transport, tool count and status light of an MCP server. */
+function mcpSummary(draft) {
+  const facts = mcpFacts(draft);
+  return [
+    h('span', { class: 'badge badge-mcp', text: 'MCP' }),
+    h('span', { class: 'mcp-fact', text: facts.transport }),
+    h('span', { class: 'mcp-fact', text: facts.tools }),
+    h('span', { class: ['mcp-status', `ms-${facts.status}`], title: draft.state.lastError || null },
+      h('span', { class: 'dot' }), h('span', { text: MCP_STATUS_LABEL[facts.status] })),
+  ];
+}
+
+function toggleRow(input, title, hint = '', cls = '') {
+  return h('label', { class: 'toggle-row' },
+    h('span', { class: ['switch', cls] }, input, h('span', { class: 'switch-track' })),
+    h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: title }), hint ? h('span', { class: 'hint', text: hint }) : null));
+}
+
+/**
+ * The resource list editor.
+ * options:
+ *   botId      the program whose list this is, or null for the shared list
+ *   listUrl    GET/PUT path of the list
+ *   testUrl    (resourceId, botId | null) → POST path of the MCP test route
+ *   title, hint, emptyText   texts of the section
+ *   lead       node(s) shown above the section (the Access card)
+ *   openSettings(tab)        opens the global settings (for the read-only Shared group)
+ * Returns {canLeave(), destroy()}.
+ */
+export function mountResourceEditor(container, options) {
+  const { botId = null, listUrl, testUrl, title, hint, emptyText, lead = null, openSettings = null } = options;
+  const isShared = botId == null;
+  const subs = scope();
+  let drafts = [];
+  let shared = []; // read-only drafts of the shared list (program view only)
+  let loadedSig = '';
+  let dirty = false;
+  let destroyed = false;
+  let inFlight = 0; // saves and tests under way: live refreshes wait for them
+  let refreshWanted = false;
+  const cards = new Map(); // draft.key → {refreshState()}
+
+  const listEl = h('div', { class: 'resource-list' });
+  const sharedEl = isShared ? null : h('div', { class: 'shared-group' });
+  const saveBtn = button(isShared ? 'Save shared resources' : 'Save resources', { icon: 'check', cls: 'primary', onClick: () => save() });
+  const addBtn = button('Add resource', { icon: 'plus', onClick: () => addResource() });
+  const dirtyNote = h('span', { class: 'hint dirty-note', text: 'Unsaved changes', hidden: true });
+  const root = h('section', { class: 'resources scroll-view' },
+    h('div', { class: 'view-inner' },
+      lead,
+      h('div', { class: 'section-head' },
+        h('div', null, h('h2', { text: title }), h('p', { class: 'hint', text: hint })),
+        h('div', { class: 'section-actions' }, dirtyNote, addBtn, saveBtn)),
+      listEl,
+      sharedEl));
+  add(container, root);
+
+  function markDirty(value = true) {
+    dirty = value;
+    dirtyNote.hidden = !dirty;
+    saveBtn.disabled = !dirty;
+  }
+
+  // --- secret name/value rows (env variables, HTTP headers) ---------------------------------
+
+  function secretBlock(rows, { label, addLabel, hintText = '', namePlaceholder, valuePlaceholder = 'secret value', upper = false, what }) {
+    const list = h('div', { class: 'env-list' });
+    function row(entry) {
+      const nameInput = h('input', {
+        type: 'text', class: upper ? 'env-name' : 'secret-name', value: entry.name, placeholder: namePlaceholder, spellcheck: false,
+        autocomplete: 'off', 'aria-label': `${what} name`, readOnly: entry.stored,
+        onInput: (e) => {
+          if (upper) {
+            const start = e.currentTarget.selectionStart;
+            e.currentTarget.value = e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+            e.currentTarget.setSelectionRange(start, start);
+          }
+          entry.name = e.currentTarget.value.trim();
+          markDirty();
+        },
+      });
+      const valueInput = h('input', {
+        type: 'password', class: 'env-value', value: entry.value, spellcheck: false, autocomplete: 'new-password',
+        placeholder: entry.stored ? STORED_HINT : valuePlaceholder, 'aria-label': `Value of ${entry.name || what.toLowerCase()}`,
+        onInput: (e) => {
+          entry.value = e.currentTarget.value;
+          markDirty();
+        },
+      });
+      const node = h('div', { class: 'env-row' }, icon('key'), nameInput, valueInput,
+        button(`Remove ${what.toLowerCase()}`, { icon: 'close', iconOnly: true, cls: 'ghost small', onClick: () => {
+          rows.splice(rows.indexOf(entry), 1);
+          node.remove();
+          markDirty();
+        } }));
+      return node;
+    }
+    add(list, rows.map(row));
+    return h('div', { class: 'env-block' },
+      h('div', { class: 'env-head' },
+        h('span', { class: 'label', text: label }),
+        button(addLabel, { icon: 'plus', cls: 'ghost small', onClick: () => {
+          const entry = { name: '', value: '', stored: false };
+          rows.push(entry);
+          const node = row(entry);
+          add(list, node);
+          node.querySelector('input').focus();
+          markDirty();
+        } })),
+      hintText ? h('p', { class: 'hint', text: hintText }) : null,
+      list);
+  }
+
+  // --- one resource ---------------------------------------------------------------------------
+
+  const field = (label, control, cls = '', hintText = '') => h('label', { class: ['field', cls] },
+    h('span', { class: 'label', text: label }), control, hintText ? h('span', { class: 'hint', text: hintText }) : null);
+  const bind = (draftPart, key) => (e) => {
+    draftPart[key] = e.currentTarget.value;
+    markDirty();
+  };
+
+  /** Connection result, last error and the server's tools with their on/off switches. */
+  function stateBox(draft, refreshHead) {
+    const box = h('div', { class: 'mcp-state' });
+    function render() {
+      clear(box);
+      const { state } = draft;
+      const serverText = state.server
+        ? [state.server.name, state.server.version].filter(Boolean).join(' ') + (state.server.protocol ? ` · protocol ${state.server.protocol}` : '')
+        : '';
+      // A shared command server runs once per program; what is shown is one program's instance.
+      const asBot = isShared && draft.mcp.transport === 'stdio' && state.stateBot != null ? getBot(state.stateBot) : null;
+      const asText = asBot ? ` · as run by ${asBot.name}` : '';
+      if (draft.testing) {
+        add(box, h('div', { class: 'test-result is-busy', role: 'status' }, h('div', { class: 'spinner small' }), h('span', { text: 'Connecting to the server…' })));
+      } else if (draft.lastTest) {
+        const { ok, error } = draft.lastTest;
+        add(box, h('div', { class: ['test-result', ok ? 'is-ok' : 'is-error'], role: 'status' }, icon(ok ? 'check' : 'warn'),
+          h('div', null,
+            h('p', { class: 'test-title', text: ok ? `Connected${serverText ? ` to ${serverText}` : ''}` : 'Connection failed' }),
+            ok ? h('p', { class: 'test-detail', text: `${state.tools.length} tool${state.tools.length === 1 ? '' : 's'} found.` })
+              : h('p', { class: 'test-detail', text: error || 'The server could not be reached.' }))));
+      } else if (state.status === 'error') {
+        add(box, h('div', { class: 'test-result is-error' }, icon('warn'),
+          h('div', null, h('p', { class: 'test-title', text: `Last error${asText}` }), h('p', { class: 'test-detail', text: state.lastError }))));
+      } else if (serverText) {
+        add(box, h('p', { class: 'hint', text: `${serverText}${state.fetchedAt ? ` · tools read ${ago(state.fetchedAt)}` : ''}${asText}` }));
+      } else if (!state.tools.length) {
+        add(box, h('p', { class: 'hint', text: 'Not tested yet. Test connection saves the list, connects to the server and shows its tools.' }));
+      }
+      if (!state.tools.length) return;
+      add(box,
+        h('div', { class: 'env-head' },
+          h('span', { class: 'label', text: 'Tools' }),
+          h('span', { class: 'hint', text: 'Switch off the ones programs should not get.' })),
+        h('ul', { class: 'tool-list' }, state.tools.map((tool) => {
+          const input = h('input', { type: 'checkbox', checked: !draft.mcp.disabled.has(tool.name), 'aria-label': `Offer ${tool.name}` });
+          input.addEventListener('change', () => {
+            if (input.checked) draft.mcp.disabled.delete(tool.name);
+            else draft.mcp.disabled.add(tool.name);
+            markDirty();
+            refreshHead();
+          });
+          return h('li', null, h('label', { class: 'tool-row' },
+            h('span', { class: 'switch' }, input, h('span', { class: 'switch-track' })),
+            h('span', { class: 'tool-text' },
+              h('span', { class: 'tool-id mono', text: tool.name, title: tool.exposed_as ? `Programs call it ${tool.exposed_as}` : null }),
+              tool.description ? h('span', { class: 'tool-desc', text: tool.description, title: tool.description }) : null,
+              tool.note ? h('span', { class: 'hint', text: tool.note }) : null)));
+        })),
+        state.dropped ? h('p', { class: 'hint', text: `${state.dropped} more tool${state.dropped === 1 ? ' was' : 's were'} left out: a server may offer at most 64.` }) : null);
+    }
+    render();
+    return { node: box, render };
+  }
+
+  function mcpBlock(draft, rerender, refreshHead) {
+    const m = draft.mcp;
+    const transport = segmented('Transport', [
+      ['http', 'HTTP', 'Streamable HTTP: Cybertron connects to a URL'],
+      ['stdio', 'Command', 'A program started on the grid VM that speaks MCP on stdin/stdout'],
+    ], m.transport, (value) => {
+      m.transport = value;
+      markDirty();
+      rerender();
+    });
+    const enabled = h('input', { type: 'checkbox', checked: m.enabled });
+    enabled.addEventListener('change', () => {
+      m.enabled = enabled.checked;
+      markDirty();
+      refreshHead();
+    });
+    const timeout = h('input', { type: 'number', min: TIMEOUT_MIN, max: TIMEOUT_MAX, step: 1, value: m.timeout, onInput: bind(m, 'timeout') });
+
+    let connection;
+    if (m.transport === 'http') {
+      const verify = h('input', { type: 'checkbox', checked: m.verifyTls });
+      verify.addEventListener('change', () => {
+        m.verifyTls = verify.checked;
+        markDirty();
+      });
+      const portWarning = h('p', {
+        class: 'hint port-warning', role: 'note', hidden: !localPortRisk(m.url),
+        text: 'This is a local port of 1024 or above. Any program on the VM can listen on such a port while your server is not running, and would then receive the secret headers. Keep the server running permanently (a service started before the programs) or give it a port below 1024.',
+      });
+      const urlInput = h('input', { type: 'url', class: 'mono', value: m.url, placeholder: 'https://mcp.example.com/mcp', spellcheck: false, onInput: bind(m, 'url') });
+      urlInput.addEventListener('input', () => {
+        portWarning.hidden = !localPortRisk(urlInput.value);
+      });
+      connection = [
+        field('Server URL', urlInput,
+          '', 'The Streamable HTTP endpoint. Cybertron itself connects to it from the grid VM, so programs never see the address or the headers, and the server also works for programs with Internet off.'),
+        portWarning,
+        secretBlock(m.headers, {
+          label: 'Secret headers', addLabel: 'Add header', what: 'Header', namePlaceholder: 'Authorization', valuePlaceholder: 'Bearer …',
+          hintText: 'Sent with every request to this server, for example an API key. Stored on the grid VM only; after you change the server address, enter the values again.',
+        }),
+        toggleRow(verify, 'Verify TLS certificates', 'Disable only for a trusted server with a self-signed certificate.'),
+      ];
+    } else {
+      connection = [
+        h('div', { class: 'resource-grid' },
+          field('Command', h('input', { type: 'text', class: 'mono', value: m.command, placeholder: 'npx', spellcheck: false, autocomplete: 'off', onInput: bind(m, 'command') })),
+          field('Working folder', h('input', { type: 'text', class: 'mono', value: m.cwd, placeholder: '(home folder)', spellcheck: false, autocomplete: 'off', onInput: bind(m, 'cwd') })),
+          field('Arguments — one per line', h('textarea', { rows: 3, class: 'mono', value: m.args, spellcheck: false, placeholder: '-y\n@modelcontextprotocol/server-filesystem\n/home/bot/projects', onInput: bind(m, 'args') }),
+            'span-2', 'No shell is involved: every line is passed as one argument, exactly as written.')),
+        h('p', { class: 'hint' },
+          isShared ? 'The command runs on the grid VM once per program, as that program\'s Linux user. ' : 'The command runs on the grid VM as this program\'s Linux user. ',
+          'Servers started with npx or uvx need Node.js or uv installed on the VM.'),
+        secretBlock(m.env, {
+          label: 'Environment variables for the command', addLabel: 'Add variable', what: 'Variable', namePlaceholder: 'API_TOKEN', upper: true,
+          hintText: `These values are handed to the command, which runs as the program's user: ${isShared ? 'every program' : 'this program'} can read them. For a secret programs must not see, use an HTTP server.`,
+        }),
+      ];
+    }
+
+    const testBtn = button('Test connection', { icon: 'bolt', cls: 'warn', title: 'Save the list, connect to the server and list its tools' });
+    testBtn.addEventListener('click', () => test(draft));
+    let picker = null;
+    if (isShared && m.transport === 'stdio') {
+      // The choice is this card's own: every shared command server has its own picker.
+      const bots = botList();
+      draft.testBot = pickTestBot(draft, bots);
+      const select = h('select', { 'aria-label': 'Program to test with', disabled: !bots.length },
+        bots.length ? bots.map((b) => h('option', { value: String(b.id), text: b.name, selected: b.id === draft.testBot }))
+          : h('option', { value: '', text: 'No programs yet' }));
+      select.addEventListener('change', () => {
+        draft.testBot = select.value ? Number(select.value) : null;
+      });
+      picker = h('label', { class: 'field test-bot' }, h('span', { class: 'label', text: 'Test as program' }), select);
+      testBtn.disabled = !bots.length;
+    }
+    const state = stateBox(draft, refreshHead);
+    const node = h('div', { class: 'mcp-block' },
+      h('div', { class: 'mcp-row' },
+        h('div', { class: 'field' }, h('span', { class: 'label', text: 'Connection' }), transport.node),
+        toggleRow(enabled, 'Enabled', 'Off: programs do not get this server\'s tools.')),
+      connection,
+      h('div', { class: 'mcp-row' },
+        field('Timeout per call (seconds)', timeout, 'narrow'),
+        h('div', { class: 'mcp-test' }, picker, testBtn)),
+      state.node);
+    return { node, refreshState: state.render };
+  }
+
+  function card(draft) {
+    const node = h('article', { class: 'card resource-card', dataset: { key: draft.key } });
+    let view = { refreshState() {} };
+
+    function fill() {
+      const isMcp = draft.kind === 'mcp';
+      const head = isMcp ? h('header', { class: 'resource-head' }) : null;
+      const refreshHead = () => {
+        if (head) replace(head, mcpSummary(draft));
+      };
+      refreshHead();
+      const location = h('input', {
+        type: 'text', value: draft.location, placeholder: LOCATION_HINT[draft.kind] || '', spellcheck: false, onInput: bind(draft, 'location'),
+      });
+      const mcp = isMcp ? mcpBlock(draft, fill, refreshHead) : null;
+      view = { refreshState() {
+        refreshHead();
+        if (mcp) mcp.refreshState();
+      } };
+      replace(node,
+        head,
+        h('div', { class: 'resource-grid' },
+          field('Name', h('input', { type: 'text', value: draft.name, placeholder: isMcp ? 'GitHub' : 'Build NAS', maxLength: 80, onInput: bind(draft, 'name') })),
+          field('Kind', h('select', {
+            onChange: (e) => {
+              draft.kind = e.currentTarget.value;
+              markDirty();
+              fill();
+            },
+          }, KINDS.map(([value, label]) => h('option', { value, text: label, selected: value === draft.kind })))),
+          isMcp ? null : field('Location', location, 'span-2'),
+          field(isMcp ? 'Notes — what the server is for and when to use it' : 'Notes — how and when to use it', h('textarea', {
+            rows: 2, value: draft.notes, onInput: bind(draft, 'notes'),
+            placeholder: isMcp ? 'Issue tracker of the platform team. Read freely; ask before creating issues.' : 'Nightly builds land in /builds/nightly. Read-only; never delete.',
+          }), 'span-2')),
+        mcp ? mcp.node : null,
+        // An MCP server keeps its secrets in its own headers / variables; the shell variables
+        // of a resource only show for one that already has some.
+        !isMcp || draft.env.length ? secretBlock(draft.env, {
+          label: 'Secret environment variables', addLabel: 'Add variable', what: 'Variable', namePlaceholder: 'NAS_PASSWORD', upper: true,
+          hintText: isMcp ? 'Set in the shell of the program, like those of any resource.' : '',
+        }) : null,
+        h('div', { class: 'card-actions' },
+          button('Remove resource', { icon: 'trash', cls: 'ghost danger small', onClick: () => {
+            drafts = drafts.filter((d) => d !== draft);
+            markDirty();
+            render();
+          } })));
+    }
+
+    fill();
+    cards.set(draft.key, { refreshState: () => view.refreshState() });
+    return node;
+  }
+
+  // --- the read-only Shared group of a program ----------------------------------------------
+
+  function sharedRow(draft) {
+    const isMcp = draft.kind === 'mcp';
+    const target = isMcp ? '' : draft.location;
+    let testBtn = null;
+    if (isMcp && draft.mcp.enabled) {
+      testBtn = button('Test', { icon: 'bolt', cls: 'ghost small', title: 'Connect to this server as this program' });
+      testBtn.addEventListener('click', async () => {
+        inFlight += 1;
+        try {
+          const res = await busy(testBtn, () => api.post(testUrl(draft.id, botId)));
+          if (res.ok) toast(`${draft.name}: connected, ${listOf(res, 'tools').length} tools.`, { kind: 'ok' });
+          else toast(`${draft.name}: ${res.error || 'connection failed'}`, { kind: 'error' });
+        } catch (err) {
+          toastError(err, 'Test failed');
+        } finally {
+          settle();
+        }
+        refresh();
+      });
+    }
+    return h('li', { class: 'shared-row' },
+      h('div', { class: 'shared-main' },
+        h('span', { class: 'shared-name', text: draft.name }),
+        h('span', { class: 'badge badge-shared', text: 'Shared' }),
+        isMcp ? mcpSummary(draft) : h('span', { class: 'badge', text: kindLabel(draft.kind) }),
+        draft.env.length ? h('span', { class: 'mcp-fact', text: `${draft.env.length} variable${draft.env.length === 1 ? '' : 's'}` }) : null),
+      target ? h('div', { class: 'shared-target mono', text: target }) : null,
+      draft.notes ? h('div', { class: 'shared-notes', text: draft.notes }) : null,
+      testBtn ? h('div', { class: 'shared-act' }, testBtn) : null);
+  }
+
+  function renderShared() {
+    if (!sharedEl) return;
+    replace(sharedEl,
+      h('div', { class: 'section-head' },
+        h('div', null, h('h2', { text: 'Shared' }),
+          h('p', { class: 'hint', text: 'Resources every program gets. They are edited in Settings; a variable this program sets itself wins over a shared one of the same name.' })),
+        openSettings ? h('div', { class: 'section-actions' },
+          button('Edit in Settings', { icon: 'settings', cls: 'ghost', onClick: () => openSettings('shared-resources') })) : null),
+      shared.length ? h('ul', { class: 'shared-list card' }, shared.map(sharedRow))
+        : h('p', { class: 'hint', text: 'No shared resources yet.' }));
+  }
+
+  // --- list -----------------------------------------------------------------------------------
+
+  function render() {
+    clear(listEl);
+    cards.clear();
+    if (!drafts.length) {
+      add(listEl, h('div', { class: 'state-block' }, icon('link', 'big'),
+        h('h2', { text: 'No resources yet' }),
+        h('p', { class: 'muted', text: emptyText }),
+        button('Add the first resource', { icon: 'plus', cls: 'primary', onClick: () => addResource() })));
+      return;
+    }
+    for (const draft of drafts) add(listEl, card(draft));
+  }
+
+  function addResource() {
+    const draft = toDraft({});
+    drafts.push(draft);
+    markDirty();
+    render();
+    listEl.querySelector(`[data-key="${draft.key}"] input`)?.focus();
+  }
+
+  function adopt(res) {
+    const own = listOf(res, 'resources');
+    drafts = keepTestBots(drafts, own.map(toDraft));
+    loadedSig = signature(own);
+    if (!isShared && Array.isArray(res.shared)) shared = res.shared.map(toDraft);
+    markDirty(false);
+    render();
+    renderShared();
+  }
+
+  function settle() {
+    inFlight = Math.max(0, inFlight - 1);
+    if (!inFlight && refreshWanted) refresh();
+  }
+
+  /** Save the list. Returns true when it was stored. */
+  async function save({ quiet = false } = {}) {
+    const problem = validateDrafts(drafts);
+    if (problem) {
+      toast(problem, { kind: 'error' });
+      return false;
+    }
+    const resources = drafts.map(toPayload);
+    inFlight += 1;
+    try {
+      const res = await busy(saveBtn, () => api.put(listUrl, { resources }));
+      if (destroyed) return false;
+      adopt(res);
+      for (const warning of listOf(res, 'warnings')) toast(String(warning), { kind: 'error', timeout: 9000 });
+      if (!quiet) toast(isShared ? 'Shared resources saved.' : 'Resources saved.', { kind: 'ok' });
+      return true;
+    } catch (err) {
+      toastError(err, 'Save failed');
+      saveBtn.disabled = !dirty;
+      return false;
+    } finally {
+      settle();
+    }
+  }
+
+  /** Test connection: store the list if it changed, then let the server connect. */
+  async function test(draft) {
+    if (inFlight) return;
+    let target = draft;
+    if (dirty || draft.id == null) {
+      const index = drafts.indexOf(draft);
+      const name = draft.name.trim();
+      if (!(await save({ quiet: true })) || destroyed) return;
+      target = drafts[index] && drafts[index].name === name ? drafts[index] : drafts.find((d) => d.name === name && d.kind === 'mcp');
+      if (!target || target.id == null) return;
+    }
+    const stdio = target.mcp.transport === 'stdio';
+    const testBot = isShared && stdio ? pickTestBot(target, botList()) : null;
+    if (isShared && stdio && testBot == null) {
+      toast('Create a program first: a command server is tested as one of them.', { kind: 'info' });
+      return;
+    }
+    const show = () => cards.get(target.key)?.refreshState();
+    inFlight += 1;
+    target.testing = true;
+    target.lastTest = null;
+    show();
+    try {
+      const res = await api.post(testUrl(target.id, isShared ? testBot : botId));
+      if (res.resource && res.resource.mcp) target.state = mcpState(res.resource.mcp);
+      target.lastTest = { ok: Boolean(res.ok), error: res.error || '' };
+    } catch (err) {
+      target.lastTest = { ok: false, error: errorText(err) };
+    } finally {
+      target.testing = false;
+      if (!destroyed) show();
+      settle();
+    }
+  }
+
+  async function load() {
+    replace(listEl, h('div', { class: 'state-block' }, h('div', { class: 'spinner' }), h('p', { class: 'empty', text: 'Loading resources…' })));
+    try {
+      const res = await api.get(listUrl);
+      if (destroyed) return;
+      adopt(res);
+    } catch (err) {
+      if (destroyed) return;
+      replace(listEl, h('div', { class: 'state-block is-error' }, icon('warn', 'big'),
+        h('p', { class: 'error-text', text: errorText(err) }),
+        button('Retry', { icon: 'restart', onClick: load })));
+    }
+  }
+
+  /**
+   * The server says a list changed (saved elsewhere, or an MCP server's tools or error
+   * changed during a run). Unsaved edits are never thrown away: then only the connection
+   * state of the servers is updated.
+   */
+  async function refresh() {
+    if (destroyed) return;
+    if (inFlight) {
+      refreshWanted = true;
+      return;
+    }
+    refreshWanted = false;
+    let res;
+    try {
+      res = await api.get(listUrl);
+    } catch {
+      return; // the next event or a reload will catch up
+    }
+    if (destroyed || inFlight) return;
+    const own = listOf(res, 'resources');
+    if (!isShared && Array.isArray(res.shared)) {
+      shared = res.shared.map(toDraft);
+      renderShared();
+    }
+    if (!dirty && signature(own) !== loadedSig) {
+      adopt(res);
+      return;
+    }
+    const byId = new Map(own.map((r) => [r.id, r]));
+    for (const draft of drafts) {
+      const fresh = draft.id == null ? null : byId.get(draft.id);
+      if (!fresh || !fresh.mcp || draft.kind !== 'mcp') continue;
+      draft.state = mcpState(fresh.mcp);
+      cards.get(draft.key)?.refreshState();
+    }
+  }
+  const refreshSoon = debounce(refresh, 200);
+
+  subs.on('resources', ({ bot_id: changed }) => {
+    if (changed === botId || (changed == null && !isShared)) refreshSoon();
+  });
+  subs.on('resync', refreshSoon);
+  if (isShared) {
+    // The "test as program" picker lists the programs.
+    subs.on('bots', () => {
+      if (!dirty && !inFlight && drafts.some((d) => d.kind === 'mcp' && d.mcp.transport === 'stdio')) render();
+    });
+  }
+  const beforeUnload = (e) => {
+    if (dirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  };
+  window.addEventListener('beforeunload', beforeUnload);
+
+  markDirty(false);
+  load();
+
+  return {
+    canLeave() {
+      if (!dirty) return true;
+      return confirmDialog({
+        title: 'Unsaved changes',
+        message: `Discard your changes to the ${isShared ? 'shared resources' : 'resource list'}?`,
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      });
+    },
+    destroy() {
+      destroyed = true;
+      subs.dispose();
+      window.removeEventListener('beforeunload', beforeUnload);
+      root.remove();
+    },
+  };
+}
+
+/** Settings › Shared resources: the list every program gets. */
+export function mountSharedResources(container) {
+  return mountResourceEditor(container, {
+    botId: null,
+    listUrl: '/api/resources/shared',
+    testUrl: (rid, bot) => (bot == null ? `/api/resources/shared/${rid}/mcp/test` : `/api/resources/shared/${rid}/mcp/test?bot=${bot}`),
+    title: 'Shared resources',
+    hint: 'Systems and MCP servers every program should know about. Names, locations and notes go into each program\'s prompt; secret variables are set in every program\'s shell (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Cybertron itself, so every program gets their tools, including programs with Internet off.',
+    emptyText: 'Add what all programs share: the company wiki, a common file share, an MCP server everyone may use.',
+  });
+}
+
+/** Resources tab of a program: access switches, its own resources, the shared ones. */
+export function mountResources(container, botId, ctx = null) {
+  const subs = scope();
+  const id = Number(botId);
+
+  const internet = h('input', { type: 'checkbox', 'aria-describedby': 'net-hint' });
+  const sudo = h('input', { type: 'checkbox', 'aria-describedby': 'sudo-hint' });
+  const access = h('div', { class: 'card access-card' },
+    h('h2', { text: 'Access' }),
+    h('label', { class: 'toggle-row' },
+      h('span', { class: 'switch' }, internet, h('span', { class: 'switch-track' })),
+      h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Internet access' }),
+        h('span', { class: 'hint', id: 'net-hint', text: 'Off: the firewall confines this program to its own machine. It cannot browse or download. HTTP MCP servers (its own and shared ones) still work, because Cybertron contacts them.' }))),
+    h('label', { class: 'toggle-row' },
+      h('span', { class: 'switch switch-warn' }, sudo, h('span', { class: 'switch-track' })),
+      h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Sudo (root on the grid VM)' }),
+        h('span', { class: 'hint', id: 'sudo-hint', text: 'On: the program can install packages and change the whole VM, including other programs. Leave off unless needed.' }))));
+
+  const editor = mountResourceEditor(container, {
+    botId: id,
+    listUrl: `/api/bots/${id}/resources`,
+    testUrl: (rid) => `/api/bots/${id}/resources/${rid}/mcp/test`,
+    title: 'Resources',
+    hint: 'Systems and MCP servers this program should know about. Names, locations and notes go into its prompt; secrets are exposed only as environment variables in its shell, and an MCP server\'s tools become tools of the program.',
+    emptyText: 'Add the file shares, hosts, dashboards, APIs and MCP servers this program works with, and tell it how to use them.',
+    lead: access,
+    openSettings: ctx && ctx.openSettings,
+  });
+
+  function refreshAccess() {
+    const bot = getBot(id);
+    if (!bot) return;
+    internet.checked = Boolean(bot.allow_internet);
+    sudo.checked = Boolean(bot.allow_sudo);
+  }
+
+  async function setAccess(input, field, value) {
+    input.disabled = true;
+    try {
+      await api.put(`/api/bots/${id}`, { [field]: value });
+    } catch (err) {
+      toastError(err, 'Could not change access');
+    } finally {
+      input.disabled = false;
+      refreshAccess();
+    }
+  }
+
+  internet.addEventListener('change', () => setAccess(internet, 'allow_internet', internet.checked));
+  sudo.addEventListener('change', async () => {
+    if (sudo.checked) {
+      const bot = getBot(id);
+      const yes = await confirmDialog({
+        title: 'Grant sudo',
+        message: `Give ${bot?.name || 'this program'} root on the grid VM?`,
+        detail: 'With sudo a program can read and change everything in the VM, including other programs\' files and the firewall. Only grant it for tasks that need to install or administer software.',
+        confirmLabel: 'Grant sudo',
+        danger: true,
+      });
+      if (!yes) {
+        sudo.checked = false;
+        return;
+      }
+    }
+    setAccess(sudo, 'allow_sudo', sudo.checked);
+  });
+
+  subs.on('bot', (bot) => {
+    if (bot.id === id && !internet.disabled && !sudo.disabled) refreshAccess();
+  });
+  refreshAccess();
+
+  return {
+    canLeave: () => editor.canLeave(),
+    destroy() {
+      subs.dispose();
+      editor.destroy();
+    },
+  };
+}
