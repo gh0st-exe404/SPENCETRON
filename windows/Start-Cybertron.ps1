@@ -12,6 +12,10 @@
     and nothing has to be typed, on the first run or later. (Only a server
     switched to CYBERTRON_AUTH=password asks for a password; for that case the
     launcher still shows the setup token on first run.)
+    Local LLM (only after windows\Setup-LocalLLM.ps1 was run): at every start the
+    launcher points the name windows-host.cybertron.internal inside the
+    distribution at the address this PC currently has there, so the provider
+    keeps working when that address changes with a Windows restart.
 
     Works with Windows PowerShell 5.1 and is safe to run from a hidden window:
     problems are reported in message boxes.
@@ -43,6 +47,8 @@ $env:WSL_UTF8 = '1'
 $AppDir = Join-Path $env:LOCALAPPDATA 'Cybertron'
 $ConfigPath = Join-Path $AppDir 'config.json'
 $KeepAlivePidFile = Join-Path $AppDir 'keepalive.pid'
+# Written by Setup-LocalLLM.ps1 (absent unless the local LLM guide was run).
+$LocalLlmStatePath = Join-Path $AppDir 'local-llm.json'
 
 function Show-Message([string]$Text, [string]$Kind) {
     Write-Host $Text
@@ -341,6 +347,86 @@ function Get-FailureHelp($Config) {
     ) -join "`n")
 }
 
+# ---------------------------------------------------------------------------
+# Local LLM on this PC (Setup-LocalLLM.ps1)
+# ---------------------------------------------------------------------------
+
+# "default via 172.30.96.1 dev eth0 ..." -> 172.30.96.1
+function Get-DefaultGatewayFromRoute([string[]]$Lines) {
+    foreach ($line in @($Lines)) {
+        if ([string]$line -match '^\s*default\s+via\s+(\d{1,3}(\.\d{1,3}){3})\b') { return $Matches[1] }
+    }
+    return ''
+}
+
+# What Setup-LocalLLM.ps1 remembered, or $null when it was never run (or its
+# file does not hold a name that is safe to write into /etc/hosts).
+function Read-LocalLlmState {
+    if (-not (Test-Path -LiteralPath $LocalLlmStatePath)) { return $null }
+    try { $raw = (Get-Content -LiteralPath $LocalLlmStatePath -Raw) | ConvertFrom-Json }
+    catch { return $null }
+    $state = @{
+        hostName = [string](Get-Setting $raw 'hostName' '')
+        network  = [string](Get-Setting $raw 'network' '')
+        gateway  = [string](Get-Setting $raw 'gateway' '')
+        script   = [string](Get-Setting $raw 'scriptPath' 'Setup-LocalLLM.ps1')
+    }
+    if ($state.hostName -notmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.internal$') { return $null }
+    if ($state.network -ne 'nat' -and $state.network -ne 'mirrored') { return $null }
+    return $state
+}
+
+# 'nat', 'mirrored', another word WSL reports, or '' when it does not say.
+function Get-WslNetworkingMode([string]$Distro) {
+    $result = Invoke-Captured 'wsl.exe' @('-d', $Distro, '-u', 'root', '--exec', 'wslinfo', '--networking-mode')
+    if ($result.Code -eq 0) {
+        foreach ($line in @($result.Lines)) {
+            $word = ([string]$line).Trim().ToLower()
+            if ($word -match '^[a-z]+$') { return $word }
+        }
+    }
+    return ''
+}
+
+# Is the local LLM set-up still right for the network WSL has now? Returns ''
+# or what to tell the user. The firewall rule only lets in the WSL network it
+# was made for, so a changed network needs Setup-LocalLLM.ps1 once more.
+function Get-LocalLlmAdvice($State, [string]$Network, [string]$Address) {
+    $fix = "Run this once more (it only repairs what changed):`n`n  powershell -ExecutionPolicy Bypass -File `"$($State.script)`""
+    if ($Network -ne $State.network) {
+        return "Local LLM: WSL now uses the networking mode '$Network' (it was '$($State.network)' when the local LLM was set up), so the bots may not reach Ollama on this PC.`n`n$fix"
+    }
+    if ($Network -eq 'nat' -and $State.gateway -ne '' -and $Address -ne $State.gateway) {
+        return "Local LLM: Windows gave the WSL network a new address ($Address instead of $($State.gateway)). The firewall rule that lets Cybertron reach Ollama on this PC was made for the old one, so the local model does not answer until the rule is renewed.`n`n$fix"
+    }
+    return ''
+}
+
+# Points the fixed host name of this PC (windows-host.cybertron.internal) at
+# the address the PC has inside the distribution right now: 127.0.0.1 with
+# mirrored WSL networking, the default gateway with NAT (it can change when
+# Windows restarts, and WSL writes /etc/hosts anew at every start). Returns
+# advice for the user, or ''.
+function Update-LocalLlmHost($Config) {
+    if ($Config.mode -ne 'wsl') { return '' }
+    $state = Read-LocalLlmState
+    if ($null -eq $state) { return '' }
+    $network = Get-WslNetworkingMode $Config.distro
+    if ($network -eq '') { $network = $state.network }
+    $address = ''
+    if ($network -eq 'mirrored') { $address = '127.0.0.1' }
+    elseif ($network -eq 'nat') {
+        $route = Invoke-Captured 'wsl.exe' @('-d', $Config.distro, '-u', 'root', '--exec', 'ip', '-4', 'route', 'show', 'default')
+        if ($route.Code -eq 0) { $address = Get-DefaultGatewayFromRoute $route.Lines }
+    }
+    if ($address -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { return (Get-LocalLlmAdvice $state $network $state.gateway) }
+    $escaped = $state.hostName.Replace('.', '\.')
+    # Two sed calls: drop the old line, then append the new one to the last line.
+    [void](Invoke-Captured 'wsl.exe' @('-d', $Config.distro, '-u', 'root', '--exec', 'sed', '-i', ('/[[:space:]]' + $escaped + '$/d'), '/etc/hosts'))
+    [void](Invoke-Captured 'wsl.exe' @('-d', $Config.distro, '-u', 'root', '--exec', 'sed', '-i', ('$s/$/\n' + $address + '\t' + $state.hostName + '/'), '/etc/hosts'))
+    return (Get-LocalLlmAdvice $state $network $address)
+}
+
 # Dot-sourcing (". .\Start-Cybertron.ps1") only loads the functions (tests).
 if ($MyInvocation.InvocationName -eq '.') { return }
 
@@ -378,11 +464,16 @@ try {
     $url = $ready.base + '/'
     $authMode = Get-AuthMode $ready.auth
     $setupRequired = [bool](Get-Setting $ready.auth 'setup_required' $false)
+    # Never a reason not to start: a problem here only affects the local model.
+    $llmAdvice = ''
+    try { $llmAdvice = [string](Update-LocalLlmHost $config) } catch { $llmAdvice = '' }
     if ($NoBrowser) {
         Write-Host "Cybertron is running at $url"
+        if ($llmAdvice -ne '') { Write-Host $llmAdvice }
         exit 0
     }
     Open-GridWindow $url
+    if ($llmAdvice -ne '') { Show-Message $llmAdvice 'info' }
     if ($authMode -eq 'none') {
         # No login: no token is read, shown or needed.
         if ($ShowToken) {

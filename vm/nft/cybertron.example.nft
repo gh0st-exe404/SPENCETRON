@@ -17,6 +17,8 @@
 #       forward on the host would hand the connection back with the host's
 #       address, which CYBERTRON_ALLOW_FROM lets in). A forward that listens on
 #       a DIFFERENT port number cannot be recognised here: see README.
+#   (e) no bot can connect to TCP 11434 anywhere: Ollama on the Windows host
+#       (windows/Setup-LocalLLM.ps1) has no login and is reachable from WSL
 #   (+) no TCP VNC/X11 for bots or from outside, whatever Xtigervnc does
 #   (d) the UI has no login: its port only answers this machine (loopback) and
 #       the sources in CYBERTRON_ALLOW_FROM; everything else is dropped. The
@@ -35,6 +37,7 @@ table inet cybertron {
         type filter hook output priority 0; policy accept;
         meta skuid { 1001, 1002 } fib daddr type local tcp dport 7717 reject with tcp reset
         meta skuid { 1001, 1002 } tcp dport 7717 reject with tcp reset comment "ui-port any"
+        meta skuid { 1001, 1002 } tcp dport 11434 reject with tcp reset comment "local-llm"
         meta skuid { 1001, 1002 } fib daddr type local tcp dport 5910-6255 reject with tcp reset
         fib daddr type local tcp dport 9310 meta skuid != 1001 reject with tcp reset comment "cdp scout"
         fib daddr type local tcp dport 9311 meta skuid != 1002 reject with tcp reset comment "cdp vault"

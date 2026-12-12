@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Self-test for the pure logic of Install-Cybertron.ps1 and Start-Cybertron.ps1.
+    Self-test for the pure logic of Install-Cybertron.ps1, Start-Cybertron.ps1
+    and Setup-LocalLLM.ps1.
     Needs no WSL and changes nothing outside %TEMP%:
 
         powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\tests\Test-CybertronScripts.ps1
@@ -34,7 +35,7 @@ function Check-Throws([string]$Name, [scriptblock]$Block, [string]$Like) {
 }
 
 # --- both scripts parse ------------------------------------------------------
-foreach ($name in @('Install-Cybertron.ps1', 'Start-Cybertron.ps1')) {
+foreach ($name in @('Install-Cybertron.ps1', 'Start-Cybertron.ps1', 'Setup-LocalLLM.ps1')) {
     $tokens = $null
     $errors = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $windowsDir $name), [ref]$tokens, [ref]$errors)
@@ -286,6 +287,188 @@ try {
 finally {
     Remove-Item -LiteralPath $KeepAlivePidFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
+}
+
+# the local LLM host name refresh (pure parts)
+Check 'launcher: gateway from route' (Get-DefaultGatewayFromRoute @('default via 172.30.96.1 dev eth0 proto kernel')) '172.30.96.1'
+Check 'launcher: no default route' (Get-DefaultGatewayFromRoute @('172.30.96.0/20 dev eth0 proto kernel scope link src 172.30.98.229')) ''
+$LocalLlmStatePath = Join-Path $env:TEMP ('cybertron-test-' + [Guid]::NewGuid().ToString('N') + '.json')
+try {
+    Check 'launcher: no local LLM state' (Read-LocalLlmState) $null
+    Check 'launcher: nothing to do without state' (Update-LocalLlmHost @{ mode = 'wsl'; distro = 'Cybertron' }) ''
+    Set-Content -LiteralPath $LocalLlmStatePath -Encoding ASCII -Value '{ "hostName": "windows-host.cybertron.internal", "network": "nat", "gateway": "172.30.96.1", "scriptPath": "C:\\x\\Setup-LocalLLM.ps1" }'
+    $l = Read-LocalLlmState
+    Check 'launcher: local LLM state' @($l.hostName, $l.network, $l.gateway) @('windows-host.cybertron.internal', 'nat', '172.30.96.1')
+    Check 'launcher: same network -> no advice' (Get-LocalLlmAdvice $l 'nat' '172.30.96.1') ''
+    Check 'launcher: new WSL address -> advice' ((Get-LocalLlmAdvice $l 'nat' '172.22.0.1') -like '*new address (172.22.0.1 instead of 172.30.96.1)*Setup-LocalLLM.ps1*') $true
+    Check 'launcher: mode changed -> advice' ((Get-LocalLlmAdvice $l 'mirrored' '127.0.0.1') -like '*networking mode*') $true
+    Check 'launcher: ssh mode is left alone' (Update-LocalLlmHost @{ mode = 'ssh'; distro = '' }) ''
+    # a name that is not ours never reaches the root shell of the distribution
+    Set-Content -LiteralPath $LocalLlmStatePath -Encoding ASCII -Value '{ "hostName": "x/d; rm -rf /", "network": "nat", "gateway": "172.30.96.1" }'
+    Check 'launcher: unsafe host name is refused' (Read-LocalLlmState) $null
+    Set-Content -LiteralPath $LocalLlmStatePath -Encoding ASCII -Value '{ "hostName": "localhost", "network": "nat" }'
+    Check 'launcher: only .internal names' (Read-LocalLlmState) $null
+}
+finally {
+    Remove-Item -LiteralPath $LocalLlmStatePath -Force -ErrorAction SilentlyContinue
+}
+
+# --- local LLM guide ---------------------------------------------------------
+. (Join-Path $windowsDir 'Setup-LocalLLM.ps1')
+Check 'dot-sourcing does not run the guide' (Test-Path Function:\Select-ModelTier) $true
+
+$table = Read-ModelTable (Join-Path $windowsDir 'local-llm-models.json')
+$reserve = [double]$table.desktop_reserve_gb
+Check 'usable: 8 GB card' (Get-UsableGpuGb 8 $reserve) 7.0
+Check 'usable: nothing' (Get-UsableGpuGb 0 $reserve) 0.0
+Check 'tier: no GPU' (Select-ModelTier $table 0).id 'cpu'
+Check 'tier: 4 GB card' (Select-ModelTier $table (Get-UsableGpuGb 4 $reserve)).id 'cpu'
+Check 'tier: 6 GB card' (Select-ModelTier $table (Get-UsableGpuGb 6 $reserve)).id 'gpu-6'
+Check 'tier: 8 GB card' (Select-ModelTier $table (Get-UsableGpuGb 8 $reserve)).id 'gpu-8'
+Check 'tier: 8 GB card reporting 7.9' (Select-ModelTier $table (Get-UsableGpuGb 7.9 $reserve)).id 'gpu-8'
+Check 'tier: 11 GB card' (Select-ModelTier $table (Get-UsableGpuGb 11 $reserve)).id 'gpu-8'
+Check 'tier: 12 GB card' (Select-ModelTier $table (Get-UsableGpuGb 12 $reserve)).id 'gpu-12'
+Check 'tier: 16 GB card' (Select-ModelTier $table (Get-UsableGpuGb 16 $reserve)).id 'gpu-16'
+Check 'tier: 24 GB card' (Select-ModelTier $table (Get-UsableGpuGb 24 $reserve)).id 'gpu-24'
+Check 'tier: 48 GB card' (Select-ModelTier $table (Get-UsableGpuGb 48 $reserve)).id 'gpu-32'
+Check 'floor: cpu is below' ([bool](Select-ModelTier $table 0).below_floor) $true
+Check 'floor: 8 GB is not' ([bool](Select-ModelTier $table 7).below_floor) $false
+$tier = Select-ModelTier $table 23
+Check 'table: model of the tier' (Find-TableModel $table $tier 'gpt-oss:20b').context_tokens 65536
+Check 'table: model of a lower tier' (Find-TableModel $table $tier 'qwen3:4b').tag 'qwen3:4b'
+Check 'table: unknown model' (Find-TableModel $table $tier 'nosuch:1b') $null
+Check 'custom model: tools unknown' ([bool](New-CustomModel 'nosuch:1b').tools) $false
+Check 'alias' (ConvertTo-AliasName 'qwen3:8b') 'cybertron-qwen3-8b'
+Check 'alias: namespace' (ConvertTo-AliasName 'Someone/Model:Q4_K_M') 'cybertron-someone-model-q4_k_m'
+
+Check 'gpu: nvidia-smi' @(@(ConvertFrom-NvidiaSmi @('NVIDIA GeForce RTX 4070, 12282', 'Tesla T4, 15360', 'garbage')) | ForEach-Object { $_.name + '=' + $_.memoryGb }) @('NVIDIA GeForce RTX 4070=12', 'NVIDIA Tesla T4=15')
+Check 'gpu: kind nvidia' (Get-GpuKind 'NVIDIA GeForce RTX 3060') 'discrete'
+Check 'gpu: kind radeon rx' (Get-GpuKind 'AMD Radeon RX 7900 XT') 'discrete'
+Check 'gpu: kind radeon integrated' (Get-GpuKind 'AMD Radeon(TM) Graphics') 'integrated'
+Check 'gpu: kind radeon 780M' (Get-GpuKind 'AMD Radeon 780M Graphics') 'integrated'
+Check 'gpu: kind intel uhd' (Get-GpuKind 'Intel(R) UHD Graphics 770') 'integrated'
+Check 'gpu: kind intel arc card' (Get-GpuKind 'Intel(R) Arc(TM) A770 Graphics') 'discrete'
+Check 'gpu: kind intel arc built in' (Get-GpuKind 'Intel(R) Arc(TM) Graphics') 'integrated'
+Check 'gpu: kind basic display' (Get-GpuKind 'Microsoft Basic Display Adapter') 'virtual'
+Check 'gpu: kind remote display' (Get-GpuKind 'Microsoft Remote Display Adapter') 'virtual'
+Check 'gpu: vendor by id' (Get-GpuVendor 'Some Card' 'PCI\VEN_10DE&DEV_2684') 'NVIDIA'
+$gpus = @(
+    @{ name = 'Intel(R) UHD Graphics'; vendor = 'Intel'; kind = 'integrated'; memoryGb = 16.0 },
+    @{ name = 'NVIDIA A'; vendor = 'NVIDIA'; kind = 'discrete'; memoryGb = 8.0 },
+    @{ name = 'NVIDIA B'; vendor = 'NVIDIA'; kind = 'discrete'; memoryGb = 24.0 },
+    @{ name = 'Microsoft Basic Display Adapter'; vendor = 'unknown'; kind = 'virtual'; memoryGb = 0.0 }
+)
+Check 'gpu: largest discrete wins' (Select-BestGpu $gpus).name 'NVIDIA B'
+Check 'gpu: integrated only -> none' (Select-BestGpu @($gpus[0], $gpus[3])) $null
+Check 'memory: qword' (ConvertTo-MemoryBytes ([long]12884901888)) 12884901888
+Check 'memory: dword above 2 GB' (ConvertTo-MemoryBytes ([int]-1073741824)) 3221225472
+Check 'memory: bytes (8)' (ConvertTo-MemoryBytes ([BitConverter]::GetBytes([long]8589934592))) 8589934592
+Check 'memory: bytes (4)' (ConvertTo-MemoryBytes ([BitConverter]::GetBytes([uint32]2147483648))) 2147483648
+Check 'memory: missing' (ConvertTo-MemoryBytes $null) 0
+
+Check 'ip: to number' (ConvertTo-IPv4Number '172.30.96.1') 2887671809
+Check 'ip: from number' (ConvertFrom-IPv4Number 2887671809) '172.30.96.1'
+Check 'ip: highest' (ConvertFrom-IPv4Number 4294967295) '255.255.255.255'
+Check-Throws 'ip: not an address' { ConvertTo-IPv4Number '172.30.96.999' } '*Not an IPv4 address*'
+$range = Get-SubnetRange '172.30.96.1' 20
+Check 'subnet: cidr' $range.cidr '172.30.96.0/20'
+Check 'subnet: bounds' @((ConvertFrom-IPv4Number $range.first), (ConvertFrom-IPv4Number $range.last)) @('172.30.96.0', '172.30.111.255')
+Check 'subnet: everything else' @(Get-ComplementRanges $range.first $range.last) @('0.0.0.0-172.30.95.255', '172.30.112.0-255.255.255.255')
+Check 'subnet: complement at the lower edge' @(Get-ComplementRanges 0 255) @('0.0.1.0-255.255.255.255')
+Check-Throws 'subnet: absurd prefix' { Get-SubnetRange '172.30.96.1' 0 } '*prefix length*'
+$v6 = '::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+Check 'block by remote: outside WSL, IPv6 included' @(Get-BlockRemoteAddresses '172.30.96.1' 20) @('0.0.0.0-172.30.95.255', '172.30.112.0-255.255.255.255', $v6)
+Check 'block by local: every address but the WSL one' @(Get-BlockLocalAddresses '172.30.96.1') @('0.0.0.0-172.30.96.0', '172.30.96.2-255.255.255.255', $v6)
+# like Get-WslHostAdapters when it finds nothing: its empty array reaches the caller as $null
+function Get-Nothing { return @() }
+$adapters = @(@{ alias = 'vEthernet (WSL)'; address = '172.30.96.1'; prefix = 20 })
+Check 'adapter: found' (Find-WslHostAdapter $adapters '172.30.96.1').prefix 20
+Check 'adapter: other address' (Find-WslHostAdapter $adapters '10.0.0.1') $null
+Check 'adapter: none at all (arrives as null)' (Find-WslHostAdapter (Get-Nothing) '172.30.96.1') $null
+Check 'adapter: empty list' (Find-WslHostAdapter @() '172.30.96.1') $null
+$on = @(
+    (New-Object PSObject -Property @{ Name = 'Domain'; Enabled = 'True'; AllowLocalFirewallRules = 'NotConfigured' }),
+    (New-Object PSObject -Property @{ Name = 'Private'; Enabled = 'True'; AllowLocalFirewallRules = 'True' }),
+    (New-Object PSObject -Property @{ Name = 'Public'; Enabled = 'True'; AllowLocalFirewallRules = 'NotConfigured' })
+)
+Check 'firewall profiles: enforcing' (Get-FirewallEnforcementProblem $on) ''
+$off = @($on[0], $on[1], (New-Object PSObject -Property @{ Name = 'Public'; Enabled = 'False'; AllowLocalFirewallRules = 'NotConfigured' }))
+Check 'firewall profiles: one off' (Get-FirewallEnforcementProblem $off) 'the Windows firewall is off for Public networks'
+$gpo = @((New-Object PSObject -Property @{ Name = 'Domain'; Enabled = 'True'; AllowLocalFirewallRules = 'False' }))
+Check 'firewall profiles: local rules ignored' ((Get-FirewallEnforcementProblem $gpo) -like '*ignore rules made on this PC for Domain*') $true
+Check 'firewall profiles: none reported' ((Get-FirewallEnforcementProblem @()) -ne '') $true
+$appRules = @(
+    @{ name = 'ollama.exe (Public)'; program = 'C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe'; action = 'Block'; direction = 'Inbound'; enabled = 'True' },
+    @{ name = 'ollama.exe (Private)'; program = 'C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe'; action = 'Allow'; direction = 'Inbound'; enabled = 'True' },
+    @{ name = 'other'; program = 'C:\x\other.exe'; action = 'Block'; direction = 'Inbound'; enabled = 'True' },
+    @{ name = 'disabled'; program = 'C:\x\ollama.exe'; action = 'Block'; direction = 'Inbound'; enabled = 'False' }
+)
+Check 'ollama block rules: only enabled inbound blocks of ollama' @(Select-OllamaBlockRules $appRules) @('ollama.exe (Public)')
+Check 'ollama block rules: none' @(Select-OllamaBlockRules @()).Count 0
+Check 'route: gateway' (Get-DefaultGatewayFromRoute @('default via 172.30.96.1 dev eth0 proto kernel')) '172.30.96.1'
+Check 'route: mirrored has no usable gateway line' (Get-DefaultGatewayFromRoute @('junk')) ''
+
+$h = ConvertFrom-OllamaHost ''
+Check 'ollama host: not set' @($h.scope, $h.port) @('default', 11434)
+$h = ConvertFrom-OllamaHost '127.0.0.1:11435'
+Check 'ollama host: loopback + port' @($h.scope, $h.port) @('loopback', 11435)
+$h = ConvertFrom-OllamaHost '0.0.0.0'
+Check 'ollama host: all' @($h.scope, $h.port) @('all', 11434)
+$h = ConvertFrom-OllamaHost 'http://0.0.0.0:8000/'
+Check 'ollama host: url form' @($h.scope, $h.port) @('all', 8000)
+$h = ConvertFrom-OllamaHost '[::]:11434'
+Check 'ollama host: ipv6 all' @($h.scope, $h.port) @('all', 11434)
+$h = ConvertFrom-OllamaHost '192.168.1.20'
+Check 'ollama host: one address' @($h.scope, $h.host) @('other', '192.168.1.20')
+
+Check 'wslconfig: default' (Get-WslConfigNetworkingMode @('[wsl2]', 'memory=8GB')) 'nat'
+Check 'wslconfig: mirrored' (Get-WslConfigNetworkingMode @('# x', '[wsl2]', ' networkingMode = Mirrored ')) 'mirrored'
+Check 'wslconfig: other section' (Get-WslConfigNetworkingMode @('[experimental]', 'networkingMode=mirrored')) 'nat'
+
+Check 'models: installed' (Test-ModelInstalled @('qwen3:8b', 'llama3.1:latest') 'qwen3:8b') $true
+Check 'models: latest is implied' (Test-ModelInstalled @('llama3.1:latest') 'llama3.1') $true
+Check 'models: other size' (Test-ModelInstalled @('qwen3:8b') 'qwen3:14b') $false
+Check 'tool arguments: right' (Test-AddArguments '{"b": 25, "a": 17}') $true
+Check 'tool arguments: strings' (Test-AddArguments '{"a": "17", "b": "25"}') $true
+Check 'tool arguments: wrong' (Test-AddArguments '{"a": 1, "b": 2}') $false
+Check 'tool arguments: not JSON' (Test-AddArguments 'seventeen') $false
+
+$base = Get-ProviderBaseUrl $LlmHostName 11434
+Check 'provider: base url' $base 'http://windows-host.cybertron.internal:11434/v1'
+$providers = @(
+    (New-Object PSObject -Property @{ id = 1; name = 'DeepSeek'; base_url = 'https://api.deepseek.com/v1' }),
+    (New-Object PSObject -Property @{ id = 5; name = 'renamed by the user'; base_url = ($base + '/') }),
+    (New-Object PSObject -Property @{ id = 7; name = 'Local (Ollama on this PC)'; base_url = $base })
+)
+Check 'provider: remembered id' (Find-OwnProvider $providers 7 $base).id 7
+Check 'provider: by address when the id is gone' (Find-OwnProvider $providers 99 $base).id 5
+Check 'provider: none of ours' (Find-OwnProvider @($providers[0]) 7 $base) $null
+Check 'provider: empty list' (Find-OwnProvider @() 0 $base) $null
+
+Check 'firewall: marker' (Get-RuleMarker '172.30.96.1' 20 11434) 'cybertron-local-llm gateway=172.30.96.1 prefix=20 port=11434'
+$ScriptPath = 'C:\Cybertron Folder\windows\Setup-LocalLLM.ps1'
+Check 'firewall: elevated command' (Get-FirewallStepArguments 'add' '172.30.96.1' 20 11434 $true $false) '-NoProfile -ExecutionPolicy Bypass -File "C:\Cybertron Folder\windows\Setup-LocalLLM.ps1" -FirewallStep add -FirewallGateway 172.30.96.1 -FirewallPrefix 20 -FirewallPort 11434'
+Check 'firewall: without the block rule' ((Get-FirewallStepArguments 'add' '172.30.96.1' 20 11434 $false $true) -like '* -FirewallNoBlock -FirewallHyperV') $true
+Check 'firewall: remove command' ((Get-FirewallStepArguments 'remove' '' 0 0 $true $false) -like '* -FirewallStep remove') $true
+Check 'winget command' ((Get-WingetCommand 'Ollama.Ollama') -join ' ') 'install --id Ollama.Ollama -e --source winget'
+
+$StatePath = Join-Path $env:TEMP ('cybertron-test-' + [Guid]::NewGuid().ToString('N') + '.json')
+$AppDir = $env:TEMP
+try {
+    $state = Read-State
+    Check 'state: defaults' @($state.hostName, $state.port, $state.firewall, $state.providerId) @('windows-host.cybertron.internal', 11434, $false, 0)
+    $state.gateway = '172.30.96.1'; $state.prefix = 20; $state.firewall = $true; $state.network = 'nat'
+    $state.ollamaHostChanged = $true; $state.providerId = 7; $state.alias = 'cybertron-qwen3-8b'
+    Save-State $state
+    $again = Read-State
+    Check 'state: round trip' @($again.gateway, $again.prefix, $again.firewall, $again.network, $again.ollamaHostChanged, $again.providerId, $again.alias) @('172.30.96.1', 20, $true, 'nat', $true, 7, 'cybertron-qwen3-8b')
+    # ... and it is the file the launcher reads
+    $LocalLlmStatePath = $StatePath
+    $l = Read-LocalLlmState
+    Check 'state: readable by the launcher' @($l.hostName, $l.network, $l.gateway) @('windows-host.cybertron.internal', 'nat', '172.30.96.1')
+}
+finally {
+    Remove-Item -LiteralPath $StatePath -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ''

@@ -14,8 +14,11 @@ MCP_TRANSPORTS = ("http", "stdio")
 # Columns of ``messages`` without the image blob; use this in SELECTs that feed message().
 MESSAGE_COLUMNS = (
     "id, bot_id, run_id, role, kind, content, reasoning, tool, source, created_at, "
-    "(image IS NOT NULL) AS has_image"
+    "(image IS NOT NULL) AS has_image, "
+    "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count"
 )
+# Columns of ``message_images`` without the blob; feeds message_image().
+MESSAGE_IMAGE_COLUMNS = "id, message_id, position, mime, name, path, size, width, height"
 
 
 def now_iso() -> str:
@@ -113,10 +116,43 @@ def message(row: dict) -> dict:
         "content": row.get("content") or "",
         "reasoning": row.get("reasoning") or "",
         "tool": tool,
+        # Pictures the user attached (SPEC 4.2); the callers fill it with attach_images().
+        "images": list(row.get("images") or []),
         "source": row.get("source") or "user",
         "streaming": bool(row.get("streaming", False)),
         "created_at": row.get("created_at"),
     }
+
+
+def message_image(row: dict) -> dict:
+    """One attached picture, without its bytes (GET .../messages/{mid}/images/{iid} serves them)."""
+    return {
+        "id": row["id"],
+        "mime": row.get("mime") or "",
+        "name": row.get("name") or "",
+        "size": int(row.get("size") or 0),
+        "width": row.get("width"),
+        "height": row.get("height"),
+        "saved_path": row.get("path") or None,
+    }
+
+
+def attach_images(db: Any, rows: list[dict]) -> list[dict]:
+    """Set ``row["images"]`` on the message rows that have attached pictures (one query for
+    all of them; rows selected with MESSAGE_COLUMNS say whether they have any)."""
+    ids = [row["id"] for row in rows if row.get("image_count")]
+    if not ids:
+        return rows
+    found: dict[int, list[dict]] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for image in db.q("SELECT %s FROM message_images WHERE message_id IN (%s) ORDER BY message_id, position, id"
+                          % (MESSAGE_IMAGE_COLUMNS, ",".join("?" * len(chunk))), chunk):
+            found.setdefault(image["message_id"], []).append(message_image(image))
+    for row in rows:
+        if row["id"] in found:
+            row["images"] = found[row["id"]]
+    return rows
 
 
 def approval(row: dict) -> dict:

@@ -170,6 +170,28 @@
 .composer-input { flex: 1; resize: none; min-height: 38px; max-height: 220px; padding: 9px 12px; overflow-y: auto; }
 .composer-box > button { height: 38px; }
 .composer-row { display: flex; align-items: center; gap: var(--s2); max-width: 860px; width: 100%; margin: 0 auto; }
+/* Pictures attached to the message being written: thumbnails above the text box. */
+.chat { position: relative; }
+.attach-tray { display: grid; gap: var(--s2); max-width: 860px; width: 100%; margin: 0 auto; }
+.attach-list { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.attach-item { position: relative; width: 68px; height: 68px; border: 1px solid var(--line-soft); border-radius: 4px; background: #02060a; overflow: hidden; }
+.attach-item:hover { border-color: var(--cyan); }
+.attach-item.is-sending { opacity: 0.55; }
+.attach-item.is-sending .attach-remove { display: none; }
+.attach-thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
+.attach-remove { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; min-height: 0; padding: 0; display: grid; place-items: center; border: 1px solid var(--line-soft); border-radius: 50%; background: rgba(2, 8, 12, 0.86); color: var(--text); }
+.attach-remove:hover:not(:disabled) { border-color: var(--red); color: var(--red); background: rgba(2, 8, 12, 0.94); }
+.attach-remove .icon { width: 11px; height: 11px; }
+.attach-warning { display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px 9px; border: 1px solid rgba(255, 214, 10, 0.5); border-radius: 4px; background: rgba(255, 214, 10, 0.07); color: var(--yellow); font-size: 11.5px; }
+.attach-warning[hidden] { display: none; }
+.attach-warning .icon { flex: none; width: 14px; height: 14px; }
+.attach-input { display: none; }
+.chat-drop { display: none; position: absolute; inset: var(--s2); z-index: 4; border: 2px dashed var(--cyan); border-radius: 8px; background: rgba(2, 12, 18, 0.88); color: var(--cyan); justify-items: center; align-content: center; gap: var(--s3); letter-spacing: 0.14em; text-transform: uppercase; pointer-events: none; }
+.chat.is-drag .chat-drop { display: grid; }
+/* Pictures of a sent message. */
+.msg-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); max-width: 100%; }
+.msg-image-btn { margin-top: 0; width: 132px; height: 132px; max-width: 100%; }
+.msg-image { display: block; width: 100%; height: 100%; object-fit: cover; }
 .composer-hint { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 @media (max-width: 1100px) {

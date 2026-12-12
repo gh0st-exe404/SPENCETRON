@@ -600,7 +600,7 @@ class BotService:
         if watcher is not None:
             watcher.cancel()
         with ctx.db.tx():
-            for table in ("messages", "history", "runs", "approvals", "resources", "routines"):
+            for table in ("message_images", "messages", "history", "runs", "approvals", "resources", "routines"):
                 ctx.db.x(f"DELETE FROM {table} WHERE bot_id=?", (bot_id,))
             ctx.db.x("DELETE FROM bots WHERE id=?", (bot_id,))
         if review is not None:

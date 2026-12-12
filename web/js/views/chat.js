@@ -8,47 +8,48 @@
 //    NEW ACTIVITY button appears instead of yanking the scroll position.
 
 import { api, errorText, imageUrl } from '../api.js';
+import {
+  ACCEPT, MAX_ATTACHMENTS, NO_VISION_WARNING, createShotCache, filesOf, fitToRoom, humanSize, messageForm,
+  modelSeesImages, pastedImages, shotKey, unsentText, vetFiles,
+} from '../attachments.js';
 import { add, h, button, icon, clear, replace, avatar, clockTime, fullTime, busy } from '../dom.js';
-import { state, getBot, scope } from '../store.js';
+import { state, getBot, scope, on } from '../store.js';
 import { timeline, loadLatest, loadOlder, dropTimeline, addLocal } from '../messages.js';
 import { setMarkdown } from '../markdown.js';
 import { openModal, confirmDialog, toast, toastError } from '../modal.js';
 import { approvalActions } from '../approvals.js';
-import { toolIcon, toolLabel, toolSummary, toolStatusLabel, prettyArgs } from '../tools.js';
+import { toolIcon, toolLabel, toolSummary, toolStatusLabel, toolImageNoun, prettyArgs } from '../tools.js';
 
 const STICK_PX = 64;
 const TOP_TRIGGER_PX = 240;
 const MAX_INPUT_PX = 220;
 const drafts = new Map(); // botId → unsent composer text
+const draftImages = new Map(); // botId → [{file, url, sending}] pictures attached but not sent yet
+// botId → the composer on screen for that bot. A send() that finishes after its own view was
+// left settles the drafts through this, so the view that replaced it shows what is really left.
+const composers = new Map();
+
+/** Take pictures that have been sent out of a bot's draft (by identity: others may have been added since). */
+function dropDraftImages(botId, items) {
+  const gone = new Set(items);
+  for (const item of gone) URL.revokeObjectURL(item.url);
+  const rest = (draftImages.get(botId) || []).filter((item) => !gone.has(item));
+  if (rest.length) draftImages.set(botId, rest);
+  else draftImages.delete(botId);
+}
 
 const ACTIVE = new Set(['working', 'waiting_user', 'waiting_approval']);
 
-// Tool screenshots are fetched with the session key (an <img src> cannot send it) and shown as
-// blob: URLs. They load when they come near the viewport; a small cache keeps re-renders of
-// the same card (every tool update rebuilds it) from fetching again.
-const SHOT_CACHE_MAX = 60;
-const shotCache = new Map(); // message id → Promise<blob URL>, oldest first
+// Tool screenshots and the pictures attached to user messages are fetched with the session key
+// (an <img src> cannot send it) and shown as blob: URLs. They load when they come near the
+// viewport; a small cache keeps re-renders of the same card (every tool update rebuilds it)
+// from fetching again.
+// Keys come from shotKey(): row ids alone are reused by the server after a conversation reset.
+const shots = createShotCache((path) => imageUrl(path, { cache: 'default' }), (src) => URL.revokeObjectURL(src));
 const shotJobs = new WeakMap(); // <img> waiting to be loaded → () => void
+const shotUrl = (key, path) => shots.url(key, path);
 
-function shotUrl(messageId, path) {
-  let job = shotCache.get(messageId);
-  if (job) {
-    shotCache.delete(messageId); // refresh its place in the queue
-  } else {
-    job = imageUrl(path, { cache: 'default' });
-    job.catch(() => {
-      if (shotCache.get(messageId) === job) shotCache.delete(messageId);
-    });
-  }
-  shotCache.set(messageId, job);
-  while (shotCache.size > SHOT_CACHE_MAX) {
-    const [oldId, oldJob] = shotCache.entries().next().value;
-    shotCache.delete(oldId);
-    // An image already on screen keeps its pixels; only the URL stops working.
-    oldJob.then((src) => URL.revokeObjectURL(src), () => {});
-  }
-  return job;
-}
+on('bot.deleted', (botId) => shots.forget(botId));
 
 const shotObserver = typeof IntersectionObserver === 'function'
   ? new IntersectionObserver((entries) => {
@@ -66,7 +67,7 @@ function lazyShot(img, messageId, path, onFail) {
   const run = () => shotUrl(messageId, path).then((src) => {
     img.src = src;
   }, onFail);
-  if (shotCache.has(messageId) || !shotObserver) {
+  if (shots.has(messageId) || !shotObserver) {
     run();
     return;
   }
@@ -77,6 +78,24 @@ function lazyShot(img, messageId, path, onFail) {
 function openImage(src, caption) {
   const img = h('img', { class: 'lightbox-img', src, alt: caption });
   openModal({ title: caption, label: 'Image preview', cls: 'modal-wide lightbox', body: img });
+}
+
+/** One picture of a user message: a thumbnail that opens the image viewer. */
+function attachedImage(message, picture, index) {
+  const src = `/api/bots/${message.bot_id}/messages/${message.id}/images/${picture.id}`;
+  const key = shotKey(message, picture);
+  const label = picture.name || `Image ${index + 1}`;
+  const size = picture.width && picture.height ? `${picture.width}×${picture.height} px · ` : '';
+  const caption = `${label} · ${size}${humanSize(picture.size)}`;
+  const img = h('img', { class: 'msg-image', alt: `Attached image: ${label}` });
+  const thumb = h('button', {
+    type: 'button', class: 'shot-btn msg-image-btn', title: `Enlarge ${label}`,
+    onClick: () => shotUrl(key, src).then((url) => openImage(url, caption), () => {}),
+  }, img);
+  const failed = () => thumb.replaceWith(h('p', { class: 'hint', text: 'Image unavailable.' }));
+  img.addEventListener('error', failed);
+  lazyShot(img, key, src, failed);
+  return thumb;
 }
 
 function whoHeader(bot, message) {
@@ -156,22 +175,26 @@ function renderMessage(message, bot, prev = null) {
     if (tool.has_image) {
       const src = `/api/bots/${message.bot_id}/messages/${message.id}/image`;
       const caption = `${toolLabel(tool.name)} · ${clockTime(message.created_at)}`;
-      const img = h('img', { class: 'tool-shot', alt: `Screenshot from ${tool.name}` });
+      const noun = toolImageNoun(tool.name);
+      const img = h('img', { class: 'tool-shot', alt: `${noun} from ${tool.name}` });
       const shot = h('button', {
-        type: 'button', class: 'shot-btn', title: 'Enlarge screenshot',
-        onClick: () => shotUrl(message.id, src).then((url) => openImage(url, caption), () => {}),
+        type: 'button', class: 'shot-btn', title: `Enlarge ${noun.toLowerCase()}`,
+        onClick: () => shotUrl(shotKey(message), src).then((url) => openImage(url, caption), () => {}),
       }, img);
-      const failed = () => shot.replaceWith(h('p', { class: 'hint', text: 'Screenshot unavailable.' }));
+      const failed = () => shot.replaceWith(h('p', { class: 'hint', text: `${noun} unavailable.` }));
       img.addEventListener('error', failed);
-      lazyShot(img, message.id, src, failed);
+      lazyShot(img, shotKey(message), src, failed);
       add(el, shot);
     }
   } else if (message.role === 'user') {
     const body = h('div', { class: 'md' });
     setMarkdown(body, message.content || '');
     const source = message.source === 'routine' ? 'Routine' : message.source === 'system' ? 'System' : 'User';
+    const pictures = Array.isArray(message.images) ? message.images : [];
     el = h('article', { class: ['msg', 'msg-user', message.source === 'routine' ? 'from-routine' : ''] },
-      h('div', { class: 'bubble' }, body),
+      // A message may be pictures only: then there is no empty bubble.
+      (message.content || '').trim() || !pictures.length ? h('div', { class: 'bubble' }, body) : null,
+      pictures.length ? h('div', { class: 'msg-images' }, pictures.map((picture, index) => attachedImage(message, picture, index))) : null,
       h('div', { class: 'msg-meta' },
         message.source === 'routine' ? icon('clock') : null,
         h('span', { text: source }),
@@ -261,16 +284,26 @@ export function mountChat(container, botId) {
     spellcheck: true, autocomplete: 'off',
   });
   const sendBtn = button('Send', { icon: 'send', cls: 'primary', type: 'submit' });
+  const picker = h('input', { type: 'file', class: 'attach-input', accept: ACCEPT, multiple: true, hidden: true, tabIndex: -1, 'aria-hidden': 'true' });
+  const attachBtn = button('Attach images', {
+    icon: 'image', cls: 'ghost', iconOnly: true, title: `Attach images (or paste or drop them here; up to ${MAX_ATTACHMENTS})`,
+    onClick: () => picker.click(),
+  });
+  const attachList = h('div', { class: 'attach-list', role: 'list', 'aria-label': 'Attached images' });
+  const attachWarning = h('p', { class: 'attach-warning', role: 'status', hidden: true }, icon('warn'), h('span', { text: NO_VISION_WARNING }));
+  const attachTray = h('div', { class: 'attach-tray', hidden: true }, attachList, attachWarning);
+  const dropVeil = h('div', { class: 'chat-drop' }, icon('image', 'big'), h('p', { text: 'Drop images to attach them' }));
   const stopBtn = button('Stop', { icon: 'stop', cls: 'danger', title: 'Stop the current run' });
   const pauseBtn = button('Pause', { icon: 'pause', cls: 'ghost' });
   const resetBtn = button('Reset conversation', { icon: 'reset', cls: 'ghost', iconOnly: true, title: 'Reset conversation (brain is kept)' });
   const form = h('form', { class: 'composer' },
-    h('div', { class: 'composer-box' }, input, sendBtn),
+    attachTray,
+    h('div', { class: 'composer-box' }, attachBtn, input, sendBtn, picker),
     h('div', { class: 'composer-row' },
-      h('span', { class: 'hint composer-hint', text: 'Enter sends · Shift+Enter for a new line' }),
+      h('span', { class: 'hint composer-hint', text: 'Enter sends · Shift+Enter for a new line · paste or drop images to attach' }),
       h('span', { class: 'spacer' }), stopBtn, pauseBtn, resetBtn));
   const root = h('section', { class: 'chat' },
-    h('div', { class: 'timeline-wrap' }, scroller, overlay, jump), status, form);
+    h('div', { class: 'timeline-wrap' }, scroller, overlay, jump), status, form, dropVeil);
   add(container, root);
 
   // --- scrolling ---
@@ -581,25 +614,147 @@ export function mountChat(container, botId) {
           ? `Steer ${bot.name} while it works…`
           : `Message ${bot.name}…`;
     sendBtn.disabled = state.kill;
+    refreshVisionWarning();
+  }
+
+  // --- attached pictures ---
+  const attached = () => draftImages.get(id) || [];
+
+  /** Shown before sending, never blocking: the pictures still reach the program's inbox. */
+  function refreshVisionWarning() {
+    attachWarning.hidden = !attached().length || modelSeesImages(getBot(id), state.providers) !== false;
+  }
+
+  function renderAttachments() {
+    const list = attached();
+    clear(attachList);
+    list.forEach((item, index) => {
+      const label = item.file.name || `Image ${index + 1}`;
+      const remove = button(`Remove ${label}`, { icon: 'close', cls: 'attach-remove', iconOnly: true, onClick: () => removeAttachment(item) });
+      // A picture that is on its way cannot be taken back: say so instead of pretending.
+      remove.disabled = Boolean(item.sending);
+      add(attachList, h('div', {
+        class: ['attach-item', item.sending ? 'is-sending' : ''], role: 'listitem',
+        title: `${label} · ${humanSize(item.file.size)}${item.sending ? ' · sending…' : ''}`,
+      }, h('img', { class: 'attach-thumb', src: item.url, alt: label }), remove));
+    });
+    attachTray.hidden = !list.length;
+    attachBtn.disabled = list.length >= MAX_ATTACHMENTS;
+    refreshVisionWarning();
+    if (stick) scrollToBottom();
+  }
+
+  function removeAttachment(item) {
+    if (item.sending) return;
+    dropDraftImages(id, [item]);
+    renderAttachments();
+    input.focus();
+  }
+
+  async function attachFiles(files) {
+    if (!files.length) return;
+    const vetted = await vetFiles(files, attached().length);
+    if (destroyed) return;
+    // Counted again now: another paste or drop may have been added while these were read.
+    const { accepted, error } = fitToRoom(vetted.accepted, attached().length);
+    const errors = error ? vetted.errors.concat(error) : vetted.errors;
+    if (accepted.length) {
+      // A local blob: URL is all a thumbnail needs (the CSP allows blob: images).
+      draftImages.set(id, attached().concat(accepted.map((file) => ({ file, url: URL.createObjectURL(file), sending: false }))));
+      renderAttachments();
+    }
+    for (const text of errors.slice(0, 3)) toast(text, { kind: 'error' });
+  }
+
+  picker.addEventListener('change', () => {
+    const files = Array.from(picker.files || []);
+    picker.value = ''; // so picking the same file again fires 'change'
+    attachFiles(files);
+  });
+  input.addEventListener('paste', (e) => {
+    const files = pastedImages(e.clipboardData);
+    if (!files.length) return; // text (alone or beside a picture of it): the browser pastes it as usual
+    e.preventDefault();
+    attachFiles(files);
+  });
+  const carriesFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  let dragDepth = 0;
+  root.addEventListener('dragenter', (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    root.classList.add('is-drag');
+  });
+  root.addEventListener('dragover', (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  root.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) root.classList.remove('is-drag');
+  });
+  root.addEventListener('drop', (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    root.classList.remove('is-drag');
+    attachFiles(filesOf(e.dataTransfer));
+  });
+
+  /** This composer after a send() for its bot ended (started here or in a view before it). */
+  function settle(sentText, sentItems, ok) {
+    if (ok) {
+      // Only what was sent goes: text typed and pictures added while it was uploading stay.
+      input.value = unsentText(input.value, sentText);
+      if (input.value) drafts.set(id, input.value);
+      else drafts.delete(id);
+      dropDraftImages(id, sentItems);
+      grow();
+    } else {
+      for (const item of sentItems) item.sending = false;
+    }
+    renderAttachments();
   }
 
   async function send() {
-    const text = input.value.trim();
-    if (!text || sendBtn.classList.contains('is-busy')) return;
+    const raw = input.value;
+    const text = raw.trim();
+    const items = attached().filter((item) => !item.sending).slice(0, MAX_ATTACHMENTS);
+    const pictures = items.map((item) => item.file);
+    if ((!text && !pictures.length) || sendBtn.classList.contains('is-busy')) return;
+    for (const item of items) item.sending = true;
+    if (items.length) renderAttachments();
+    let ok = false;
     try {
-      const res = await busy(sendBtn, () => api.post(`/api/bots/${id}/messages`, { text }));
-      input.value = '';
-      drafts.delete(id);
-      grow();
-      stick = true;
+      const res = await busy(sendBtn, () => (pictures.length
+        ? api.postForm(`/api/bots/${id}/messages`, messageForm(text, pictures))
+        : api.post(`/api/bots/${id}/messages`, { text })));
+      ok = true;
       if (res?.message) addLocal(res.message);
-      scrollToBottom(true);
+      if (res?.attachments?.note) toast(res.attachments.note, { kind: 'error', timeout: 9000 });
     } catch (err) {
       toastError(err, 'Message not sent');
-    } finally {
-      refreshControls();
-      input.focus();
     }
+    // The upload can outlive this view (the user opened another tab and came back): the
+    // composer that is on screen now is the one to bring up to date.
+    const live = composers.get(id);
+    if (live) {
+      live.settle(raw, items, ok);
+    } else if (ok) {
+      if (unsentText(drafts.get(id) || '', raw)) drafts.set(id, unsentText(drafts.get(id), raw));
+      else drafts.delete(id);
+      dropDraftImages(id, items);
+    } else {
+      for (const item of items) item.sending = false;
+    }
+    if (destroyed) return;
+    if (ok) {
+      stick = true;
+      scrollToBottom(true);
+    }
+    refreshControls();
+    input.focus();
   }
 
   form.addEventListener('submit', (e) => {
@@ -646,6 +801,7 @@ export function mountChat(container, botId) {
     try {
       await busy(resetBtn, () => api.post(`/api/bots/${id}/reset`));
       dropTimeline(id);
+      shots.forget(id); // the new conversation's rows can get the old ids
       await reload();
       toast('Conversation reset.', { kind: 'ok' });
     } catch (err) {
@@ -657,9 +813,12 @@ export function mountChat(container, botId) {
     if (bot.id === id) refreshControls();
   });
   subs.on('kill', refreshControls);
+  subs.on('providers', refreshVisionWarning);
 
   // --- start ---
   input.value = drafts.get(id) || '';
+  composers.set(id, { settle });
+  renderAttachments();
   refreshControls();
   const cache = timeline(id);
   if (cache.loaded) {
@@ -677,6 +836,7 @@ export function mountChat(container, botId) {
   return {
     destroy() {
       destroyed = true;
+      if (composers.get(id)?.settle === settle) composers.delete(id);
       subs.dispose();
       resizeObserver.disconnect();
       if (frame) window.cancelAnimationFrame(frame);

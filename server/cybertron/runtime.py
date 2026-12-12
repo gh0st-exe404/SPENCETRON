@@ -10,7 +10,9 @@
   ``tool_calls`` message is never left without its tool results).
 
 Private keys on history messages (never sent to a provider): ``_image_msg`` / ``_image_mime``
-(the UI message whose blob holds a screenshot), ``_tool`` (tool name), ``_summary``.
+(the UI message whose blob holds a screenshot or an ``image_view`` picture), ``_images`` (the
+pictures the user attached: ``[{"id", "mime", "tokens"}]``, ids of ``message_images`` rows),
+``_tool`` (tool name), ``_summary``.
 """
 
 from __future__ import annotations
@@ -29,9 +31,10 @@ from typing import Any
 
 import aiohttp
 
+from cybertron_common import images as imagelib
 from cybertron_common.toolspecs import BOT_TOOLS, SCREEN_TOOLS, TOOL_CLASS
 
-from . import compact, llm, prompt
+from . import attachments, compact, llm, prompt
 from .llm import FINISH_CONTEXT, LLMClient, LLMError, LLMResult, ProviderConfig
 from .scheduler import Scheduler, to_iso, utc_now
 from .tools_server import SERVER_TOOL_NAMES, SERVER_TOOLS, ServerTools
@@ -50,7 +53,16 @@ SHELL_TIMEOUT_MAX = 1800
 APPROVAL_TTL_S = 24 * 3600
 DELTA_INTERVAL_S = 0.05                 # ≈20 message.delta events per second per message
 STREAM_PERSIST_S = 2.0
-MAX_IMAGES_IN_REQUEST = 3
+MAX_IMAGES_IN_REQUEST = 3               # newest tool pictures (screenshots, image_view) sent along
+MAX_USER_IMAGES_IN_REQUEST = 8          # newest user-attached pictures sent along (one full message)
+USER_IMAGE_CONTEXT_SHARE = 0.25         # ...and never more of the context than this
+# Raw bytes of all pictures in one request, newest first (base64 makes it a third more: under the
+# 32 MB the Anthropic API takes per request, and a bound on what is read and encoded per step).
+REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
+# Tool pictures (screenshots, image_view) kept per program for the chat; the oldest are dropped
+# beyond it, so a program that views pictures in a loop cannot grow the database without end.
+TOOL_IMAGE_BUDGET_BYTES = 256 * 1024 * 1024
+IMAGE_REFUSAL_STATUS = (400, 413, 415, 422)     # "this request is not acceptable", not "try later"
 DEFAULT_MAX_STEPS = 80
 STOP_WAIT_S = 10
 BOTD_CANCEL_WAIT_S = 5
@@ -83,6 +95,29 @@ DENIED_RESULT = "Denied by the user."
 NO_VISION_NOTE = ("\n\n[A screenshot was captured and shown to the user, but this model cannot see images. "
                   "Use browser_snapshot, the window list or shell commands to inspect the screen.]")
 OLD_IMAGE_NOTE = "\n\n[The screenshot from this call is no longer attached; take a new one if you need it.]"
+VIEW_NO_VISION_NOTE = ("\n\n[The image was shown to the user, but this model cannot see images, so you cannot look "
+                       "at it. The facts above (type, size, dimensions) are all you have; shell tools can tell "
+                       "you more about the file.]")
+VIEW_OLD_NOTE = "\n\n[The image from this call is no longer attached; call image_view again if you need to look at it.]"
+IMAGE_REFUSED_NOTE = "\n\n[The image from this call could not be given to you: %s.]"
+USER_IMAGES_NO_VISION = ("\n\n[You cannot see the attached image(s): this model has no vision. Do not guess what "
+                         "they show. Work with the saved files where tools or scripts can, and tell the user that "
+                         "you cannot look at pictures with this model.]")
+USER_IMAGES_OLD = ("\n\n[The image(s) attached to this message are not included any more (only the most recent "
+                   "ones are, to save context). Use image_view on a saved path to look at one again.]")
+USER_IMAGE_REFUSED = "\n\n[Attached image %d could not be given to you: %s.]"
+USER_IMAGES_PARTIAL = ("\n\n[Only the first %d of the %d attached images are included: together they would take "
+                       "more of this model's context window than pictures may (a quarter). Use image_view on a "
+                       "saved path to look at the others, one at a time.]")
+USER_IMAGES_NO_ROOM = ("\n\n[The attached image(s) are not included: they would take more of this model's context "
+                       "window than pictures may (a quarter). Use image_view on a saved path to look at one, or "
+                       "tell the user that the picture is too large for this model.]")
+PROVIDER_REFUSED_IMAGE = "the model's API refused the request it was in; the file may be damaged"
+TOO_MUCH_IMAGE_DATA = "together with the newer pictures it is too much data for one request"
+IMAGES_LEFT_OUT = ("The model's API refused the request while %s attached (it said: %s). The request went "
+                   "through without %s, so %s left out of what the model sees from now on. The file may be "
+                   "damaged; a fresh copy can be attached again.")
+IMAGES_NOT_SAVED = "The attached %s could not be saved to the program's inbox (%s). The message was still sent."
 TRUNCATED_CALL = (
     "Your output hit the output-token limit before this tool call was complete, so nothing ran. Do not "
     "send the same call again: split the work into smaller pieces (for a big file, write a first part "
@@ -107,7 +142,8 @@ _REASONING_WANTED = ("missing", "required", "passed back", "pass back", "pass it
 _REASONING_ORDER = ["all", "run", "none"]
 
 _MSG_COLUMNS = ("id, bot_id, run_id, role, kind, content, reasoning, tool, source, created_at, "
-                "(image IS NOT NULL) AS has_image")
+                "(image IS NOT NULL) AS has_image, "
+                "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count")
 
 
 class KillSwitchError(RuntimeError):
@@ -160,7 +196,8 @@ def serialize_message(row: dict) -> dict:
     return {
         "id": row["id"], "bot_id": row.get("bot_id"), "run_id": row.get("run_id"),
         "role": row.get("role") or "assistant", "kind": kind, "content": row.get("content") or "",
-        "reasoning": row.get("reasoning") or "", "tool": tool, "source": row.get("source") or "user",
+        "reasoning": row.get("reasoning") or "", "tool": tool, "images": list(row.get("images") or []),
+        "source": row.get("source") or "user",
         "streaming": bool(row.get("streaming", False)), "created_at": row.get("created_at"),
     }
 
@@ -213,6 +250,78 @@ def needs_approval(bot: dict, name: str, args: dict) -> bool:
     if name == "desktop_windows" and (args.get("action") or "list") == "list":
         return False
     return name not in _loads(bot.get("allowed_tools"), [])
+
+
+def select_images(messages: list[dict], vision: bool, context_tokens: int) -> tuple[set[int], dict[int, int]]:
+    """Which pictures of a transcript go to the model: indexes of the tool messages whose
+    picture is sent, and ``{index: n}`` for the messages whose first ``n`` user-attached
+    pictures are sent.
+
+    One policy for both kinds: only the newest are sent, older ones are replaced by a note.
+    Tool pictures: the last MAX_IMAGES_IN_REQUEST (pictures the provider refused do not count).
+    User pictures: whole messages, newest first, while they stay within
+    MAX_USER_IMAGES_IN_REQUEST pictures and USER_IMAGE_CONTEXT_SHARE of the context (so a small
+    model is never handed more picture than it has room for). The newest message with pictures
+    is the one the user is asking about: when it does not fit whole, as many of its pictures as
+    fit are sent, in order (possibly none: then its index maps to 0), and the model is told
+    which ones it did not get. At most 11 images per request therefore; the stricter limits the
+    Anthropic API applies above 20 never come into play. Without vision nothing is sent."""
+    if not vision:
+        return set(), {}
+    shots = [i for i, m in enumerate(messages)
+             if m.get("role") == "tool" and m.get("_image_msg") and not m.get("_image_bad")]
+    users: dict[int, int] = {}
+    count = tokens = 0
+    room = int(max(0, context_tokens) * USER_IMAGE_CONTEXT_SHARE)
+    for i in range(len(messages) - 1, -1, -1):
+        refs = _image_refs(messages[i])
+        if not refs:
+            continue
+        cost = sum(_ref_tokens(ref) for ref in refs)
+        if count + len(refs) <= MAX_USER_IMAGES_IN_REQUEST and tokens + cost <= room:
+            users[i] = len(refs)
+            count += len(refs)
+            tokens += cost
+            continue
+        if not users:
+            users[i] = user_images_that_fit([_ref_tokens(ref) for ref in refs], context_tokens)
+        break                           # everything older is dropped too: never a gap in the middle
+    return set(shots[-MAX_IMAGES_IN_REQUEST:]), users
+
+
+def user_images_that_fit(costs: list[int], context_tokens: int) -> int:
+    """How many of the pictures of one message (estimated tokens each, in order) a model with
+    this context is sent when the message is the newest one with pictures."""
+    room = int(max(0, context_tokens) * USER_IMAGE_CONTEXT_SHARE)
+    keep = tokens = 0
+    for cost in costs:
+        if keep + 1 > MAX_USER_IMAGES_IN_REQUEST or tokens + cost > room:
+            break
+        keep += 1
+        tokens += cost
+    return keep
+
+
+def _join_user_content(first: Any, second: Any) -> Any:
+    """Two user messages as one: text joined by a blank line, or the parts of both in order."""
+    if isinstance(first, str) and isinstance(second, str):
+        return first + "\n\n" + second
+    parts: list = []
+    for content in (first, second):
+        parts += [{"type": "text", "text": content}] if isinstance(content, str) else list(content or [])
+    return parts
+
+
+def _image_refs(msg: dict) -> list[dict]:
+    refs = msg.get("_images")
+    return [ref for ref in refs if isinstance(ref, dict) and ref.get("id")] if isinstance(refs, list) else []
+
+
+def _ref_tokens(ref: dict) -> int:
+    try:
+        return max(1, int(ref.get("tokens") or attachments.VISUAL_TOKENS_DEFAULT))
+    except (TypeError, ValueError):
+        return attachments.VISUAL_TOKENS_DEFAULT
 
 
 def is_context_overflow(exc: BaseException) -> bool:
@@ -300,6 +409,8 @@ class _BotState:
     waiter: asyncio.Future | None = None
     waiter_kind: str = ""
     approvals: dict = field(default_factory=dict)       # approval id -> Future
+    images_ok: set = field(default_factory=set)         # pictures a provider has accepted in a request
+    image_bytes: int | None = None                      # stored tool pictures of this bot (None: not counted yet)
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     run_done: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -489,7 +600,7 @@ class Runtime:
             item = _Pending(text=row.get("text") or "", source=row.get("source") or "user",
                             message_id=row["message_id"], routine_id=row.get("routine_id"),
                             llm_text=row.get("llm_text"))
-            if bot is None or not item.text.strip():
+            if bot is None or not (item.text.strip() or (item.llm_text or "").strip()):
                 db.x("DELETE FROM pending_inputs WHERE message_id=?", (row["message_id"],))
                 continue
             if bot.get("paused"):
@@ -503,7 +614,7 @@ class Runtime:
             # Runs after the interrupted run's dangling tool calls were closed (start()), so the
             # user message cannot land between a tool call and its result.
             self._close_dangling(bot["id"], None, INTERRUPTED_RESULT)
-            self._hist_add(bot["id"], None, {"role": "user", "content": item.llm_text or item.text})
+            self._hist_add(bot["id"], None, self._user_message(item))
             if bot["id"] not in told:
                 told.add(bot["id"])
                 self._add_message(bot["id"], None, "system", "notice", source="system", content=(
@@ -584,18 +695,30 @@ class Runtime:
         if row is None:
             return None
         row["streaming"] = streaming
+        if row.get("image_count") and _serialize is not None:
+            _serialize.attach_images(self.ctx.db, [row])
         out = serialize_message(row)
         out["streaming"] = streaming
         return out
 
     def _add_message(self, bot_id: int, run_id: int | None, role: str, kind: str, content: str = "",
                      reasoning: str = "", tool: dict | None = None, source: str = "system",
-                     streaming: bool = False) -> dict:
-        mid = self.ctx.db.x(
-            "INSERT INTO messages(bot_id, run_id, role, kind, content, reasoning, tool, source, image, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,NULL,?)",
-            (bot_id, run_id, role, kind, content, reasoning, _dumps(tool) if tool is not None else None,
-             source, now_iso()))
+                     streaming: bool = False, images: list[dict] | None = None) -> dict:
+        """``images``: pictures the user attached (``{data, mime, name, path, size, width,
+        height}``); they are stored with the message, before anyone is told about it."""
+        db = self.ctx.db
+        stamp = now_iso()
+        with db.tx():
+            mid = db.x(
+                "INSERT INTO messages(bot_id, run_id, role, kind, content, reasoning, tool, source, image, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,NULL,?)",
+                (bot_id, run_id, role, kind, content, reasoning, _dumps(tool) if tool is not None else None,
+                 source, stamp))
+            for position, image in enumerate(images or []):
+                db.x("INSERT INTO message_images(message_id, bot_id, position, mime, name, path, size, width, "
+                     "height, data, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                     (mid, bot_id, position, image["mime"], image.get("name") or "", image.get("path"),
+                      len(image["data"]), image.get("width"), image.get("height"), image["data"], stamp))
         message = self._message(mid, streaming)
         self._publish("message.created", {"message": message})
         return message
@@ -623,7 +746,9 @@ class Runtime:
         return message
 
     def _delete_message(self, bot_id: int, mid: int) -> None:
-        self.ctx.db.x("DELETE FROM messages WHERE id=?", (mid,))
+        with self.ctx.db.tx():
+            self.ctx.db.x("DELETE FROM message_images WHERE message_id=?", (mid,))
+            self.ctx.db.x("DELETE FROM messages WHERE id=?", (mid,))
         self._publish("message.deleted", {"bot_id": bot_id, "message_id": mid})
 
     def _sweep_tool_messages(self, bot_id: int, run_id: int | None, status: str = "cancelled") -> None:
@@ -651,6 +776,22 @@ class Runtime:
             if msg.get("role"):
                 out.append((row["id"], row["run_id"], msg))
         return out
+
+    def _attached(self, message_id: int | None) -> list[dict]:
+        """``_images`` of a history message: the pictures stored with UI message ``message_id``."""
+        if message_id is None:
+            return []
+        return [{"id": row["id"], "mime": row["mime"], "tokens": attachments.image_tokens(row["width"], row["height"])}
+                for row in self.ctx.db.q("SELECT id, mime, width, height FROM message_images WHERE message_id=? "
+                                         "ORDER BY position, id", (message_id,))]
+
+    def _user_message(self, item: "_Pending") -> dict:
+        """The transcript entry for a queued user/routine message, pictures included."""
+        msg: dict = {"role": "user", "content": item.llm_text or item.text}
+        refs = self._attached(item.message_id)
+        if refs:
+            msg["_images"] = refs
+        return msg
 
     def _close_dangling(self, bot_id: int, run_id: int | None, text: str) -> int:
         """Give every unanswered tool call at the end of the transcript a result."""
@@ -694,7 +835,7 @@ class Runtime:
         items = [item for n, item in enumerate(state.queue) if not item.is_routine or (first and n == 0)]
         self._dequeue(state, items)
         for item in items:
-            self._hist_add(state.bot_id, run_id, {"role": "user", "content": item.llm_text or item.text})
+            self._hist_add(state.bot_id, run_id, self._user_message(item))
         return items
 
     def _flush_queue_to_history(self, state: _BotState, run_id: int | None,
@@ -708,7 +849,7 @@ class Runtime:
                 if item.routine_id is not None:
                     self.ctx.db.x("UPDATE routines SET last_status=? WHERE id=?", (routine_status, item.routine_id))
                 continue
-            self._hist_add(state.bot_id, run_id, {"role": "user", "content": item.llm_text or item.text})
+            self._hist_add(state.bot_id, run_id, self._user_message(item))
         return items
 
     # ------------------------------------------------------------------------------------
@@ -742,22 +883,38 @@ class Runtime:
         return out
 
     async def submit(self, bot_id: int, text: str, source: str = "user", *, routine_id: int | None = None,
-                     llm_text: str | None = None) -> dict:
+                     llm_text: str | None = None, images: list[dict] | None = None,
+                     delivery_error: str = "") -> dict:
+        """``images``: validated pictures attached by the user (attachments.check_image, with
+        ``path`` = where each was saved in the bot's inbox, or None); ``delivery_error`` says
+        why some were not saved. A message may consist of pictures only."""
         if self.kill:
             raise KillSwitchError("The kill switch is on. Turn it off before giving programs new work.")
-        if not isinstance(text, str) or not text.strip():
+        images = list(images or [])
+        if not isinstance(text, str) or not (text.strip() or images):
             raise ValueError("Message text is empty.")
         self._require_bot(bot_id)
         text = text.strip()
         state = self._state(bot_id)
+        if images:
+            # What the model reads: the user's words plus how many pictures there are and where
+            # the files are. Whether it also gets to see them is decided per request
+            # (_build_messages), since Vision can be switched on or off between turns.
+            note = attachments.attachment_note(images, delivery_error)
+            llm_text = ((llm_text or text) + "\n\n" + note).strip()
         # A routine prompt never joins the run in progress (see _take_for_run); the run that
         # picks it up stamps the message.
-        message = self._add_message(bot_id, None if source == "routine" or routine_id is not None else state.run_id,
-                                    "user", "text", content=text,
-                                    source=source if source in ("user", "routine", "system") else "user")
+        run_id = None if source == "routine" or routine_id is not None else state.run_id
+        message = self._add_message(bot_id, run_id, "user", "text", content=text,
+                                    source=source if source in ("user", "routine", "system") else "user",
+                                    images=images)
+        if any(not image.get("path") for image in images):
+            self._add_message(bot_id, run_id, "system", "notice", source="system", content=IMAGES_NOT_SAVED % (
+                "image" if len(images) == 1 else "images", delivery_error or "unknown reason"))
         self._touch(bot_id)
         if state.waiter is not None and not state.waiter.done() and source == "user":
-            state.waiter.set_result(("message", text))      # answers ask_user / request_human
+            # answers ask_user / request_human
+            state.waiter.set_result(("message", llm_text or text, message["id"]))
             return message
         self._enqueue(state, _Pending(text=text, source=source, message_id=message["id"],
                                       routine_id=routine_id, llm_text=llm_text))
@@ -854,7 +1011,7 @@ class Runtime:
         if holder == "bot":
             state.human_used = True
             if state.waiter is not None and not state.waiter.done() and state.waiter_kind == "human":
-                state.waiter.set_result(("control", ""))
+                state.waiter.set_result(("control", "", None))
         elif state.current_call is not None and state.current_tool in SCREEN_TOOLS:
             # The bot is in the middle of a click / typing / navigation: stop it now, so two
             # hands are not on the same mouse and keyboard. botd answers that call with an
@@ -916,8 +1073,11 @@ class Runtime:
         with db.tx():
             db.x("DELETE FROM pending_inputs WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM history WHERE bot_id=?", (bot_id,))
+            db.x("DELETE FROM message_images WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM messages WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM approvals WHERE bot_id=?", (bot_id,))
+        state.images_ok.clear()         # row ids start over: nothing known about the next pictures
+        state.image_bytes = None
         state.phase, state.detail = "idle", ""
         await self._publish_bot(bot_id)
 
@@ -964,7 +1124,7 @@ class Runtime:
                 manager.forget_bot(bot_id)
         db = self.ctx.db
         with db.tx():
-            for table in ("history", "messages", "approvals", "runs", "pending_inputs"):
+            for table in ("history", "message_images", "messages", "approvals", "runs", "pending_inputs"):
                 db.x("DELETE FROM %s WHERE bot_id=?" % table, (bot_id,))
 
     async def test_provider(self, provider_row: dict) -> dict:
@@ -1100,6 +1260,15 @@ class Runtime:
         if row is None:
             raise _RunError("No LLM provider is configured. Add one in Settings → LLM providers.")
         return row
+
+    def vision_info(self, bot_id: int) -> tuple[bool, str, int]:
+        """``(vision, protocol, context tokens)`` of the provider this bot's next model call
+        would use; ``(False, "openai", 0)`` when there is none."""
+        try:
+            provider = ProviderConfig.from_row(self._provider_for(self._bot(bot_id) or {}))
+        except _RunError:
+            return False, "openai", 0
+        return bool(provider.vision), provider.protocol or "openai", int(provider.context_tokens or 0)
 
     async def _run(self, state: _BotState) -> None:
         db = self.ctx.db
@@ -1349,7 +1518,12 @@ class Runtime:
     # LLM step
     # ------------------------------------------------------------------------------------
     def _build_messages(self, system_prompt: str, bot_id: int, run_id: int, provider: ProviderConfig,
-                        mode: str) -> list[dict]:
+                        mode: str, skip: dict | None = None, sent: list[dict] | None = None) -> list[dict]:
+        """The request for one model call. ``skip``: ``{picture key: why}`` for pictures to
+        leave out this time (see _model_step); ``sent`` collects ``{"key", "tokens"}`` of every
+        picture that was put into the request. A picture key is ``("tool", messages.id)`` or
+        ``("user", message_images.id)``."""
+        skip = dict(skip or {})
         rows = self._hist_rows(bot_id)
         prepared: list[dict] = []
         for _, rid, original in rows:
@@ -1360,44 +1534,141 @@ class Runtime:
                     del msg["reasoning_content"]
             prepared.append(msg)
         prepared = compact.sanitize(prepared)
-        with_images = [i for i, m in enumerate(prepared) if m.get("role") == "tool" and m.get("_image_msg")]
-        attach = set(with_images[-MAX_IMAGES_IN_REQUEST:]) if provider.vision else set()
+        shots, with_user_images = select_images(prepared, provider.vision, provider.context_tokens)
+        self._fit_request_bytes(prepared, shots, with_user_images, skip)
         out: list[dict] = [{"role": "system", "content": system_prompt}]
         pending_images: list[dict] = []
+
+        def note_sent(key: tuple, tokens: int) -> None:
+            if sent is not None:
+                sent.append({"key": key, "tokens": tokens})
 
         def flush_images() -> None:
             if not pending_images:
                 return
-            parts: list[dict] = [{"type": "text", "text": "Screenshot(s) from the tool call(s) above: "
-                                  + ", ".join(p["tool"] for p in pending_images) + "."}]
+            tools = list(dict.fromkeys(p["tool"] for p in pending_images))
+            what = "Screenshot(s)" if all(t in SCREEN_TOOLS or t == "screenshot" for t in tools) else "Image(s)"
+            parts: list[dict] = [{"type": "text", "text": "%s from the tool call(s) above: %s."
+                                  % (what, ", ".join(p["tool"] for p in pending_images))}]
             parts += [{"type": "image_url", "image_url": {"url": p["url"]}} for p in pending_images]
             out.append({"role": "user", "content": parts})
             pending_images.clear()
 
         for index, msg in enumerate(prepared):
-            if msg.get("role") != "tool":
+            role = msg.get("role")
+            if role != "tool":
                 flush_images()
             clean = {k: v for k, v in msg.items() if not k.startswith("_")}
-            if msg.get("role") == "tool" and msg.get("_image_msg"):
-                url = self._image_url(msg) if index in attach else None
+            if role == "tool" and msg.get("_image_msg"):
+                viewed = msg.get("_tool") == "image_view"
+                key = ("tool", msg.get("_image_msg"))
+                refused = msg.get("_image_bad") or skip.get(key)
+                if refused:
+                    url, problem = None, str(refused)
+                else:
+                    url, problem = self._tool_image(msg, provider) if index in shots else (None, "")
                 if url:
                     pending_images.append({"url": url, "tool": msg.get("_tool") or "screenshot"})
+                    note_sent(key, compact.IMAGE_TOKENS)
+                elif problem:
+                    clean["content"] = str(clean.get("content") or "") + IMAGE_REFUSED_NOTE % problem
+                elif provider.vision:
+                    clean["content"] = str(clean.get("content") or "") + (VIEW_OLD_NOTE if viewed else OLD_IMAGE_NOTE)
                 else:
-                    clean["content"] = str(clean.get("content") or "") + (OLD_IMAGE_NOTE if provider.vision else NO_VISION_NOTE)
-            if (clean.get("role") == "user" and isinstance(clean.get("content"), str) and len(out) > 1
-                    and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), str)):
-                out[-1] = dict(out[-1], content=out[-1]["content"] + "\n\n" + clean["content"])
+                    clean["content"] = str(clean.get("content") or "") + (VIEW_NO_VISION_NOTE if viewed else NO_VISION_NOTE)
+            refs = _image_refs(msg) if role in ("user", "tool") else []
+            if refs:
+                # Pictures the user attached: to this message, or to the answer a tool call
+                # (ask_user / request_human) returned. The text always says they exist, so the
+                # message is never empty whatever happens to the pictures themselves.
+                text = str(clean.get("content") or "").strip() or "(The user sent images without text.)"
+                urls: list[str] = []
+                if index in with_user_images:
+                    keep = with_user_images[index]
+                    for number, ref in enumerate(refs[:keep], 1):
+                        key = ("user", ref.get("id"))
+                        refused = ref.get("bad") or skip.get(key)
+                        url, problem = (None, str(refused)) if refused else self._user_image(ref, provider)
+                        if url:
+                            urls.append(url)
+                            note_sent(key, _ref_tokens(ref))
+                        else:
+                            text += USER_IMAGE_REFUSED % (number, problem)
+                    if keep < len(refs):
+                        text += USER_IMAGES_PARTIAL % (keep, len(refs)) if keep else USER_IMAGES_NO_ROOM
+                else:
+                    text += USER_IMAGES_OLD if provider.vision else USER_IMAGES_NO_VISION
+                if role == "tool":
+                    clean["content"] = text
+                    pending_images.extend({"url": url, "tool": msg.get("_tool") or "ask_user"} for url in urls)
+                elif urls:
+                    clean["content"] = [{"type": "text", "text": text}] + [
+                        {"type": "image_url", "image_url": {"url": url}} for url in urls]
+                else:
+                    clean["content"] = text
+            if clean.get("role") == "user" and len(out) > 1 and out[-1].get("role") == "user":
+                # Never two user messages in a row (some servers insist on alternating turns),
+                # whether they are plain text or text with pictures.
+                out[-1] = dict(out[-1], content=_join_user_content(out[-1].get("content"), clean.get("content")))
                 continue
             out.append(clean)
         flush_images()
         return out
 
-    def _image_url(self, msg: dict) -> str | None:
+    @staticmethod
+    def _data_url(data: bytes, provider: ProviderConfig) -> tuple[str | None, str]:
+        """``(data URL, "")`` for a stored picture, or ``(None, why not)``. The type comes from
+        the bytes; what the provider's API is documented to reject is never sent."""
+        mime = imagelib.sniff(data)
+        if not mime:
+            return None, "it is not a PNG, JPEG, GIF or WebP image"
+        width, height = imagelib.dimensions(data) or (None, None)
+        problem = attachments.provider_problem(provider.protocol, len(data), width, height)
+        if problem:
+            return None, problem
+        # Tool pictures come from botd, which runs as the bot: its word that a file is a whole
+        # picture is not taken (both checks are bounded, see cybertron_common.images).
+        wrong = imagelib.damage(data)
+        if wrong:
+            return None, "the file is damaged or incomplete (%s)" % wrong
+        return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii")), ""
+
+    def _fit_request_bytes(self, messages: list[dict], shots: set[int], users: dict[int, int],
+                           skip: dict) -> None:
+        """Keep the pictures of one request within REQUEST_IMAGE_BYTES: newest first, the ones
+        that no longer fit are added to ``skip`` (the model reads why)."""
+        db = self.ctx.db
+        total = 0
+        full = False                    # once one does not fit, nothing older is sent either
+        for index in sorted(set(shots) | set(users), reverse=True):
+            msg = messages[index]
+            keys: list[tuple] = []
+            if index in shots:
+                keys.append(("tool", msg.get("_image_msg")))
+            keys += [("user", ref.get("id")) for ref in _image_refs(msg)[:users.get(index, 0)] if not ref.get("bad")]
+            for key in keys:
+                if key in skip:
+                    continue
+                row = (db.one("SELECT LENGTH(image) AS n FROM messages WHERE id=?", (key[1],)) if key[0] == "tool"
+                       else db.one("SELECT LENGTH(data) AS n FROM message_images WHERE id=?", (key[1],)))
+                size = int((row or {}).get("n") or 0)
+                if full or (total and total + size > REQUEST_IMAGE_BYTES):
+                    full = True
+                    skip[key] = TOO_MUCH_IMAGE_DATA
+                else:
+                    total += size
+
+    def _tool_image(self, msg: dict, provider: ProviderConfig) -> tuple[str | None, str]:
         row = self.ctx.db.one("SELECT image FROM messages WHERE id=?", (msg.get("_image_msg"),))
         if row is None or not row.get("image"):
-            return None
-        mime = msg.get("_image_mime") or "image/png"
-        return "data:%s;base64,%s" % (mime, base64.b64encode(bytes(row["image"])).decode("ascii"))
+            return None, ""
+        return self._data_url(bytes(row["image"]), provider)
+
+    def _user_image(self, ref: dict, provider: ProviderConfig) -> tuple[str | None, str]:
+        row = self.ctx.db.one("SELECT data FROM message_images WHERE id=?", (ref.get("id"),))
+        if row is None or not row.get("data"):
+            return None, "it is no longer stored"
+        return self._data_url(bytes(row["data"]), provider)
 
     @staticmethod
     def _provider_key(provider: ProviderConfig) -> tuple:
@@ -1412,20 +1683,31 @@ class Runtime:
 
     async def _model_step(self, state: _BotState, client: LLMClient, provider: ProviderConfig, model: str,
                           system_prompt: str, run_id: int, streamer: _Streamer) -> LLMResult:
-        """One model call for the run, recovering once from "the prompt does not fit".
+        """One model call for the run, recovering once from "the prompt does not fit" and once
+        from "a picture in this request is not acceptable".
 
         The budget in ``_compact_if_needed`` rests on an estimate; text that tokenises densely
         (CJK, JSON, URLs) or a context size that does not match the server can still overflow.
         Without recovery the oversized transcript would be re-sent, and rejected, on every later
         run. So: remember that the estimate was too low, compact for real, try again.
+
+        Pictures are the same kind of trap: nothing here can decode one, so a file that passes
+        every container check can still be refused by the provider, and it would be re-sent with
+        every later request (see ``_without_new_pictures``).
         """
         bot_id = state.bot_id
+        skip: dict = {}
+
+        def call() -> Any:
+            return self._interruptible(state, self._chat(client, provider, model, system_prompt, bot_id, run_id,
+                                                         streamer.on_delta, skip))
         try:
-            return await self._interruptible(
-                state, self._chat(client, provider, model, system_prompt, bot_id, run_id, streamer.on_delta))
+            return await call()
         except LLMError as exc:
-            if not is_context_overflow(exc) or streamer.mid is not None:
+            if streamer.mid is not None:
                 raise
+            if not is_context_overflow(exc):
+                return await self._without_new_pictures(state, run_id, exc, call, skip)
             log.warning("bot %s: provider says the request exceeds the context (%s); condensing and retrying",
                         bot_id, exc)
             self._note_overflow(provider, model, getattr(exc, "request_estimate", 0))
@@ -1433,15 +1715,61 @@ class Runtime:
         await self._compact_if_needed(state, client, provider, model, system_prompt, run_id, force=True)
         await self._set_status(state, "working", "thinking")
         try:
-            return await self._interruptible(
-                state, self._chat(client, provider, model, system_prompt, bot_id, run_id, streamer.on_delta))
+            return await call()
         except LLMError as exc:
             if not is_context_overflow(exc):
-                raise
+                if streamer.mid is not None:
+                    raise
+                return await self._without_new_pictures(state, run_id, exc, call, skip)
             raise _RunError(
                 "The conversation does not fit this model's context window, even after condensing it. Check "
                 "that the provider's context size and max output tokens match the model, or reset the "
                 "conversation. (The provider said: %s)" % " ".join(first_error.split())[:300]) from exc
+
+    async def _without_new_pictures(self, state: _BotState, run_id: int, exc: LLMError, call: Any,
+                                    skip: dict) -> LLMResult:
+        """The provider refused a request (``exc``) outright. If it carried pictures that no
+        request has succeeded with yet, try once more without them; when that works they were
+        the reason, and they are marked in the transcript so that no later request sends them
+        again (the model reads a note instead, the user is told). Otherwise ``exc`` stands."""
+        suspects = [key for key in getattr(exc, "request_images", ()) if key not in state.images_ok]
+        if not suspects or exc.status not in IMAGE_REFUSAL_STATUS:
+            raise exc
+        said = " ".join(str(exc).split())[:300]
+        log.warning("bot %s: the provider refused a request with %d new picture(s) (%s); retrying without them",
+                    state.bot_id, len(suspects), said)
+        skip.update({key: PROVIDER_REFUSED_IMAGE for key in suspects})
+        try:
+            result = await call()
+        except LLMError:
+            raise exc                   # not the pictures: report what the provider said first
+        self._mark_bad_images(state.bot_id, set(suspects), PROVIDER_REFUSED_IMAGE)
+        one = len(suspects) == 1
+        self._add_message(state.bot_id, run_id, "system", "notice", source="system", content=IMAGES_LEFT_OUT % (
+            "a new picture was" if one else "%d new pictures were" % len(suspects), said,
+            "it" if one else "them", "it is" if one else "they are"))
+        return result
+
+    def _mark_bad_images(self, bot_id: int, keys: set, reason: str) -> None:
+        """Record in the transcript that these pictures must not be sent to a model again."""
+        db = self.ctx.db
+        with db.tx():
+            for hid, _, original in self._hist_rows(bot_id):
+                msg = dict(original)
+                changed = False
+                if msg.get("_image_msg") and ("tool", msg["_image_msg"]) in keys and not msg.get("_image_bad"):
+                    msg["_image_bad"] = reason
+                    changed = True
+                if isinstance(msg.get("_images"), list):
+                    refs = []
+                    for ref in msg["_images"]:
+                        if isinstance(ref, dict) and ("user", ref.get("id")) in keys and not ref.get("bad"):
+                            ref = dict(ref, bad=reason)
+                            changed = True
+                        refs.append(ref)
+                    msg["_images"] = refs
+                if changed:
+                    db.x("UPDATE history SET msg=? WHERE id=?", (_dumps(msg), hid))
 
     def _note_overflow(self, provider: ProviderConfig, model: str, estimate: int) -> None:
         """The provider rejected a request we estimated at ``estimate`` tokens: the real count
@@ -1468,7 +1796,7 @@ class Runtime:
         self._token_ratio[key] = seen if seen >= old else compact.clamp_ratio(old * 0.7 + seen * 0.3)
 
     async def _chat(self, client: LLMClient, provider: ProviderConfig, model: str, system_prompt: str,
-                    bot_id: int, run_id: int, on_delta: Any) -> LLMResult:
+                    bot_id: int, run_id: int, on_delta: Any, skip: dict | None = None) -> LLMResult:
         """One model call. Handles the provider-specific rules about echoing reasoning_content.
 
         DeepSeek's thinking mode requires earlier ``reasoning_content`` to be sent back once tools
@@ -1483,13 +1811,19 @@ class Runtime:
         mode = self._reasoning_mode.get(key, "all")
         tried = {mode}
         while True:
-            messages = self._build_messages(system_prompt, bot_id, run_id, provider, mode)
+            pictures: list[dict] = []
+            messages = self._build_messages(system_prompt, bot_id, run_id, provider, mode, skip, pictures)
             offered = self._toolset(bot_id)
-            estimate = compact.estimate_tokens(messages) + offered.tokens
+            # estimate_tokens counts every picture as compact.IMAGE_TOKENS; a user's picture is
+            # budgeted at its own cost (_compact_if_needed), and what the provider's count is
+            # compared with has to use the same figure, or pictures would pass for dense text.
+            estimate = (compact.estimate_tokens(messages) + offered.tokens
+                        + sum(p["tokens"] - compact.IMAGE_TOKENS for p in pictures))
             try:
                 result = await client.chat(messages, tools=offered.tools, model=model, on_delta=on_delta)
             except LLMError as exc:
                 exc.request_estimate = estimate  # type: ignore[attr-defined]
+                exc.request_images = [p["key"] for p in pictures]  # type: ignore[attr-defined]
                 nxt = reasoning_fallback(exc, mode, tried)
                 if nxt is None:
                     raise
@@ -1501,6 +1835,9 @@ class Runtime:
             if self._reasoning_mode.get(key, "all") != mode:
                 self._reasoning_mode[key] = mode
             self._calibrate(key, estimate, result.usage)
+            state = self._states.get(bot_id)
+            if state is not None:
+                state.images_ok.update(p["key"] for p in pictures)
             if (result.finish_reason or "").lower() in _CONTEXT_FINISH:
                 # A 200 that says what an overflow 400 says: the window is smaller than the budget
                 # assumed (a context size set too high, or an estimate that runs low).
@@ -1565,9 +1902,13 @@ class Runtime:
         rows = self._hist_rows(state.bot_id)
         messages = [m for _, _, m in rows]
         overhead = compact.estimate_tokens(system_prompt) + self._toolset(state.bot_id).tokens
-        if provider.vision:
-            overhead += compact.IMAGE_TOKENS * min(MAX_IMAGES_IN_REQUEST,
-                                                   sum(1 for m in messages if m.get("_image_msg")))
+        # Pictures ride along with the request rather than living in a message body: what the
+        # current policy would attach (select_images) is counted as fixed overhead. A message
+        # that is summarised away takes its pictures out of the transcript with it.
+        shots, with_user_images = select_images(messages, provider.vision, provider.context_tokens)
+        overhead += compact.IMAGE_TOKENS * len(shots)
+        overhead += sum(_ref_tokens(ref) for i, keep in with_user_images.items()
+                        for ref in _image_refs(messages[i])[:keep] if not ref.get("bad"))
         reserve = provider.max_output_tokens or compact.DEFAULT_OUTPUT_RESERVE
         ratio = self._token_ratio.get(self._model_key(provider, model), 1.0)
         if not force and not compact.needs_compaction(messages, provider.context_tokens, overhead, reserve, ratio):
@@ -1612,12 +1953,14 @@ class Runtime:
     # tools
     # ------------------------------------------------------------------------------------
     def _tool_result(self, bot_id: int, run_id: int, call: dict, text: str, image_mid: int | None = None,
-                     image_mime: str = "") -> None:
+                     image_mime: str = "", attached: list[dict] | None = None) -> None:
         msg = {"role": "tool", "tool_call_id": call["id"], "content": text if text.strip() else "(no output)",
                "_tool": call["name"]}
         if image_mid is not None:
             msg["_image_msg"] = image_mid
             msg["_image_mime"] = image_mime or "image/png"
+        if attached:
+            msg["_images"] = attached           # pictures the user attached to their answer
         self._hist_add(bot_id, run_id, msg)
 
     def _quick_result(self, bot_id: int, run_id: int, call: dict, source: str, status: str, text: str,
@@ -1753,7 +2096,43 @@ class Runtime:
         image, mime = self._first_image(result.get("images"))
         tool.update(status="ok" if ok else "error", result=clip_result(text), has_image=image is not None)
         self._update_message(mid, tool=tool, image=image)
+        if image is not None:
+            self._prune_tool_images(state, len(image))
         self._tool_result(bot_id, run_id, call, text, image_mid=mid if image is not None else None, image_mime=mime)
+
+    def _prune_tool_images(self, state: _BotState, added: int) -> None:
+        """Keep the tool pictures stored for one bot within TOOL_IMAGE_BUDGET_BYTES: the oldest
+        go first, never the newest MAX_IMAGES_IN_REQUEST (the model is still shown those). The
+        tool cards stay; they just have no picture any more. SQLite reuses the freed pages."""
+        db = self.ctx.db
+        bot_id = state.bot_id
+        if state.image_bytes is None:
+            row = db.one("SELECT COALESCE(SUM(LENGTH(image)), 0) AS n FROM messages WHERE bot_id=? "
+                         "AND image IS NOT NULL", (bot_id,))
+            state.image_bytes = int((row or {}).get("n") or 0)
+        else:
+            state.image_bytes += added
+        if state.image_bytes <= TOOL_IMAGE_BUDGET_BYTES:
+            return
+        keep = {row["id"] for row in db.q("SELECT id FROM messages WHERE bot_id=? AND image IS NOT NULL "
+                                          "ORDER BY id DESC LIMIT ?", (bot_id, MAX_IMAGES_IN_REQUEST))}
+        dropped: list[int] = []
+        while state.image_bytes > TOOL_IMAGE_BUDGET_BYTES:
+            rows = [row for row in db.q("SELECT id, LENGTH(image) AS n FROM messages WHERE bot_id=? AND image "
+                                        "IS NOT NULL ORDER BY id LIMIT 100", (bot_id,)) if row["id"] not in keep]
+            if not rows:
+                break
+            with db.tx():
+                for row in rows:
+                    if state.image_bytes <= TOOL_IMAGE_BUDGET_BYTES:
+                        break
+                    db.x("UPDATE messages SET image=NULL WHERE id=?", (row["id"],))
+                    state.image_bytes -= int(row["n"] or 0)
+                    dropped.append(row["id"])
+        for mid in dropped:
+            message = self._message(mid)
+            if message is not None:
+                self._publish("message.updated", {"message": message})
 
     async def _cancel_call(self, slug: str, call_id: str) -> bool:
         """Ask botd to stop a call. True only when botd says it actually stopped something."""
@@ -1777,7 +2156,9 @@ class Runtime:
                 return data, str(item.get("mime") or "image/png")
         return None, ""
 
-    async def _wait_for_user(self, state: _BotState, kind: str, detail: str) -> tuple[str, str]:
+    async def _wait_for_user(self, state: _BotState, kind: str, detail: str) -> tuple[str, str, int | None]:
+        """``(how, text, message id)``: how = "message" (the user's reply and its UI message) or
+        "control" (the desktop was handed back)."""
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         state.waiter, state.waiter_kind = future, kind
         await self._set_status(state, "waiting_user", detail)
@@ -1798,8 +2179,8 @@ class Runtime:
         # Always wait for an answer given after the question was shown. Whatever is queued was
         # written before the question existed (or by a routine) and is not consent to anything;
         # it stays queued and reaches the model as a normal message after this tool result.
-        _, answer = await self._wait_for_user(state, "ask", question)
-        self._tool_result(bot_id, run_id, call, answer)
+        _, answer, answer_mid = await self._wait_for_user(state, "ask", question)
+        self._tool_result(bot_id, run_id, call, answer, attached=self._attached(answer_mid))
         await self._set_status(state, "working", "thinking")
 
     async def _request_human(self, state: _BotState, run_id: int, call: dict, source: str) -> None:
@@ -1813,12 +2194,12 @@ class Runtime:
             "**I need you at the desktop:** %s\n\nPress TAKE CONTROL, do this step, then HAND BACK — "
             "or reply here if you would rather not." % reason))
         self._audit("bot:%s" % ((self._bot(bot_id) or {}).get("slug") or bot_id), "tool.request_human", {"reason": reason[:500]})
-        how, text = await self._wait_for_user(state, "human", "Needs you at the desktop: " + reason)
+        how, text, answer_mid = await self._wait_for_user(state, "human", "Needs you at the desktop: " + reason)
         if how == "control":
             state.human_used = False
             answer = ("The human used the desktop and handed control back. Take a fresh browser_snapshot or "
                       "desktop_screenshot before continuing — the screen has changed.")
         else:
             answer = "The user replied instead of taking control: " + text
-        self._tool_result(bot_id, run_id, call, answer)
+        self._tool_result(bot_id, run_id, call, answer, attached=self._attached(answer_mid))
         await self._set_status(state, "working", "thinking")

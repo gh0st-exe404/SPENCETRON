@@ -555,6 +555,11 @@ def ui_public(ui: dict) -> dict:
 # --------------------------------------------------------------------------
 
 BOT_UI_MARK = "ui-port any"
+# Ollama on the Windows host (windows/Setup-LocalLLM.ps1) has no login and is
+# reachable from WSL: the control server talks to it, bots must not (they could
+# delete or pull models). Its default port, on every address.
+LOCAL_LLM_PORT = 11434
+BOT_LLM_MARK = "local-llm"
 
 
 def build_ruleset(bots: list, port: int, ui=None) -> str:
@@ -591,6 +596,11 @@ def build_ruleset(bots: list, port: int, ui=None) -> str:
         out.append(
             "        meta skuid { %s } tcp dport %d reject with tcp reset comment \"%s\""
             % (all_uids, port, BOT_UI_MARK)
+        )
+        out.append("        # ... nor to a local LLM server (Ollama has no login; the control server uses it)")
+        out.append(
+            "        meta skuid { %s } tcp dport %d reject with tcp reset comment \"%s\""
+            % (all_uids, LOCAL_LLM_PORT, BOT_LLM_MARK)
         )
         out.append("        # belt and braces: no TCP VNC/X11 for bots even if a listener appears")
         out.append(
@@ -906,6 +916,7 @@ def live_rules_missing(listing: str, bots: list, port: int, ui=None) -> list:
         uid = bot["uid"]
         ok = has(uid, "fib daddr type local tcp dport %d reject" % port)
         ok = ok and has(uid, "tcp dport %d reject" % port, 'comment "%s"' % BOT_UI_MARK)
+        ok = ok and has(uid, "tcp dport %d reject" % LOCAL_LLM_PORT, 'comment "%s"' % BOT_LLM_MARK)
         ok = ok and has(uid, "tcp dport %d " % bot["cdp_port"], "skuid != %d " % uid,
                         'comment "cdp %s"' % bot["slug"], "reject")
         if ok and bot["internet"] == "off":

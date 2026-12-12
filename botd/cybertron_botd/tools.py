@@ -138,6 +138,8 @@ class ToolRunner:
                                            bool(a.get("replace_all")))
         if name == "file_list":
             return await asyncio.to_thread(self.files.list, a.get("path"))
+        if name == "image_view":
+            return await asyncio.to_thread(self.files.image_view, a["path"])
         if name.startswith("browser_"):
             return await self.browser.run(name, a)
         if name == "desktop_screenshot":

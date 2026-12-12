@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import posixpath
 from urllib.parse import quote
 
 from aiohttp import web
 
-from . import serialize
+from cybertron_common import images as imagelib
+
+from . import attachments, serialize
 from .api_core import kill_on
 from .api_util import (
     ApiError, as_str, get_ctx, json_response, path_int, query_int, read_json, require_bot, runtime_call,
 )
 from .botd_client import BotdError, image_mime
+from .runtime import user_images_that_fit
 
 log = logging.getLogger("cybertron.api")
 
@@ -109,7 +113,7 @@ async def list_messages(request: web.Request) -> web.Response:
     has_more = len(rows) > limit
     rows = rows[:limit]
     rows.reverse()
-    messages = [serialize.message(r) for r in rows]
+    messages = [serialize.message(r) for r in serialize.attach_images(ctx.db, rows)]
     # A message that is streaming right now: the stored text lags by up to two seconds. Serve
     # what has been published as deltas so far, so the client can join the next delta by offset.
     live_fn = getattr(ctx.runtime, "live_messages", None)
@@ -123,14 +127,65 @@ async def list_messages(request: web.Request) -> web.Response:
 
 
 async def post_message(request: web.Request) -> web.Response:
+    """A chat message: JSON ``{"text"}``, or ``multipart/form-data`` with a ``text`` field and
+    up to 8 ``image`` parts (SPEC 4.3). Multipart rather than base64 in JSON: pictures are
+    streamed part by part under their own size cap instead of raising the 4 MB JSON limit to
+    over 100 MB for every route, and the CSRF header and Origin checks apply as to any POST."""
     ctx = get_ctx(request)
     row = require_bot(request)
-    data = await read_json(request)
-    text = as_str(data, "text", max_len=MAX_MESSAGE_CHARS, required=True)
-    if kill_on(ctx):
+    if request.content_type != "multipart/form-data":
+        data = await read_json(request)
+        text = as_str(data, "text", max_len=MAX_MESSAGE_CHARS, required=True)
+        if kill_on(ctx):
+            raise ApiError(409, "The kill switch is on. Turn it off to run programs.")
+        message = await runtime_call(ctx.runtime.submit(row["id"], text), "message")
+        return json_response({"ok": True, "message": message})
+
+    if kill_on(ctx):                    # before megabytes are read for nothing
         raise ApiError(409, "The kill switch is on. Turn it off to run programs.")
-    message = await runtime_call(ctx.runtime.submit(row["id"], text), "message")
-    return json_response({"ok": True, "message": message})
+    text, images = await attachments.read_multipart(request)
+    text = as_str({"text": text}, "text", max_len=MAX_MESSAGE_CHARS)
+    if not images:
+        if not text:
+            raise ApiError(400, "text is required")
+        message = await runtime_call(ctx.runtime.submit(row["id"], text), "message")
+        return json_response({"ok": True, "message": message})
+    vision, protocol, context_tokens = ctx.runtime.vision_info(row["id"])
+    seen = 0
+    if vision:
+        # No imaging library, so nothing can be scaled down here: what the model's API would
+        # reject is refused now, with the reason, instead of failing the run later.
+        for index, image in enumerate(images, 1):
+            problem = attachments.provider_problem(protocol, image["size"], image["width"], image["height"])
+            if problem:
+                raise ApiError(413, 'Image %d ("%s") cannot be sent to this program\'s model: %s. '
+                                    "Make it smaller and attach it again." % (index, image["name"], problem))
+        # The same rule the runtime applies to the newest message with pictures (select_images).
+        seen = user_images_that_fit(
+            [attachments.image_tokens(image["width"], image["height"]) for image in images], context_tokens)
+    reason = await attachments.deliver(ctx.botd, row["slug"], images)
+    saved = sum(1 for image in images if image.get("path"))
+    ctx.audit.log("user", "message.images", {
+        "slug": row["slug"], "count": len(images), "bytes": sum(image["size"] for image in images),
+        "saved": saved, **({"not_saved": reason} if reason else {})})
+    message = await runtime_call(
+        ctx.runtime.submit(row["id"], text, images=images, delivery_error=reason), "message")
+    notes = []
+    if saved != len(images):
+        notes.append("The images could not be saved to the program's inbox (%s). The message was still sent."
+                     % (reason or "unknown reason"))
+    if vision and seen < len(images):
+        # Said now, not discovered from a puzzled answer: the model is told the same thing.
+        notes.append("%s: pictures may take up to a quarter of this model's context window (%d tokens), and "
+                     "these need more. %s Smaller pictures, fewer at a time, or a model with a larger context "
+                     "window avoid this." % (
+                         "The model will not see %s" % ("this image" if len(images) == 1 else "these images")
+                         if not seen else "The model will only see the first %d of these %d images" % (seen, len(images)),
+                         context_tokens,
+                         "The files are in the program's inbox, where it can open them one at a time."
+                         if saved else ""))
+    return json_response({"ok": True, "message": message, "attachments": {
+        "count": len(images), "saved": saved, "vision": vision, "seen": seen, "note": " ".join(notes)}})
 
 
 async def post_stop(request: web.Request) -> web.Response:
@@ -176,7 +231,47 @@ async def get_message_image(request: web.Request) -> web.Response:
     mime = image_mime(data)
     if not mime.startswith("image/"):
         raise ApiError(404, "No image for that message")
-    return web.Response(body=data, content_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+    return _image_response(request, data, mime)
+
+
+# Stored pictures are served as what their bytes are (one of four raster types, never the type
+# a client claimed), with sniffing off, and a policy that lets the response do nothing at all
+# should a browser ever open it as a document.
+#
+# Row ids are not identities: SQLite hands the id of a deleted row out again, so after a
+# conversation reset the same URL can name a different picture. Hence "no-cache" (a stored copy
+# is only used after asking) with an ETag made from the bytes: an unchanged picture costs a 304.
+_IMAGE_HEADERS = {
+    "Cache-Control": "private, no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Disposition": "inline",
+}
+
+
+def _image_response(request: web.Request, data: bytes, mime: str) -> web.Response:
+    etag = '"%s"' % hashlib.sha256(data).hexdigest()[:32]
+    headers = dict(_IMAGE_HEADERS, ETag=etag)
+    asked = request.headers.get("If-None-Match", "")
+    if etag in [tag.strip().removeprefix("W/") for tag in asked.split(",")]:
+        return web.Response(status=304, headers=headers)
+    return web.Response(body=data, content_type=mime, headers=headers)
+
+
+async def get_message_attachment(request: web.Request) -> web.Response:
+    """One picture the user attached to a message (SPEC 4.3)."""
+    ctx = get_ctx(request)
+    row = require_bot(request)
+    mid = path_int(request, "mid")
+    image = ctx.db.one("SELECT data FROM message_images WHERE id=? AND message_id=? AND bot_id=?",
+                       (path_int(request, "iid"), mid, row["id"]))
+    if image is None or image["data"] is None:
+        raise ApiError(404, "No such image")
+    data = bytes(image["data"])
+    mime = imagelib.sniff(data)
+    if not mime:
+        raise ApiError(404, "No such image")
+    return _image_response(request, data, mime)
 
 
 # -- files -------------------------------------------------------------------------------------------
@@ -314,6 +409,7 @@ def setup_routes(app: web.Application) -> None:
     r.add_post(r"/api/bots/{id:\d+}/resume", post_resume)
     r.add_post(r"/api/bots/{id:\d+}/reset", post_reset)
     r.add_get(r"/api/bots/{id:\d+}/messages/{mid:\d+}/image", get_message_image)
+    r.add_get(r"/api/bots/{id:\d+}/messages/{mid:\d+}/images/{iid:\d+}", get_message_attachment)
     r.add_get(r"/api/bots/{id:\d+}/files", list_files)
     r.add_get(r"/api/bots/{id:\d+}/file", get_file)
     r.add_put(r"/api/bots/{id:\d+}/file", put_file)

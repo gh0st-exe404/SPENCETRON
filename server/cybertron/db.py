@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name T
      last_activity_at TEXT, brain_review TEXT DEFAULT 'off');
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, role TEXT, kind TEXT,
          content TEXT, reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);
+CREATE TABLE IF NOT EXISTS message_images(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER,
+         position INTEGER, mime TEXT, name TEXT, path TEXT, size INTEGER, width INTEGER, height INTEGER,
+         data BLOB, created_at TEXT);
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, msg TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, bot_id INTEGER, source TEXT, status TEXT, steps INTEGER,
      started_at TEXT, ended_at TEXT, error TEXT, prompt_tokens INTEGER, completion_tokens INTEGER);
@@ -51,6 +54,8 @@ CREATE TABLE IF NOT EXISTS pending_inputs(message_id INTEGER PRIMARY KEY, bot_id
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT, actor TEXT, action TEXT, detail TEXT);
 
 CREATE INDEX IF NOT EXISTS idx_messages_bot ON messages(bot_id, id);
+CREATE INDEX IF NOT EXISTS idx_message_images_msg ON message_images(message_id, id);
+CREATE INDEX IF NOT EXISTS idx_message_images_bot ON message_images(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_history_bot ON history(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_runs_bot ON runs(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, id);
@@ -84,7 +89,10 @@ class Database:
 
     def _migrate(self) -> None:
         """Add columns that databases created by earlier builds lack (CREATE TABLE IF NOT
-        EXISTS leaves an existing table as it is)."""
+        EXISTS leaves an existing table as it is). New tables need nothing here: SCHEMA runs
+        on every start, so a database from before ``message_images`` (the pictures a user
+        attached to a chat message; ``messages.image`` stays the one screenshot of a tool
+        call) simply gains the empty table."""
         columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(sessions)").fetchall()}
         if "key_hash" not in columns:
             # NULL = a cookie-only session issued before session keys existed (see auth.py).

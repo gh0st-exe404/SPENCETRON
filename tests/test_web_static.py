@@ -273,7 +273,7 @@ API_ROUTES = [
     r"/api/providers", r"/api/providers/{}", r"/api/providers/{}/test", r"/api/providers/{}/models",
     r"/api/bots", r"/api/bots/{}", r"/api/bots/{}/desktop", r"/api/bots/{}/control",
     r"/api/bots/{}/vnc", r"/api/bots/{}/screenshot(\?t={})?",
-    r"/api/bots/{}/messages", r"/api/bots/{}/messages/{}/image",
+    r"/api/bots/{}/messages", r"/api/bots/{}/messages/{}/image", r"/api/bots/{}/messages/{}/images/{}",
     r"/api/bots/{}/(stop|pause|resume|reset|{})",
     r"/api/approvals", r"/api/approvals/{}",
     r"/api/bots/{}/brain", r"/api/bots/{}/brain/{}", r"/api/brain/shared", r"/api/brain/shared/{}",

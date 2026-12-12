@@ -122,7 +122,8 @@ async function parseBody(res) {
 
 /**
  * request('POST', '/api/bots', {json: {...}})
- * options: json (object → JSON body), body (raw BodyInit), contentType, signal, quiet401, keepalive
+ * options: json (object → JSON body), form (FormData → multipart body; the browser writes the
+ * Content-Type with its boundary), body (raw BodyInit), contentType, signal, quiet401, keepalive
  */
 export async function request(method, path, options = {}) {
   const headers = { Accept: 'application/json' };
@@ -133,6 +134,8 @@ export async function request(method, path, options = {}) {
   if (options.json !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.json);
+  } else if (options.form !== undefined) {
+    init.body = options.form;
   } else if (options.body !== undefined) {
     headers['Content-Type'] = options.contentType || 'application/octet-stream';
     init.body = options.body;
@@ -178,6 +181,7 @@ export const api = {
   get: (path, options) => request('GET', path, options),
   post: (path, json = {}, options = {}) => request('POST', path, { ...options, json }),
   put: (path, json = {}, options = {}) => request('PUT', path, { ...options, json }),
+  postForm: (path, form, options = {}) => request('POST', path, { ...options, form }),
   del: (path, options) => request('DELETE', path, options),
 };
 

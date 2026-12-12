@@ -18,6 +18,7 @@ export function toolIcon(name) {
   if (tool.startsWith('mcp__')) return 'plug';
   if (tool.startsWith('shell_')) return 'terminal';
   if (tool.startsWith('file_')) return 'file';
+  if (tool === 'image_view') return 'image';
   if (tool.startsWith('browser_')) return 'globe';
   if (tool.startsWith('desktop_')) return 'cursor';
   if (tool.startsWith('brain_') || tool === 'memory_write') return 'brain';
@@ -50,6 +51,7 @@ export function toolSummary(name, args) {
     case 'file_write':
     case 'file_edit':
     case 'file_list':
+    case 'image_view':
       text = str(a.path || '~');
       break;
     case 'browser_navigate':
@@ -111,6 +113,9 @@ export function toolSummary(name, args) {
   }
   return truncate(text.replace(/\s+/g, ' ').trim(), 160);
 }
+
+/** What the picture a tool call returned is: a screenshot, or (image_view) an image file. */
+export const toolImageNoun = (name) => (name === 'image_view' ? 'Image' : 'Screenshot');
 
 export function prettyArgs(args) {
   try {

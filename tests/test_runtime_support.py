@@ -34,6 +34,8 @@ CREATE TABLE bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, role TEXT
      max_steps INTEGER, display INTEGER UNIQUE, paused INTEGER, created_at TEXT, last_activity_at TEXT);
 CREATE TABLE messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, role TEXT, kind TEXT, content TEXT,
          reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);
+CREATE TABLE message_images(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER, position INTEGER, mime TEXT,
+         name TEXT, path TEXT, size INTEGER, width INTEGER, height INTEGER, data BLOB, created_at TEXT);
 CREATE TABLE history(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, msg TEXT, created_at TEXT);
 CREATE TABLE runs(id INTEGER PRIMARY KEY, bot_id INTEGER, source TEXT, status TEXT, steps INTEGER, started_at TEXT,
      ended_at TEXT, error TEXT, prompt_tokens INTEGER, completion_tokens INTEGER);

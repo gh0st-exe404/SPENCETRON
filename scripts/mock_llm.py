@@ -12,12 +12,16 @@ Endpoints (each also served without the ``/v1`` prefix):
     POST /v1/chat/completions    -> streaming (SSE) or plain JSON, with tool calls
     POST /v1/messages            -> the same turns in the Anthropic Messages wire format
                                     (see "Anthropic mode" below)
-    GET  /_mock/requests         -> every chat request received so far (for assertions)
+    GET  /_mock/requests         -> every chat request received so far (for assertions); each
+                                    entry has ``images``: one record per image part of the
+                                    request, see "Recorded images" below
     POST /_mock/reset            -> forget recorded requests and ``!error`` counters
 
 The reply is decided purely from the request's message list. The *script* is the last
-``user`` message that is not an image attachment; every line of it that starts with ``!``
-is a directive:
+``user`` message that is not a picture fed back from a tool call (a message with image parts
+whose text starts with ``Screenshot`` or ``Image(s) from the tool call``); a user message that
+carries pictures the user attached is a script like any other. Every line of it that starts
+with ``!`` is a directive:
 
     !tool <name> <json-args>     one tool call per assistant turn. Several ``!tool`` lines
                                  are sequential steps: after each tool result the next
@@ -58,9 +62,16 @@ end with an assistant turn, and from version ``2026-10-21`` on ``temperature`` /
 ``top_k`` are refused — and a violation is a 400 ``invalid_request_error``. The texts of these
 400s are the mock's own where the real wording is not documented; the client must not depend
 on them. The script is read
-from the last user message that has text and no image; ``!think`` becomes a ``thinking`` block,
+from the last user message that is not tool picture feedback; ``!think`` becomes a ``thinking`` block,
 ``!tool`` a ``tool_use`` block (``!toolraw`` streams its text verbatim as ``input_json_delta``).
 ``!error`` answers in the Anthropic error shape (529 = ``overloaded_error``).
+
+Recorded images: every entry of ``GET /_mock/requests`` lists the image parts the request
+carried, in both protocols (``image_url`` / ``input_image`` parts with a ``data:`` URL, and
+Anthropic ``image`` blocks, also inside ``tool_result`` content), in request order:
+``{"message": index into messages, "role", "media_type", "bytes" (decoded size), "sha256" (of
+the decoded bytes), "source": "base64" | "url", "tool_result": bool}``. The base64 text itself
+stays in ``body``. A test asserts on what a model was really sent without decoding anything.
 
 ``--reject-max-tokens`` makes the chat-completions endpoint behave like newer OpenAI models: a
 request with ``max_tokens`` gets the 400 that tells the client to use ``max_completion_tokens``.
@@ -70,6 +81,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import math
@@ -147,13 +160,71 @@ def text_of(content: Any) -> str:
     return str(content)
 
 
+IMAGE_PART_TYPES = ("image_url", "input_image", "image")
+FEEDBACK_PREFIXES = ("Screenshot", "Image(s) from the tool call")
+
+
 def is_image_message(msg: dict) -> bool:
-    """True for a user message that carries an image (a screenshot fed back for vision)."""
+    """True for a user message that feeds a tool's picture back for vision (a screenshot, an
+    image_view result): image parts, and no text or text that names the tool calls. A message
+    with pictures the user attached has the user's own text and is not one of these."""
     content = msg.get("content")
     if not isinstance(content, list):
         return False
-    return any(isinstance(p, dict) and p.get("type") in ("image_url", "input_image", "image")
-               for p in content)
+    if not any(isinstance(p, dict) and p.get("type") in IMAGE_PART_TYPES for p in content):
+        return False
+    text = text_of(content).strip()
+    return not text or text.startswith(FEEDBACK_PREFIXES)
+
+
+def _image_record(index: int, role: Any, source: str, media: str, data: Any, nested: bool) -> dict:
+    record: dict[str, Any] = {"message": index, "role": role, "media_type": media, "source": source,
+                              "bytes": 0, "sha256": "", "tool_result": nested}
+    if source == "base64" and isinstance(data, str):
+        try:
+            raw = base64.b64decode(data, validate=False)
+        except (binascii.Error, ValueError):
+            raw = b""
+        record["bytes"] = len(raw)
+        record["sha256"] = hashlib.sha256(raw).hexdigest() if raw else ""
+    return record
+
+
+def _url_record(index: int, role: Any, url: Any, nested: bool = False) -> dict:
+    if isinstance(url, dict):
+        url = url.get("url")
+    url = str(url or "")
+    if url.startswith("data:") and ";base64," in url:
+        head, data = url[5:].split(";base64,", 1)
+        return _image_record(index, role, "base64", head.split(";")[0].lower(), data, nested)
+    return _image_record(index, role, "url", "", None, nested)
+
+
+def image_parts(body: dict) -> list[dict]:
+    """One record per image part of a request, chat-completions or Messages format."""
+    out: list[dict] = []
+
+    def walk(index: int, role: Any, content: Any, nested: bool) -> None:
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind in ("image_url", "input_image"):
+                out.append(_url_record(index, role, part.get("image_url") or part.get("url"), nested))
+            elif kind == "image":
+                source = part.get("source") if isinstance(part.get("source"), dict) else {}
+                if source.get("type") == "base64":
+                    out.append(_image_record(index, role, "base64", str(source.get("media_type") or ""),
+                                             source.get("data"), nested))
+                else:
+                    out.append(_image_record(index, role, "url", "", None, nested))
+            elif kind == "tool_result":
+                walk(index, role, part.get("content"), True)
+
+    for index, msg in enumerate(body.get("messages") if isinstance(body.get("messages"), list) else []):
+        if isinstance(msg, dict):
+            walk(index, msg.get("role"), msg.get("content"), False)
+    return out
 
 
 def find_script_index(messages: list) -> int:
@@ -508,7 +579,7 @@ async def handle_chat(request: web.Request) -> web.StreamResponse:
         return error_response(400, "'messages' must be an array.")
 
     recorded = app[K_REQUESTS]
-    recorded.append({"at": time.time(), "path": request.path, "body": body,
+    recorded.append({"at": time.time(), "path": request.path, "body": body, "images": image_parts(body),
                      "authorization": request.headers.get("Authorization", "")})
     del recorded[:-MAX_RECORDED]
 
@@ -810,7 +881,7 @@ async def handle_messages(request: web.Request) -> web.StreamResponse:
         return anthropic_error(400, "The request body must be a JSON object.")
     version = request.headers.get("anthropic-version", "").strip()
     recorded = app[K_REQUESTS]
-    recorded.append({"at": time.time(), "path": request.path, "body": body,
+    recorded.append({"at": time.time(), "path": request.path, "body": body, "images": image_parts(body),
                      "authorization": request.headers.get("Authorization", ""),
                      "x_api_key": request.headers.get("x-api-key", ""), "anthropic_version": version})
     del recorded[:-MAX_RECORDED]

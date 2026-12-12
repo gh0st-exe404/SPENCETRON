@@ -404,6 +404,8 @@ class TestFirewall(GridctlCase):
         self.assertEqual(data["bots"], 2)
         # dry-run uids are 20000 + display
         self.assertIn("meta skuid { 20010, 20011 } fib daddr type local tcp dport 7717 reject with tcp reset", rules)
+        # Ollama on the Windows host (no login) is closed to every bot, INTERNET=on included
+        self.assertIn('meta skuid { 20010, 20011 } tcp dport 11434 reject with tcp reset comment "local-llm"', rules)
         self.assertIn("fib daddr type local tcp dport 9310 meta skuid != 20010 reject with tcp reset", rules)
         self.assertIn("fib daddr type local tcp dport 9311 meta skuid != 20011 reject with tcp reset", rules)
         self.assertIn('meta skuid { 20011 } oifname != "lo" reject', rules)
@@ -459,6 +461,7 @@ LISTING_ONE_OFF = """table inet cybertron {
 		type filter hook output priority filter; policy accept;
 		meta skuid 1002 fib daddr type local tcp dport 7717 reject with tcp reset
 		meta skuid 1002 tcp dport 7717 reject with tcp reset comment "ui-port any"
+		meta skuid 1002 tcp dport 11434 reject with tcp reset comment "local-llm"
 		meta skuid 1002 fib daddr type local tcp dport 5910-6255 reject with tcp reset
 		fib daddr type local tcp dport 9311 meta skuid != 1002 reject with tcp reset comment "cdp solo"
 		meta skuid 1002 udp dport { 53, 5353, 5355 } reject
@@ -478,6 +481,7 @@ LISTING_TWO = """table inet cybertron {
 		type filter hook output priority filter; policy accept;
 		meta skuid { 1001, 1002 } fib daddr type local tcp dport 7717 reject with tcp reset
 		meta skuid { 1001, 1002 } tcp dport 7717 reject with tcp reset comment "ui-port any"
+		meta skuid { 1001, 1002 } tcp dport 11434 reject with tcp reset comment "local-llm"
 		meta skuid { 1001, 1002 } fib daddr type local tcp dport 5910-6255 reject with tcp reset
 		fib daddr type local tcp dport 9310 meta skuid != 1001 reject with tcp reset comment "cdp b"
 		fib daddr type local tcp dport 9311 meta skuid != 1002 reject with tcp reset comment "cdp solo"
@@ -528,6 +532,11 @@ class TestLiveFirewallCheck(unittest.TestCase):
         only_any = "\n".join(line for line in LISTING_TWO.splitlines()
                              if "fib daddr type local tcp dport 7717" not in line)
         self.assertEqual(self.missing(only_any, [bot("b", 1001, 10)]), ["b"])
+
+    def test_table_without_the_local_llm_rule_is_reloaded(self):
+        """Ollama on the Windows host has no login: a table from before that rule lets bots reach it."""
+        old = "\n".join(line for line in LISTING_TWO.splitlines() if "local-llm" not in line)
+        self.assertEqual(self.missing(old, [bot("b", 1001, 10), bot("solo", 1002, 11)]), ["b", "solo"])
 
     def test_internet_off_needs_its_own_rules(self):
         self.assertEqual(self.missing(LISTING_TWO, [bot("b", 1001, 10), bot("solo", 1002, 11, "off")]), ["solo"])

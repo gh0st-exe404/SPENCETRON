@@ -114,6 +114,16 @@ BOT_TOOLS: list[dict] = [
         "Defaults to the shell working directory.",
         {"path": {"type": "string", "description": "Directory to list (optional)."}},
     ),
+    _fn(
+        "image_view",
+        "Look at an image file on your computer (PNG, JPEG, GIF or WebP, at most 10 MB): a "
+        "picture the user attached in chat (saved in ~/.cybertron/inbox), a download, a chart "
+        "you made. Returns the image itself if your model can see images; otherwise only its "
+        "type, size in bytes and pixel dimensions. The file is identified by its content, not "
+        "its name.",
+        {"path": {"type": "string", "description": "Absolute path, or relative to the shell working directory (starts as your home)."}},
+        ["path"],
+    ),
     # ---- browser ----------------------------------------------------------------------------
     _fn(
         "browser_navigate",
@@ -261,6 +271,7 @@ TOOL_CLASS: dict[str, str] = {
     "file_write": "write",
     "file_edit": "write",
     "file_list": "read",
+    "image_view": "read",
     "browser_navigate": "screen",
     "browser_snapshot": "screen",
     "browser_click": "screen",

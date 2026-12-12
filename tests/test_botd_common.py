@@ -14,7 +14,7 @@ from cybertron_common import paths, toolspecs  # noqa: E402
 
 SPEC_TOOLS = [
     "shell_exec", "shell_background", "shell_job", "file_read", "file_write", "file_edit",
-    "file_list", "browser_navigate", "browser_snapshot", "browser_click", "browser_type",
+    "file_list", "image_view", "browser_navigate", "browser_snapshot", "browser_click", "browser_type",
     "browser_press", "browser_scroll", "browser_back", "browser_tabs", "browser_eval",
     "browser_wait", "desktop_screenshot", "desktop_click", "desktop_type", "desktop_key",
     "desktop_launch", "desktop_windows",

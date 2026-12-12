@@ -66,6 +66,11 @@
     Start the VM side when you sign in (a Startup shortcut). Kept on re-runs.
 .PARAMETER NoAutostart
     Remove the sign-in autostart.
+.PARAMETER LocalLLM
+    After a successful installation or update, start the local LLM guide
+    (windows\Setup-LocalLLM.ps1: hardware check, Ollama, a model, the provider in
+    Cybertron). The guide asks before it changes anything. Without this switch
+    the installer never starts it.
 .PARAMETER Uninstall
     Remove Cybertron: stops the keep-alive, runs the Linux-side uninstaller and
     removes the launcher, settings and shortcuts. Without Cybertron settings it
@@ -101,6 +106,7 @@ param(
     [switch]$NoLaunch,
     [switch]$Force,
     [switch]$KeepWindowsDrives,
+    [switch]$LocalLLM,
     [switch]$Uninstall,
     [switch]$RemoveDistro
 )
@@ -1561,14 +1567,33 @@ function Invoke-Uninstall($Saved) {
     Remove-WindowsSide $own $legacy
     Write-Host ''
     Write-Host 'CYBERTRON was removed.' -ForegroundColor Cyan
+    if (Test-Path -LiteralPath (Join-Path $AppDir 'local-llm.json')) {
+        Write-Warning 'The local LLM set-up (Windows firewall rules, OLLAMA_HOST, Ollama and its models) is separate and still in place. To undo it:  powershell -ExecutionPolicy Bypass -File .\windows\Setup-LocalLLM.ps1 -Remove'
+    }
 }
 
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
+# -LocalLLM: the guide is a script of its own (it can also be run later). Its
+# outcome never turns a finished installation into a failed one.
+function Invoke-LocalLlmGuide {
+    $guide = Join-Path $PSScriptRoot 'Setup-LocalLLM.ps1'
+    if (-not (Test-Path -LiteralPath $guide)) {
+        Write-Warning "-LocalLLM: $guide is missing; the local LLM guide was not started."
+        return
+    }
+    Write-Step 'Local LLM guide (-LocalLLM)'
+    & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $guide
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "The local LLM guide did not finish (see above). Cybertron itself is installed. Run the guide again any time:  powershell -ExecutionPolicy Bypass -File `"$guide`""
+    }
+}
+
 function Invoke-Main {
     if ($RemoveDistro -and -not $Uninstall) { Stop-Install '-RemoveDistro only works together with -Uninstall.' }
+    if ($LocalLLM -and $Uninstall) { Stop-Install '-LocalLLM cannot be combined with -Uninstall. To undo the local LLM set-up run Setup-LocalLLM.ps1 -Remove.' }
     $saved = Read-SavedSettings $ConfigPath
     if ($Uninstall) {
         Invoke-Uninstall $saved
@@ -1711,6 +1736,7 @@ function Invoke-Main {
         $launcher = Join-Path $AppDir 'Start-Cybertron.ps1'
         & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $launcher
     }
+    if ($LocalLLM) { Invoke-LocalLlmGuide }
 }
 
 # Dot-sourcing (". .\Install-Cybertron.ps1") only loads the functions (tests).
@@ -1730,9 +1756,12 @@ try {
 }
 catch {
     Write-Host ''
-    if ($Uninstall) { Write-Host 'CYBERTRON UNINSTALL FAILED' -ForegroundColor Red }
+    $needsConfirm = ([string]$_.Exception.Message) -like '*Nothing was changed. To upgrade now*'
+    if ($needsConfirm) { Write-Host 'CYBERTRON UPGRADE - CONFIRMATION NEEDED (nothing has been changed)' -ForegroundColor Yellow }
+    elseif ($Uninstall) { Write-Host 'CYBERTRON UNINSTALL FAILED' -ForegroundColor Red }
     else { Write-Host 'CYBERTRON INSTALL FAILED' -ForegroundColor Red }
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    if ($needsConfirm) { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+    else { Write-Host $_.Exception.Message -ForegroundColor Red }
     Write-Host ''
     $exitCode = 1
 }

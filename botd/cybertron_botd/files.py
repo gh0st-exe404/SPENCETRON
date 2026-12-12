@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from cybertron_common import images as imagelib
+
 from .config import Config
 from .result import ToolError, ToolResult
 
@@ -192,6 +194,34 @@ class FileTools:
         header = f"{p} ({size} bytes), lines {start}-{start + len(lines) - 1}:\n"
         return ToolResult(ok=True, text=header + "\n".join(lines) + footer,
                           meta={"lines": len(lines), "truncated": more})
+
+    # ---- image_view ---------------------------------------------------------------------------
+    def image_view(self, path: str) -> ToolResult:
+        """The picture in a file, for the model to look at. Paths are resolved exactly as for
+        file_read and the same only-regular-files rule applies; what counts as a picture is
+        decided from the bytes (never the name), with the limits of a chat attachment. The
+        text carries the facts a model without vision has to make do with."""
+        p = self._path(path)
+        limit = imagelib.MAX_IMAGE_BYTES
+        fh, st = self._open_regular(p)
+        try:
+            with fh:
+                if st.st_size > limit:
+                    raise ToolError(f"{p} is {st.st_size} bytes; image_view takes images of at most "
+                                    f"{limit} bytes (10 MB). Make a smaller copy with shell tools first.")
+                data = fh.read(limit + 1)           # bounded even if the file is growing
+        except OSError as exc:
+            raise self._oserror(exc, p) from exc
+        try:
+            info = imagelib.inspect(data, limit)
+        except imagelib.ImageError as exc:
+            raise ToolError(f"{p} cannot be viewed: {exc}. image_view takes {imagelib.ACCEPTED} "
+                            "images; convert other formats with shell tools first.") from exc
+        res = ToolResult(ok=True, text=f"{p}: {info.label} image, {info.width}x{info.height} px, {info.size} bytes.",
+                         meta={"mime": info.mime, "width": info.width, "height": info.height, "bytes": info.size,
+                               "path": str(p)})
+        res.add_image(data, info.mime)
+        return res
 
     # ---- file_write ---------------------------------------------------------------------------
     def write(self, path: str, content: str) -> ToolResult:

@@ -160,12 +160,83 @@ Notes for the `anthropic` protocol:
   as base URL, and custom headers if they want `Authorization: Bearer ...` instead of `x-api-key`.
 
 Reaching an LLM server that runs **on the Windows host** from inside the VM: `localhost` inside
-the VM is the VM itself. Use the Windows machine's LAN address, make the LLM server listen on all
-interfaces (for Ollama: set `OLLAMA_HOST=0.0.0.0`) and allow it through the Windows firewall.
+the VM is the VM itself. For Ollama on a WSL installation, the guide below does all of it. By
+hand (or for a VM): use the Windows machine's address as the VM sees it, make the LLM server
+listen beyond `127.0.0.1` (for Ollama: set `OLLAMA_HOST=0.0.0.0`) and allow **only the VM's
+address** through the Windows firewall, so the model server is not open to your whole network.
+
+### A local model on your Windows PC (guided)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\windows\Setup-LocalLLM.ps1 -DryRun   # look and recommend only
+powershell -ExecutionPolicy Bypass -File .\windows\Setup-LocalLLM.ps1           # do it, asking before each change
+```
+
+(`Install-Cybertron.ps1 -LocalLLM` starts the same guide after the installation.) It goes from
+the hardware check to a tested provider:
+
+1. **Hardware.** Graphics card and its own memory, system memory, free disk space.
+2. **Recommendation** from `windows/local-llm-models.json`: one to three Ollama models that fit
+   the card *together with their context window*, all of them able to call tools (bots cannot
+   work without tool calls). The table says when it was last checked against the Ollama library.
+   Be realistic: below about 8 GB of GPU memory the guide says plainly that local models are too
+   slow or unreliable for agent work and recommends a cloud or company provider; even a 24 GB
+   card does not match the large cloud models on long tasks. You can continue anyway.
+3. **Ollama.** Uses the one you have, or offers `winget install --id Ollama.Ollama -e --source winget`.
+4. **Model.** `ollama pull`, then a small alias model `cybertron-<name>` that only sets the
+   context window (Ollama's OpenAI-compatible API cannot set it per request; without this every
+   model runs with a few thousand tokens and "forgets" mid-task).
+5. **Reachability, without opening Ollama to your network.** The Cybertron distribution reaches
+   the PC under the fixed name `windows-host.cybertron.internal`. With WSL's default (NAT)
+   networking Ollama has to listen beyond `127.0.0.1` (`OLLAMA_HOST=0.0.0.0`), so the guide first
+   adds three Windows firewall rules - allow port 11434 from the WSL virtual network only, block it
+   from every other address and on every other address of the PC, IPv6 included - and only then
+   changes Ollama. That step needs administrator rights once (one UAC question), and the guide
+   refuses if Windows Defender Firewall is off. Other WSL distributions can reach Ollama too;
+   Cybertron's bots cannot (its own firewall rejects their connections to port 11434). With
+   mirrored WSL networking nothing has to be opened at all.
+6. **Provider and proof.** The provider "Local (Ollama on this PC)" is created through the API
+   (never twice) and tested with the same TEST as in the UI: a reply and a tool call, made from
+   inside the distribution. With the password login switched on, the guide asks for no password:
+   it prints the three values to paste into **SETTINGS → LLM providers → Local**.
+
+Undo everything the guide changed with `Setup-LocalLLM.ps1 -Remove` (Ollama and the downloaded
+models stay; it prints the commands to remove those). Details, the list of what is changed on
+the PC, and what is not automated for VM installations: [`windows/README.md`](windows/README.md#local-llm-ollama-on-this-pc).
 
 Set the provider's **context size** honestly: Cybertron compacts old conversation turns when the
 history passes 75 % of it. Tick **vision** only for models that accept images; screenshots are
 then sent to the model, otherwise the bot works from text snapshots of the page.
+
+### Giving a bot pictures
+
+In the chat, attach images with the picture button next to the text box, paste one from the
+clipboard, or drop files onto the chat. Thumbnails appear above the text box (each with a remove
+button); Send posts your text and the pictures together, and a message may be pictures only.
+Limits: PNG, JPEG, GIF and WebP (checked by the file's content, not its name; SVG is refused), up
+to 8 per message, 10 MB each. With an Anthropic provider that has vision on the limit is 7.2 MB
+(7,500,000 bytes, which is 10 MB once encoded for the Claude API) and 8000x8000 px per picture;
+Cybertron has no image library and cannot shrink a picture for you, so a larger one is refused
+with that explanation. A file that is cut off or damaged is refused too.
+
+Pictures may take up to a quarter of the model's context window. When the pictures of one
+message need more (four large photos on a model with 64,000 tokens, for example), the model gets
+the first ones that fit, the chat tells you so when you send, and the bot can still open the
+rest from its inbox one at a time. If the model's API refuses a request because of a new
+picture, that picture is left out from then on and a notice says so; the conversation goes on.
+
+Every attached picture is also saved in the bot's inbox (`~/.cybertron/inbox/chat-...png`) and
+the bot is told the paths, so its tools and scripts can use the files. If the desktop is not
+running the message still goes through and a notice says the files were not saved.
+
+- **Vision on**: the model sees the pictures. To save context only the most recent ones are sent
+  with each request (up to 8, and never more than a quarter of the context size); older ones
+  stay in the chat and in the inbox, and the bot can look again with its `image_view` tool.
+- **Vision off**: the chat shows a warning before you send. The model is told how many pictures
+  there are, where they are saved, and that it cannot see them.
+
+`image_view` also lets a bot look at any image file on its own computer: a download, a chart it
+drew, a photo you uploaded through the Files tab.
 
 ## Creating a bot
 

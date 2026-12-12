@@ -16,7 +16,8 @@ import test_runtime_support as S  # noqa: E402
 from cybertron import compact, runtime as runtime_mod  # noqa: E402
 from cybertron.runtime import KillSwitchError, Runtime  # noqa: E402
 
-PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"fakepixels" * 20).decode()
+# A real (1x1) PNG: what is not a whole picture is never sent to a model (see test_pictures.py).
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 
 class Base(unittest.IsolatedAsyncioTestCase):

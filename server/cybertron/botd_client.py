@@ -31,6 +31,8 @@ from typing import Any, AsyncIterable, AsyncIterator
 
 import aiohttp
 
+from cybertron_common import images as _images
+
 from .gridctl import fake_mode
 from .peercred import PeerCredError, PeerVerifier
 
@@ -81,12 +83,12 @@ def tool_error(text: str, **meta: Any) -> dict:
 CAP_SMALL = 64 * 1024               # health, cancel, upload reply, error bodies
 CAP_LISTING = 8 * 1024 * 1024       # /v1/files JSON
 CAP_SCREENSHOT = 8 * 1024 * 1024    # /v1/screenshot image bytes
-CAP_TOOL = 16 * 1024 * 1024         # /v1/tool JSON (text + one base64 PNG screenshot)
+CAP_TOOL = 16 * 1024 * 1024         # /v1/tool JSON (text + one base64 screenshot or image_view picture)
 CAP_MCP = 17 * 1024 * 1024          # /v1/mcp/request JSON (botd caps one message at 8 MiB)
 MAX_MCP_MESSAGES = 256
 TEXT_CAP = 20000                    # chars of tool text kept (botd cuts at 16 000 and marks it)
 MAX_IMAGES = 2
-MAX_IMAGE_B64 = 11 * 1024 * 1024    # ~8 MiB decoded
+MAX_IMAGE_B64 = 14 * 1024 * 1024    # a 10 MiB picture (the image_view limit) is 13.4 MiB of base64
 MAX_META_JSON = 16 * 1024
 MAX_LIST_ENTRIES = 5000
 MAX_NAME = 1024
@@ -640,6 +642,18 @@ class FakeBackend:
             listing = self.listing(slug, self.resolve(slug, args.get("path")))
             rows = [f"{'d' if e['type'] == 'dir' else '-'} {e['size']:>8} {e['name']}" for e in listing["entries"]]
             return ok(listing["path"] + "\n" + "\n".join(rows))
+        if name == "image_view":
+            path = self.resolve(slug, args.get("path"))
+            if path not in files:
+                raise BotdError(404, f"no such file: {path}")
+            data = files[path][0]
+            try:
+                info = _images.inspect(data)
+            except _images.ImageError as exc:
+                return {"ok": False, "text": f"{path} cannot be viewed: {exc}.", "images": [], "meta": {}}
+            return ok(f"{path}: {info.label} image, {info.width}x{info.height} px, {info.size} bytes.",
+                      [{"mime": info.mime, "b64": base64.b64encode(data).decode("ascii")}],
+                      mime=info.mime, width=info.width, height=info.height, bytes=info.size)
         if name == "desktop_screenshot":
             png = self._png(slug, 640)
             return ok(
