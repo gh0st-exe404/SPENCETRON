@@ -6,7 +6,9 @@ implements them.
 
 :class:`BrainAccess` is the one place that talks to ``ctx.brain`` (the foundation's
 ``BrainStore``); it accepts sync or async stores, string or dict return values, and either a
-combined bot+shared listing or separate "shared" methods.
+combined bot+shared listing or separate "shared" methods. Shared files reach a bot only through
+``list_shared_for(bot_id)`` / ``read_shared_for(bot_id, name)`` when the store has them (the real
+``BrainStore`` does): they apply the audience of each shared file (audience.py).
 """
 
 from __future__ import annotations
@@ -148,7 +150,9 @@ class BrainAccess:
             log.exception("brain.list(%s) failed", bot_id)
         if not any(entry["scope"] == "shared" for entry in out):
             try:
-                found, items = await self._call(("list_shared", "shared_list"))
+                found, items = await self._call(("list_shared_for",), bot_id)
+                if not found:
+                    found, items = await self._call(("list_shared", "shared_list"))
                 if found:
                     add(items, "shared")
             except Exception:
@@ -161,7 +165,9 @@ class BrainAccess:
             return None
         try:
             if scope == "shared":
-                found, value = await self._call(("read_shared", "shared_read"), name)
+                found, value = await self._call(("read_shared_for",), bot_id, name)
+                if not found:
+                    found, value = await self._call(("read_shared", "shared_read"), name)
                 if not found:
                     value = await _maybe_await(self.store.read(SHARED_BOT_ID, name))
             else:

@@ -219,7 +219,7 @@ class WebMcpTests(unittest.TestCase):
         source = (WEB / "js" / "views" / "resources.js").read_text(encoding="utf-8")
         self.assertNotIn("let testBot", source)                 # no editor-wide selection any more
         self.assertIn("draft.testBot = select.value", source)
-        self.assertIn("pickTestBot(target, botList())", source)
+        self.assertIn("pickTestBot(target, eligibleBots(target))", source)    # only programs it is shared with
 
     def test_local_high_port_is_warned_about(self):
         self._ok("local_port_risk", "local_port_fine")

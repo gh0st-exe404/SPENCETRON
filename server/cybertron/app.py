@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import warnings
@@ -107,7 +108,7 @@ class Ctx:
         self.runtime = None
         self.closing = False
         self.auth_lock = asyncio.Lock()
-        self.env_dirty: set[int] = set()     # bot ids whose env file write failed (api_resources.py)
+        self.env_dirty: set[int] = set()     # replaced by a db-backed set in create_app (api_resources.py)
 
 
 # -- middlewares -----------------------------------------------------------------------------
@@ -217,6 +218,9 @@ async def _on_startup(app: web.Application) -> None:
     await ctx.runtime.start()
     ctx.bots.start()
     ctx.audit.log("system", "server.start", {"fake": ctx.fake})
+    if ctx.env_dirty:
+        # Env files that could not be written before the restart (kept in the database).
+        ctx.env_retry = asyncio.get_running_loop().create_task(_retry_env(ctx))
     if not ctx.auth.enabled:
         log.info("no login (%s=none): the UI is reachable from %s", access.AUTH_ENV, ctx.access.describe())
     elif ctx.auth.setup_required:
@@ -229,6 +233,15 @@ async def _on_startup(app: web.Application) -> None:
     log.info("CYBERTRON ready (data: %s, web: %s%s)", ctx.data_dir, ctx.web_dir, ", SIMULATION" if ctx.fake else "")
 
 
+async def _retry_env(ctx: Ctx) -> None:
+    try:
+        await api_resources.retry_dirty_env(ctx)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("retrying env files failed")
+
+
 async def _on_shutdown(app: web.Application) -> None:
     # Long-lived responses (SSE, VNC) must end before the server can drain connections.
     ctx: Ctx = app["ctx"]
@@ -239,6 +252,11 @@ async def _on_shutdown(app: web.Application) -> None:
 
 async def _on_cleanup(app: web.Application) -> None:
     ctx: Ctx = app["ctx"]
+    retry = getattr(ctx, "env_retry", None)
+    if retry is not None and not retry.done():
+        retry.cancel()
+        with contextlib.suppress(BaseException):
+            await retry
     try:
         await ctx.review.close()
     except Exception:
@@ -289,6 +307,9 @@ def create_app(
     ctx.novnc_dir = Path(novnc_dir or env.get("CYBERTRON_NOVNC") or _NOVNC_DIR)
 
     ctx.db = Database(ctx.data_dir / _DB_NAME)
+    # Bots whose env file write failed (api_resources.py): kept in the database, so a failed
+    # write (e.g. one removing a revoked shared secret) is retried after a restart too.
+    ctx.env_dirty = ctx.db.id_set("env_dirty")
     ctx.events = EventBus()
     ctx.audit = Audit(ctx.db)
     ctx.brain = BrainStore(ctx.db, ctx.data_dir, ctx.events)

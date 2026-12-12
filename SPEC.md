@@ -255,6 +255,8 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
  "status":"offline|starting|idle|working|waiting_user|waiting_approval|paused|error",
  "status_detail":"",                              // e.g. current tool, or error text
  "desktop":"running|stopped|starting|failed","display":10,
+ "position":1,                                    // place in the program list (ascending; gaps allowed)
+ "avatar_version":"3f9c…"|null,                   // the program's picture (GET /api/bots/{id}/avatar); null = initials
  "control":"bot|user","paused":false,
  "last_message":"preview text","last_activity_at":"ISO","created_at":"ISO"}
 
@@ -273,12 +275,14 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
 {"id":3,"bot_id":1,"message_id":12,"tool":"shell_exec","args":{...},"status":"pending|approved|denied|expired","created_at":"ISO"}
 
 // Brain file
-{"name":"IDENTITY.md","size":1200,"mode":"always|reference","enabled":true,"scope":"bot|shared","updated_at":"ISO","writable_by_bot":false}
+{"name":"IDENTITY.md","size":1200,"mode":"always|reference","enabled":true,"scope":"bot|shared","updated_at":"ISO","writable_by_bot":false,
+ "audience":null}                                         // shared files only: null = every bot, else [bot id] ([] = none)
 
-// Resource (per bot, or shared with every bot)
+// Resource (per bot, or shared: with every bot or with the bots of its audience)
 {"id":1,"name":"Build NAS","kind":"url|ssh|smb|api|database|note|mcp","location":"smb://nas/builds",
  "notes":"how/when to use it","env":{"NAS_USER":"..."},  // env values are returned as "" with env_keys list
  "env_keys":["NAS_USER"],"scope":"bot|shared",
+ "audience":null,                                         // shared resources only: null = every bot, else [bot id] ([] = none)
  "mcp":McpConfig}                                         // only when kind == "mcp"
 
 // McpConfig (the "mcp" object of a Resource of kind "mcp")
@@ -316,7 +320,16 @@ POST /api/providers/{id}/test           → {"ok":bool,"detail":"reply text or e
 GET  /api/providers/{id}/models         → {"models":["..."]}   (GET {base_url}/models; [] on failure)
 
 GET/POST /api/bots                      POST body: {"name","role","color","provider_id","model","approval_mode","identity"?,"brain_review"?: bool}
+                                        Every bot list (this one, /api/state) is in list order: position, then id. A new bot goes last.
+PUT  /api/bots/order {"order":[id,..]}  → {"bots":[Bot] in the new order}; order = every bot id exactly once, saved
+                                          atomically as positions 1..n. 400 = not a list of ids / an id twice,
+                                          409 = not the current set of bots (one was added or removed meanwhile).
 GET/PUT/DELETE /api/bots/{id}           PUT accepts any of the editable Bot fields (incl. allow_sudo, allow_internet → gridctl)
+GET/PUT/DELETE /api/bots/{id}/avatar   the program's picture, shown instead of the initials (never given to the model).
+                                        PUT: raw body, PNG/JPEG/WebP by content (not GIF/SVG), ≤ 200 KB, ≤ 512×512 px
+                                          → {"ok":true,"bot":Bot}; 400 = not acceptable, 413 = too large.
+                                        DELETE → {"ok":true,"bot":Bot} (initials again; no picture is fine).
+                                        GET: the bytes, ETag = avatar_version, If-None-Match → 304; 404 = none.
 POST /api/bots/{id}/desktop {"action":"start|stop|restart"}
 POST /api/bots/{id}/control {"holder":"user|bot"}
 GET  /api/bots/{id}/vnc                 WebSocket (binary) ↔ vnc.sock, raw RFB byte proxy; cookie auth
@@ -338,20 +351,24 @@ GET  /api/bots/{id}/messages/{mid}/images/{iid}  one picture the user attached t
 GET  /api/approvals                     → {"approvals":[Approval pending]}
 POST /api/approvals/{id} {"decision":"approve|deny","always":bool}
 
-GET  /api/bots/{id}/brain               → {"files":[BrainFile (bot + shared)],"always_chars":int,"budget_chars":48000}
+GET  /api/bots/{id}/brain               → {"files":[BrainFile (bot + the shared files shared with it)],"always_chars":int,"budget_chars":48000}
 GET  /api/bots/{id}/brain/{name}        → {"name","content","mode","enabled"}
 PUT  /api/bots/{id}/brain/{name} {"content"?, "mode"?, "enabled"?}   (create or update; name ^[A-Za-z0-9._ -]{1,80}\.md$)
 DELETE /api/bots/{id}/brain/{name}
-GET/PUT/DELETE /api/brain/shared[/{name}]   same shapes; shared files apply to every bot
+GET/PUT/DELETE /api/brain/shared[/{name}]   same shapes (+ "audience"; PUT also takes {"audience"?}); a shared file applies to the bots of its audience
+PUT  /api/brain/shared/{name}/audience {"audience": null | [bot id]}   who the file is shared with → BrainFile + "content"; 400 bad/unknown ids, 404 no file
 POST /api/bots/{id}/brain/import?filename=<name>.zip   raw zip body (application/zip, ≤ 50 MB) → {"archive","imported":[{"name","source","chars"}],
 POST /api/brain/shared/import?filename=<name>.zip        "skipped":[{"source","reason"}],"delivered":bool}; 400 = refused archive, 413 = too large
 POST /api/bots/{id}/brain/review        start the brain structure review run now → {"ok":true,"message":Message}; 409 if busy or kill switch on
 
 GET/PUT /api/bots/{id}/resources        PUT {"resources":[Resource]} replaces the bot's list (env "" = keep existing value)
-                                        → {"resources":[own],"shared":[shared, read-only here]}
-GET/PUT /api/resources/shared           same, for the resources shared with every bot → {"resources":[..],"warnings"?:[str]}
-POST /api/bots/{id}/resources/{rid}/mcp/test            connect to an MCP server (own or shared) as that bot, list its tools, cache them
-POST /api/resources/shared/{rid}/mcp/test[?bot=<id>]    same for a shared one; ?bot is required for transport "stdio"
+                                        → {"resources":[own],"shared":[the shared ones shared with this bot, read-only here]}
+GET/PUT /api/resources/shared           same, for the shared resources (each with "audience"; a PUT item may carry "audience",
+                                        without it the stored one is kept) → {"resources":[..],"warnings"?:[str]}
+PUT  /api/resources/shared/{rid}/audience {"audience": null | [bot id]}   who it is shared with; env files rewritten at once
+                                        → same as GET /api/resources/shared (+ "warnings"); 400 bad/unknown ids or stdio limit, 404
+POST /api/bots/{id}/resources/{rid}/mcp/test            connect to an MCP server (own or shared with it) as that bot, list its tools, cache them (404 for a shared one not shared with it)
+POST /api/resources/shared/{rid}/mcp/test[?bot=<id>]    same for a shared one; ?bot is required for transport "stdio"; 403 when not shared with that bot
                                         → {"ok":bool,"server":{"name","version","protocol"}|null,"tools":[..],"error":str|null,"resource":Resource}
 GET/POST /api/bots/{id}/routines        PUT/DELETE /api/routines/{id}     POST /api/routines/{id}/run
 GET  /api/bots/{id}/files?path=         GET /api/bots/{id}/file?path=     PUT /api/bots/{id}/file?path= (upload, raw body, ≤ 200 MB)
@@ -367,6 +384,7 @@ GET  /api/events                        SSE, see 4.4
 |---|---|
 | `bot.updated` | `{"bot":Bot}` |
 | `bot.deleted` | `{"id":int}` |
+| `bots.reordered` | `{"order":[id,..]}` (the whole list, first to last; Bot.position = index + 1) |
 | `message.created` | `{"message":Message}` |
 | `message.delta` | `{"bot_id","message_id","field":"content|reasoning","text":"appended chunk"}` |
 | `message.updated` | `{"message":Message}` (also sent when streaming ends, tool status changes) |
@@ -390,7 +408,11 @@ providers(id INTEGER PRIMARY KEY, name TEXT, base_url TEXT, api_key TEXT, model 
 bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, role TEXT, color TEXT, provider_id INTEGER,
      model TEXT, approval_mode TEXT, allowed_tools TEXT, allow_sudo INTEGER, allow_internet INTEGER,
      max_steps INTEGER, display INTEGER UNIQUE, paused INTEGER, created_at TEXT, last_activity_at TEXT,
-     brain_review TEXT DEFAULT 'off');                      -- first-start brain review: off | pending | done
+     brain_review TEXT DEFAULT 'off',                       -- first-start brain review: off | pending | done
+     position INTEGER,                                      -- place in the program list, ascending (ties: id)
+     avatar_version TEXT);                                  -- = bot_avatars.version of its picture; NULL = none
+bot_avatars(bot_id INTEGER PRIMARY KEY, mime TEXT, data BLOB, version TEXT, updated_at TEXT);
+                                                            -- the program's picture (one per bot, deleted with it)
 messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, role TEXT, kind TEXT, content TEXT,
          reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);  -- image: the one picture of a tool call
 message_images(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER, position INTEGER, mime TEXT,
@@ -406,6 +428,9 @@ resources(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, kind TEXT, location
 routines(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, schedule TEXT, prompt TEXT, enabled INTEGER,
          last_run_at TEXT, next_run_at TEXT, last_status TEXT);
 audit(id INTEGER PRIMARY KEY, at TEXT, actor TEXT, action TEXT, detail TEXT);
+shared_audience(kind TEXT, ref TEXT, bot_ids TEXT, PRIMARY KEY(kind, ref));
+          -- who a shared item is shared with: kind 'brain' (ref = file name) | 'resource' (ref = resource id);
+          -- no row = every bot; bot_ids = JSON list of bot ids ([] = none). See Deviations "Audience of shared items".
 ```
 
 JSON columns: `headers`, `extra_body`, `allowed_tools`, `tool`, `msg`, `args`, `env`.
@@ -481,6 +506,7 @@ for them. Foundation routes only call the methods above for anything run-related
   browser snapshot refs; brain files with mode `always` in full (shared first, then bot,
   `IDENTITY.md` first, `MEMORY.md` last), then an index of `reference` files (name, size, first
   heading) to open with `brain_read`; resources (name, kind, location, notes, env var NAMES only).
+  Shared files and resources count only when shared with the bot (Deviations "Audience of shared items").
   Budget: `always` content beyond 48 000 chars is demoted to reference for that run.
 - Screen control: while `control == "user"`, every tool in `SCREEN_TOOLS` is refused with
   "A human has control of the desktop…"; shell/file tools still work. When control returns the
@@ -508,7 +534,7 @@ for them. Foundation routes only call the methods above for anything run-related
   fire `submit(bot_id, prompt, source="routine")`; skipped while paused/kill.
 - Every tool call, approval decision, control change and config change goes to `audit`.
 - MCP tools (`mcp.py`, `ctx.mcp`): each run adds the tools of the bot's enabled MCP servers (own,
-  then shared) to `tools`, named `mcp__<server-slug>__<tool>`; details under Deviations
+  then the shared ones shared with it) to `tools`, named `mcp__<server-slug>__<tool>`; details under Deviations
   "MCP servers and shared resources".
 
 ## 5. Web UI (`web/`)
@@ -535,7 +561,12 @@ Single page, Tron look (see `web/css/tron.css` seed tokens below). Layout:
   START button. Fullscreen mode gives the desktop the whole window.
   Clipboard: paste button sends text via `rfb.clipboardPasteFrom`.
 - **Grid view**: tiles of every bot with a live thumbnail (`/screenshot`, refresh 3 s), status,
-  current activity; click opens the bot.
+  current activity; click opens the bot. Tiles follow the order of the sidebar list.
+- **Program order**: in the sidebar list the user drags a program to another place (the dragged
+  row fades, a line marks the drop place) or moves the focused one with Alt+ArrowUp/ArrowDown
+  (announced in a polite live region). Off while the search filter is active (rows say why in
+  their title). Saved with `PUT /api/bots/order`, shown at once and rolled back with an error
+  toast when the save fails.
 - **Chat**: streaming assistant text; collapsible "thinking"; tool cards (icon, name, one-line
   arg summary, status glow, expandable args/result, screenshot image); approval cards with
   APPROVE / DENY / ALWAYS ALLOW; question cards; notices. A call of an MCP tool
@@ -559,11 +590,15 @@ Single page, Tron look (see `web/css/tron.css` seed tokens below). Layout:
   error and the tool list with one switch per tool (`disabled_tools`, stored with SAVE). An MCP
   card is headed by badge `MCP`, transport, tool count and a status light (connected / error /
   not tested / switched off). Below the bot's own list a read-only group **Shared** lists the
-  shared resources (with TEST for MCP servers, run as this bot) and links to the settings. The
+  shared resources shared with this bot (with TEST for MCP servers, run as this bot) and links to the settings. The
   editor reloads on `resources.updated`; with unsaved edits only the connection state is updated.
 - **Routines**: list + editor (name, schedule with examples, prompt, enabled, RUN NOW).
 - **Files**: browse the bot's home, download, upload (drag-and-drop → `~/.cybertron/inbox`).
-- **Bot settings**: name, role, colour, provider/model, approval mode, max steps, delete.
+- **Bot settings**: name, role, colour, picture, provider/model, approval mode, max steps, delete.
+  Picture (Identity section): UPLOAD PICTURE / CHANGE PICTURE takes any picture the browser can
+  open, crops the centred square and uploads it as a 128×128 PNG at once (not with SAVE);
+  REMOVE brings the initials back. The picture replaces the initials in every program badge
+  (sidebar, header, chat messages, grid tiles, approvals) inside the same coloured frame.
 - **Global settings** (modal/page): LLM providers (add/edit/test/list models; presets as two
   groups of chips: Cloud = DeepSeek `https://api.deepseek.com/v1`, Claude
   `https://api.anthropic.com` (protocol `anthropic`), OpenAI `https://api.openai.com/v1`; Your
@@ -772,7 +807,7 @@ schema (it stores no absolute paths).
   (3) **Tools**: function name `mcp__<slug>__<tool>` (`^[a-zA-Z0-9_-]{1,64}$`): slug = resource name lower-cased, non-alphanumerics → `_`, ≤ 24 chars; two servers with the same slug: shared ones keep it, the other gets a 4-hex suffix derived from the resource id. Tool names are sanitised the same way; on overflow or collision the name ends in an 8-hex hash of the real name; the reverse map is kept per run. Description = `[MCP: <resource name>] ` + description, ≤ 1024 chars. `inputSchema` must be an object schema ≤ 16 KiB, otherwise `{"type":"object","additionalProperties":true}` is offered and the tool carries a `note`. Caps: 64 tools per server (`dropped_tools`), 128 MCP tools per bot (own servers first; logged and reported in a notice). Discovery: at run start for enabled servers without a cache, with an error, marked stale, or with a cache older than 10 min, waiting at most 10 s per server (in parallel); a server that fails or is slow is left out of that run, its `last_error` stored, and the run gets **one** system notice naming all such servers (a slow connection attempt continues in the background). The tool list is fixed for the run. Results: text blocks joined with newlines; `structuredContent` as compact JSON when there is no text; `[image omitted]`, `[audio omitted]`, `[resource: <uri>]` (+ embedded text); `isError` ⇒ failed tool result; truncated like every tool result (20 000 chars); configured header values that appear in a result or error are replaced by `***`.
   (4) **Rules**: the system prompt lists each enabled MCP server under Resources (name, "MCP server", "shared with every bot", notes, function-name prefix; never URL, command or headers) and its untrusted-content rule names MCP descriptions and results. `approval_mode == "ask"`: **every** `mcp__` call needs approval unless that exact function name is in `allowed_tools` (note: `allowed_tools` is this codebase's "always allow" list, not a filter — hiding a tool is `disabled_tools`). Audit: `tool.mcp` `{"server","tool","name","arg_keys","run_id"}` (argument values are not logged); `resources.update` / `resources.shared_update` log header and env names, the URL origin and the command (not args); `mcp.test`. **Pause also cancels an in-flight MCP call** (the tool result says so); other tools keep their existing pause behaviour.
   (5) **Secrets**: header and env values are write-only (`""` keeps the stored value, matched case-insensitively for headers; `""` for a new header is a 400). Stored header values are only reused while the URL keeps its origin (scheme, host, port): after a change to another origin each header value must be entered again (400 otherwise). The cached tool list is kept across edits that do not change how the server is reached (name, notes, `enabled`, `disabled_tools`, `timeout_seconds`) and cleared otherwise.
-  (6) **Shared resources**: `bot_id = 0`. All kinds apply to every bot: listed in each bot's prompt (after its own, marked shared), env variables written to every bot's env file (shared first, then the bot's own, so the bot's value wins on a name clash) — on every shared PUT, on a bot's own PUT and when a bot is created. The shared PUT saves first and then writes the env files; a bot whose file could not be written is reported in `warnings` (and audit `resources.env_failed`) and retried with the next resource change. Test routes: 200 with `ok:false` + `error` when the server cannot be reached; 400 not an MCP resource / stdio without `?bot`; 404 unknown resource or bot; 409 while the kill switch is on. The UI flow is save, then test.
+  (6) **Shared resources**: `bot_id = 0`. All kinds apply to every bot of the resource's audience (every bot unless restricted; see "Audience of shared items"): listed in each bot's prompt (after its own, marked shared), env variables written to every bot's env file (shared first, then the bot's own, so the bot's value wins on a name clash) — on every shared PUT, on a bot's own PUT and when a bot is created. The shared PUT saves first and then writes the env files; a bot whose file could not be written is reported in `warnings` (and audit `resources.env_failed`) and retried with the next resource change. Test routes: 200 with `ok:false` + `error` when the server cannot be reached; 400 not an MCP resource / stdio without `?bot`; 404 unknown resource or bot; 409 while the kill switch is on. The UI flow is save, then test.
   (8) **Per-bot state of command servers**: a stdio server runs one instance per bot as that bot's user, so its connection state (tools, server, last_error, fetched_at, stale) is stored per bot: `mcp_state = {"bots": {"<bot id>": state}}`; HTTP resources keep one flat state. A bot's toolset, prompt and `GET /api/bots/{id}/resources` (own and `shared`) use that bot's instance only; `GET /api/resources/shared` shows the most recently updated instance and names it in `state_bot_id`; the shared test route with `?bot=` returns that bot's. Deleting a bot drops its entries.
   (9) **Hardening after review**: (a) `call()` masks header **and** stdio env values in results and stored errors. (b) Kill switch: `stop_all()` takes the bots from the database (every bot with a stdio resource, own or shared), so servers left under botd by an unclean control-server exit are stopped too; `Runtime.stop()` stops a bot's servers even when it has had no run in this process. (c) Schemas: besides the size and root-type checks, a root-level `anyOf/oneOf/allOf/not/enum/$ref` or a `properties` that is not an object of objects gives the permissive schema plus `note`; `required` is kept only as a list of names present in `properties`; root `$schema`/`$id` are dropped. (d) Discovery back-off: a failed discovery stores `retry_ts` (60 s, doubling to 300 s) and is not repeated before then (the run gets the stored error as notice, without waiting); a run does not wait a second time for a discovery an earlier run already timed out on; the test routes and a connection change always try at once. Errors from a call do not start a pause. (e) A stdio server that is initialised and then times out is stopped and replaced at the next use; the test route always starts a fresh process. (f) A JSON reply cut off mid-body is a transport error ("closed the connection before the reply was complete") and the connection is dropped. (g) **Grants**: after every resource save (bot or shared) each affected bot's `allowed_tools` loses every `mcp__<slug>__…` entry whose slug no longer stands for the same resource id as before the save (rename, delete, another server taking the name); audit `approval.grants_removed`, `bot.updated` is published. (h) `_store` re-reads `mcp_state` inside the transaction, so state written while the env file was being updated is kept. (i) **Not restricted, by design, and documented in README**: HTTP MCP servers are contacted by the control server, so they are available to bots with Internet off; and a loopback URL with a port ≥ 1024 can be taken over by a bot while the real server is down (it would receive the headers) — the editor warns, the owner must keep such a server running or use a port below 1024. (j) UI: in Settings > Shared resources the "Test as program" choice belongs to each card (default: the program in `state_bot_id`, else the first); it is never sent in the PUT body.
   (7) **Simulation**: with `CYBERTRON_FAKE=1` stdio servers are refused unless `CYBERTRON_FAKE_MCP=1` (then they run as the current user in a temporary home).
@@ -794,3 +829,20 @@ schema (it stores no absolute paths).
   (6) **History policy** (one rule for tool pictures and user pictures: only the newest are sent, older ones are replaced by a note): tool pictures (screenshots, `image_view`) the newest 3, as before; user pictures whole messages, newest first, while they total ≤ 8 pictures and ≤ 25 % of `context_tokens` (estimate per picture: `ceil(w/28)·ceil(h/28)` capped at 4784, the Anthropic formula; 1500 when unknown). Everything older gets "not included any more… use image_view on a saved path". The newest message with pictures is never dropped whole for being too much: when it exceeds the 25 % share (four 4784-token photos on a 64 000-token model), its first pictures that fit are sent and the text says "Only the first N of the M attached images are included…" (or that none fits); the upload reply carries `attachments.seen` and says the same in `attachments.note`. All pictures of one request together stay within `runtime.REQUEST_IMAGE_BYTES` (20 MiB raw, 26.7 MB of base64), newest first; older ones get a note for that request. Adjacent `user` messages are always sent as one (text joined, or the parts of both in order), with or without pictures. **A picture the provider refuses**: nothing here can decode a picture, so when a request is refused outright (HTTP 400/413/415/422, not a context overflow) and it carried pictures that no earlier request succeeded with, it is retried once without them; if that works they are marked in the transcript (`_image_bad` / `"bad"` on the ref), never sent again, the model reads "could not be given to you…", the user gets a notice, and the run continues. If the retry fails too, the first error stands and nothing is marked. **Estimates**: a user picture costs its own estimate both in the compaction overhead and in the request estimate that the provider's `prompt_tokens` is compared with (`_calibrate`), so pictures are not mistaken for dense text. Compaction counts the pictures that would be attached as fixed overhead of the request (like screenshots), not as message text, so `hard_clip` never cuts text to make room for pictures; a message that is summarised away takes its pictures out of the transcript (the summary keeps the paths, the UI keeps the pictures).
   (7) **`image_view`** (§3): botd returns the file as an image plus the facts; the runtime shows it on the tool card and, with Vision on, sends it like a screenshot; with Vision off the model gets the facts and a note that it cannot look. botd_client accepts tool images up to 14 MiB of base64 (a 10 MiB file). The fake backend implements it.
   (8) **mock_llm** (§7): every recorded request has `images` (`{message, role, media_type, bytes, sha256, source, tool_result}` per image part, both protocols). A user message with pictures and the user's own text is a script; only tool picture feedback (text starting `Screenshot` / `Image(s) from the tool call`) is skipped when looking for the script.
+- **Program picture** — additions to §4.2, §4.3, §4.5, §5; nothing removed. The model and botd know nothing of it.
+  (1) **Storage**: table `bot_avatars` (one row per bot: `mime`, `data` BLOB, `version`, `updated_at`; created by `CREATE TABLE IF NOT EXISTS`) and column `bots.avatar_version TEXT` (added to an existing database; NULL for every existing bot, so nothing changes after an upgrade). The bytes live in their own table so the many `SELECT * FROM bots` never carry them. `version` = the first 32 hex digits of the SHA-256 of the bytes (also the route's ETag). Both are written in one transaction (`BotService.set_avatar/remove_avatar`); on every start `db.py` drops pictures of bots that are gone and sets `avatar_version` from `bot_avatars`, so the two cannot drift apart. Deleting a bot deletes its row with the rest of its data.
+  (2) **Bot JSON**: `"avatar_version"` (string or null), never the bytes. A change is published as `bot.updated` and audited as `bot.avatar {"slug","mime","size","width","height"}` / `bot.avatar_remove {"slug"}` (removing when there is none changes, audits and publishes nothing).
+  (3) **`PUT /api/bots/{id}/avatar`**: raw body, read in chunks and refused beyond 200 KB (413, also when Content-Length says so); judged by content with `cybertron_common/images.py` (`sniff` + `inspect`: header size and container damage checks), PNG/JPEG/WebP only (GIF, SVG and everything else 400), at most 512×512 px (400). The Content-Type of the request is ignored. Mutating route: Origin and `X-Cybertron` checks as everywhere. **`GET`**: the stored bytes with the content type of their bytes and the headers of the chat picture routes (`X-Content-Type-Options: nosniff`, `Content-Disposition: inline`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-cache`, `ETag`), 304 for a matching `If-None-Match`. Same authentication as every `/api` route.
+  (4) **UI** (`web/js/avatars.js`; `avatar()` moved there from `dom.js`): with an `avatar_version` the badge holds an `<img>` (blob: URL, fetched with the session header from `/api/bots/{id}/avatar?v=<version>`; the query only makes the URL differ per version) and the class `has-img`; until it has loaded, or if it fails, the initials show. One blob URL per program for the version it was made from, shared by every badge: re-renders and polls fetch nothing; a new version fetches once and revokes the old URL; a removed picture or a deleted program revokes it. A failed load is retried after a minute at the earliest; a badge still on the page asks again by itself (`avatarTiming`), so a sidebar row, which keeps its badge until the name, colour or picture changes, recovers without a reload; a badge that left the page or shows an older version stops asking. The browser makes the upload: `createImageBitmap` (or an `<img>` on a temporary object URL, revoked at once), centre square, a 128×128 canvas, PNG (JPEG if a PNG were over 200 KB); files over 50 MB are not opened. Chat messages already on screen swap their badges when the picture, name or colour changes, and the empty-conversation card is redrawn.
+- **Program order** — additions to §4.2, §4.3, §4.4, §4.5, §5; nothing removed.
+  (1) **Storage**: column `bots.position INTEGER`. `db.py` adds it to an existing database and, on every start, numbers each bot without a position after all placed ones in id order, so after the upgrade the list keeps its creation order. A new bot gets `MAX(position) + 1` in its INSERT; a delete leaves a gap (harmless; the next save renumbers 1..n). Bot gains `"position"`.
+  (2) **Order everywhere**: `BotService.list()/list_fresh()` (`GET /api/bots`, `/api/state`) and the bot loops of the shared-resource routes use `ORDER BY position, id` (`bots.ORDER_BY`).
+  (3) **`PUT /api/bots/order {"order":[ids]}`** (`BotService.reorder`): ids must be JSON integers (not booleans), no duplicates, at most 256 → otherwise 400; the set must equal the bots in the database, checked inside the same transaction that writes → otherwise 409 and nothing changes. Mutating route: Origin and `X-Cybertron` checks as everywhere. A changed order is audited as `bot.reorder {"order":[slugs]}` and published as `bots.reordered {"order":[ids]}`; resending the current order changes, audits and publishes nothing. Reply `{"bots":[Bot]}` in the new order (cached desktop state, no probe).
+  (4) **UI** (`web/js/reorder.js`, `views/sidebar.js`, `store.js`): `botList()` sorts by position, then id (a server without positions gives creation order, as before). A move is shown at once through an order override in the store that bot.updated events and resyncs cannot undo while the save runs; saves go one at a time and moves made meanwhile are coalesced into the latest order. When the last save is confirmed the positions are stored and the override dropped; a failed save drops it (back to the last confirmed order), shows an error toast and is announced. Rows are not re-rendered during a drag; the focused row keeps the focus when it moves. The drop position comes from the pointer's height against the rows' boxes (`reorder.dropTarget`): before the first row whose middle is below the pointer, else after the last, so the gaps between rows and the padding above the first row drop between the right rows, not at the end. Only drags that started on a row of the list are accepted (files or text dropped on it are ignored). Grid View tiles follow `botList()`; dragging there is not offered.
+- **Audience of shared items ("Shared with")** — additions to §4.2, §4.3, §4.5, §4.7, §5; nothing removed. Code: `server/cybertron/audience.py` (the access rule), `web/js/audience.js` (the editor).
+  (1) **Model**: every shared brain file and every shared resource (`bot_id = 0`, all kinds incl. MCP servers) has an audience: *every bot* (the default) or a list of bot ids (`[]` = no bot). Stored in table `shared_audience(kind, ref, bot_ids)` (§4.5): `kind` `brain` (ref = file name) or `resource` (ref = resource id); **no row = every bot**. The table is created by `CREATE TABLE IF NOT EXISTS` on start, so after an upgrade it is empty and every existing item still applies to every bot. A bot created later gets only every-bot items. JSON: `"audience": null | [ids]` on shared BrainFiles and shared Resources (not on a bot's own items). An unreadable row means nobody (fail closed).
+  (2) **Routes**: `PUT /api/brain/shared/{name}/audience` and `PUT /api/resources/shared/{rid}/audience`, body `{"audience": null | [bot id]}` (the key is required; the resource is looked up after the body is read and nothing awaits until the rule is stored, so a shared PUT running meanwhile cannot leave the rule on a deleted id or on a new resource that took its id). Ids must be JSON integers > 0 (not booleans), at most 1000, and existing bots (400 otherwise); unknown file / shared resource 404. `PUT /api/brain/shared/{name}` also accepts `"audience"` (a new file is restricted before its text is written); `PUT /api/resources/shared` items also accept `"audience"` (a new resource is restricted in the same save); an item without the key keeps its stored audience. Audit: `brain.audience {"name","from","to"}`, `resources.shared_audience {"id","name","from","to"}`; `brain.write`/`resources.shared_update` entries carry `audience` when one was given. Events: `brain.updated` / `resources.updated` with `bot_id: null` (every open view reloads).
+  (3) **Enforcement** (server side, at every place a shared item reaches a bot): `BrainStore.list_shared_for(bot_id)` / `read_shared_for` / `list_all` / `always_chars` (prompt ALWAYS files and REFERENCE listing, `brain_read`, `brain_search`, `GET /api/bots/{id}/brain` and its budget, the brain review prompt); `audience.filter_resources` in `prompt.load_resources`, `McpManager.rows_for_bot` (tool list, `describe`, slugs and ALWAYS ALLOW pruning), `api_resources.shared_rows_for` (a bot's env file, the `shared` list of `GET /api/bots/{id}/resources`, the stdio limit). `McpManager.call` checks the audience on **every call**, so a bot removed mid-run loses the server with its next call ("no longer configured for this program"); `brain_read`/`brain_search` re-list on every call. Test routes: `POST /api/bots/{id}/resources/{rid}/mcp/test` 404 and `POST /api/resources/shared/{rid}/mcp/test?bot=` 403 for a bot outside the audience. Routines and the brain review are ordinary runs and go through the same code.
+  (4) **On a change**: env files of every bot whose text changed are rewritten at once (secrets leave the shell of a bot that lost the resource; failures → `warnings` + `resources.env_failed`, retried with the next change; the bots still to be written are kept in `settings.env_dirty` (JSON list of bot ids, `db.PersistedIdSet`), so the mark survives a restart, and on start the server rewrites their env files once (`api_resources.retry_dirty_env`)); MCP sessions and command-server processes a bot holds for a server no longer shared with it end (`McpManager.revoke_unshared`); for `PUT …/audience` on a command server, botd is also told directly to stop `r<rid>` under every bot that lost it, whether or not this process holds a session (a server started before an unclean restart of the control server), retried after 5 s, 30 s and 120 s, audit `mcp.revoke_failed` when it never succeeds; ALWAYS ALLOW grants whose slug no longer stands for the same resource are dropped (`approval.grants_removed`). The stdio limit (8 per bot) counts only shared command servers shared with that bot; an audience change that would break it is a 400. Deleting a bot removes its id from every audience in the delete transaction (ids can be reused); a deleted shared file or resource forgets its audience (a new file of that name is for every bot again). On start `db.py` drops ids of bots that no longer exist and rows of shared resources that are gone.
+  (5) **Not revocable**: what a bot already received in a run (prompt text, tool results) stays in that conversation's history and may be summarised by compaction; a removal applies to the next prompt and the next tool call. Commands already running in a bot's shell keep the environment they started with; botd restarts with the new env file (as for every resource change). The prompt calls a restricted item "shared with selected bots" instead of "shared with every bot".
+  (6) **UI**: Settings › Shared brain shows a chip per file (`All programs` / `N programs` / `No programs`; colour per case); Settings › Shared resources shows a "Shared with" row on each card. Both open the same dialog: an "All programs" checkbox, below it the programs (badge + name) as checkboxes (unticking "All programs" starts with every current program ticked; ids of programs deleted since the view loaded are dropped and the dialog says so, and a new shared resource's list save drops them too, since the server refuses unknown ids), a summary line, the hint *Programs created later receive "All programs" items only.*, Cancel / Save (Save only when something changed). A stored item is saved by the dialog's own request; a new shared resource keeps the choice until the list is saved and sends it in that PUT. "Test as program" offers only programs the server is shared with. A bot's Brain and Resources tabs list only the shared items shared with it.

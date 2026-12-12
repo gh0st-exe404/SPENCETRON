@@ -1,7 +1,7 @@
 // Client state: one snapshot from /api/state kept current by SSE events (SPEC §4.4),
 // plus a tiny pub/sub so views re-render only on what they care about.
 //
-// Topics: 'bots' (any change to the list), 'bot' (Bot), 'bot.deleted' (id), 'providers',
+// Topics: 'bots' (any change to the list, its order included), 'bot' (Bot), 'bot.deleted' (id), 'providers',
 // 'approvals', 'kill', 'conn', 'route', 'resync', 'brain' ({bot_id}), 'resources' ({bot_id};
 // null: the shared list),
 // and the raw message events 'message.created' | 'message.delta' | 'message.updated'.
@@ -66,9 +66,46 @@ export function scope() {
 
 export const getBot = (id) => state.bots.get(Number(id)) || null;
 
-/** Bots in creation order: stable, so the sidebar never reshuffles under the pointer. */
+// An order the user has chosen but the server has not confirmed yet (reorder.js): while it is
+// set it wins over the stored positions, so live updates (bot.updated, a resync) cannot move a
+// row back under the user's hands. null = the server's order.
+let orderOverride = null;
+
+/** Set (array of ids) or clear (null) the unconfirmed order; emits 'bots'. */
+export function setOrderOverride(order) {
+  orderOverride = Array.isArray(order) ? new Map(order.map((id, index) => [Number(id), index])) : null;
+  emit('bots');
+}
+
+export const hasOrderOverride = () => orderOverride !== null;
+
+/** Store the server's order (ids, first to last) as positions 1..n; emits 'bots' if one moved. */
+export function applyOrder(order) {
+  if (!Array.isArray(order)) return;
+  let moved = false;
+  order.forEach((id, index) => {
+    const bot = state.bots.get(Number(id));
+    if (bot && bot.position !== index + 1) {
+      bot.position = index + 1;
+      moved = true;
+    }
+  });
+  if (moved) emit('bots');
+}
+
+const rank = (bot) => (Number.isFinite(bot.position) ? bot.position : Number.MAX_SAFE_INTEGER);
+
+/**
+ * Bots in the user's order (Bot.position; the id breaks ties and orders a server that sends
+ * no position by creation). Stable, so the list never reshuffles by itself under the pointer.
+ */
 export function botList() {
-  return Array.from(state.bots.values()).sort((a, b) => a.id - b.id);
+  const bots = Array.from(state.bots.values());
+  if (orderOverride) {
+    const at = (bot) => (orderOverride.has(bot.id) ? orderOverride.get(bot.id) : Number.MAX_SAFE_INTEGER);
+    return bots.sort((a, b) => at(a) - at(b) || rank(a) - rank(b) || a.id - b.id);
+  }
+  return bots.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 }
 
 export function pendingApprovals(botId = null) {
@@ -129,9 +166,10 @@ export function setRoute(route) {
 
 export function upsertBot(bot) {
   if (!bot || bot.id == null) return;
-  const isNew = !state.bots.has(bot.id);
+  const old = state.bots.get(bot.id);
   state.bots.set(bot.id, bot);
-  if (isNew) emit('bots');
+  // A new bot, or one whose place changed (another tab reordered): the list order changes.
+  if (!old || old.position !== bot.position) emit('bots');
   emit('bot', bot);
 }
 
@@ -158,6 +196,9 @@ export function applyEvent(type, data) {
       break;
     case 'bot.deleted':
       removeBot(data.id);
+      break;
+    case 'bots.reordered':
+      applyOrder(data.order);
       break;
     case 'approval.created':
       if (data.approval && (data.approval.status || 'pending') === 'pending') {

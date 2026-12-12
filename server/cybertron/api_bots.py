@@ -13,6 +13,7 @@ from aiohttp import web
 from cybertron_common import images as imagelib
 
 from . import attachments, serialize
+from .bots import AVATAR_MAX_BYTES, AVATAR_TYPES
 from .api_core import kill_on
 from .api_util import (
     ApiError, as_str, get_ctx, json_response, path_int, query_int, read_json, require_bot, runtime_call,
@@ -46,6 +47,12 @@ async def create_bot(request: web.Request) -> web.Response:
     return _bot_reply(bot, 201)
 
 
+async def put_order(request: web.Request) -> web.Response:
+    ctx = get_ctx(request)
+    data = await read_json(request)
+    return json_response({"bots": ctx.bots.reorder(data.get("order"))})
+
+
 async def get_bot(request: web.Request) -> web.Response:
     bot = await get_ctx(request).bots.get_fresh(path_int(request, "id"))
     if bot is None:
@@ -64,6 +71,50 @@ async def delete_bot(request: web.Request) -> web.Response:
     row = require_bot(request)
     await ctx.bots.delete(row["id"])
     return json_response({"ok": True})
+
+
+# -- picture -------------------------------------------------------------------------------------------
+async def get_avatar(request: web.Request) -> web.Response:
+    """The program's picture (SPEC Deviations "Program picture"): the image headers of the chat
+    pictures, ETag = the bot's avatar_version, so a client asks with If-None-Match and an
+    unchanged picture costs a 304."""
+    ctx = get_ctx(request)
+    row = require_bot(request)
+    pic = ctx.db.one("SELECT data, version FROM bot_avatars WHERE bot_id=?", (row["id"],))
+    if pic is None or pic["data"] is None:
+        raise ApiError(404, "This program has no picture")
+    data = bytes(pic["data"])
+    mime = imagelib.sniff(data)
+    if mime not in AVATAR_TYPES:
+        raise ApiError(404, "This program has no picture")
+    return _image_response(request, data, mime)
+
+
+async def put_avatar(request: web.Request) -> web.Response:
+    """Raw body: the picture. Judged by its content, never by Content-Type."""
+    ctx = get_ctx(request)
+    row = require_bot(request)
+    if request.content_length is not None and request.content_length > AVATAR_MAX_BYTES:
+        raise ApiError(413, "The picture is %s; the limit is %s" % (
+            imagelib.human_size(request.content_length), imagelib.human_size(AVATAR_MAX_BYTES)))
+    data = bytearray()
+    async for chunk in request.content.iter_chunked(_CHUNK):
+        data += chunk
+        if len(data) > AVATAR_MAX_BYTES:
+            raise ApiError(413, "The picture is larger than %s" % imagelib.human_size(AVATAR_MAX_BYTES))
+    if not data:
+        raise ApiError(400, "The upload is empty")
+    return _action_reply_bot(ctx.bots.set_avatar(row["id"], bytes(data)))
+
+
+async def delete_avatar(request: web.Request) -> web.Response:
+    ctx = get_ctx(request)
+    row = require_bot(request)
+    return _action_reply_bot(ctx.bots.remove_avatar(row["id"]))
+
+
+def _action_reply_bot(bot: dict) -> web.Response:
+    return json_response({"ok": True, "bot": bot})
 
 
 # -- desktop / control -----------------------------------------------------------------------------
@@ -396,9 +447,13 @@ def setup_routes(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/bots", list_bots)
     r.add_post("/api/bots", create_bot)
+    r.add_put("/api/bots/order", put_order)
     r.add_get(r"/api/bots/{id:\d+}", get_bot)
     r.add_put(r"/api/bots/{id:\d+}", update_bot)
     r.add_delete(r"/api/bots/{id:\d+}", delete_bot)
+    r.add_get(r"/api/bots/{id:\d+}/avatar", get_avatar)
+    r.add_put(r"/api/bots/{id:\d+}/avatar", put_avatar)
+    r.add_delete(r"/api/bots/{id:\d+}/avatar", delete_avatar)
     r.add_post(r"/api/bots/{id:\d+}/desktop", post_desktop)
     r.add_post(r"/api/bots/{id:\d+}/control", post_control)
     r.add_get(r"/api/bots/{id:\d+}/screenshot", get_screenshot)

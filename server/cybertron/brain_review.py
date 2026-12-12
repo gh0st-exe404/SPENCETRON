@@ -192,7 +192,7 @@ class BrainReviewer:
     def build_prompt(self, bot: dict) -> str:
         brain = self.ctx.brain
         rows: list[tuple] = []
-        for scope, files, owner in (("own", brain.list(bot["id"]), bot["id"]), ("shared", brain.list_shared(), 0)):
+        for scope, files, owner in (("own", brain.list(bot["id"]), bot["id"]), ("shared", brain.list_shared_for(bot["id"]), 0)):
             for f in files:
                 try:
                     chars: Any = len(brain.read(owner, f["name"]))

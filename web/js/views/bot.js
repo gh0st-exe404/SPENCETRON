@@ -1,6 +1,7 @@
 // Centre column for one program: header (avatar, name, role, status) + tabs + the tab's view.
 
-import { add, h, button, icon, replace, avatar, statusLabel, setStatusClass } from '../dom.js';
+import { add, h, button, icon, replace, statusLabel, setStatusClass } from '../dom.js';
+import { avatar } from '../avatars.js';
 import { getBot, scope, pendingApprovals } from '../store.js';
 import { toast } from '../modal.js';
 import { mountChat } from './chat.js';

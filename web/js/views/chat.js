@@ -12,7 +12,8 @@ import {
   ACCEPT, MAX_ATTACHMENTS, NO_VISION_WARNING, createShotCache, filesOf, fitToRoom, humanSize, messageForm,
   modelSeesImages, pastedImages, shotKey, unsentText, vetFiles,
 } from '../attachments.js';
-import { add, h, button, icon, clear, replace, avatar, clockTime, fullTime, busy } from '../dom.js';
+import { add, h, button, icon, clear, replace, clockTime, fullTime, busy } from '../dom.js';
+import { avatar } from '../avatars.js';
 import { state, getBot, scope, on } from '../store.js';
 import { timeline, loadLatest, loadOlder, dropTimeline, addLocal } from '../messages.js';
 import { setMarkdown } from '../markdown.js';
@@ -809,8 +810,18 @@ export function mountChat(container, botId) {
     }
   });
 
+  // The badges of messages already shown, and the empty-conversation card (badge, name, role),
+  // follow a new picture, name or colour.
+  const badgeKey = (bot) => `${bot?.name}\n${bot?.color}\n${bot?.avatar_version || ''}\n${bot?.role || ''}`;
+  let shownBadge = badgeKey(getBot(id));
   subs.on('bot', (bot) => {
-    if (bot.id === id) refreshControls();
+    if (bot.id !== id) return;
+    refreshControls();
+    const key = badgeKey(bot);
+    if (key === shownBadge) return;
+    shownBadge = key;
+    for (const old of items.querySelectorAll('.msg-who > .avatar')) old.replaceWith(avatar(bot, 'sm'));
+    if (!overlay.hidden && overlay.classList.contains('is-empty')) setOverlay('empty');
   });
   subs.on('kill', refreshControls);
   subs.on('providers', refreshVisionWarning);

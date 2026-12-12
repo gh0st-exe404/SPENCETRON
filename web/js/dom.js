@@ -332,11 +332,7 @@ export function initials(name) {
 
 export const BOT_COLORS = ['cyan', 'orange', 'green', 'magenta', 'yellow', 'red'];
 
-export function avatar(bot, size = '') {
-  const color = BOT_COLORS.includes(bot?.color) ? bot.color : 'cyan';
-  return h('span', { class: ['avatar', `c-${color}`, size], 'aria-hidden': 'true' },
-    h('span', { class: 'avatar-text', text: initials(bot?.name) }));
-}
+// The program badge (initials or picture) lives in avatars.js.
 
 const STATUS_LABELS = {
   offline: 'OFFLINE',

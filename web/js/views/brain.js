@@ -6,6 +6,7 @@ import { add, h, button, icon, clear, replace, bytes, relTime, debounce, dropZon
 import { scope } from '../store.js';
 import { setMarkdown } from '../markdown.js';
 import { confirmDialog, promptDialog, openModal, toast, toastError } from '../modal.js';
+import { audienceChip, editAudience, LATER_HINT } from '../audience.js';
 
 export const BRAIN_NAME_RE = /^[A-Za-z0-9._ -]{1,80}\.md$/;
 const MAX_UPLOAD = 1024 * 1024;
@@ -201,7 +202,7 @@ export function mountBrain(container, botId, ctx = null) {
     } else if (!files.length) {
       add(placeholder, icon('brain', 'big'), h('h2', { text: 'Empty brain' }),
         h('p', { class: 'muted', text: sharedOnly
-          ? 'Shared files are given to every program: house rules, company facts, tone of voice.'
+          ? `Shared files are given to every program, or to the programs you choose under "Shared with": house rules, company facts, tone of voice. ${LATER_HINT}`
           : 'Feed this program markdown files: who it is, how you work, what it must know.' }),
         h('p', { class: 'hint', text: 'ALWAYS files are placed in every prompt. REFERENCE files are listed by title and opened by the program when it needs them.' }),
         button('Create a file', { icon: 'plus', cls: 'primary', onClick: newFile }));
@@ -260,7 +261,9 @@ export function mountBrain(container, botId, ctx = null) {
         }),
         h('span', { class: 'switch-track' }));
       const del = button(`Delete ${file.name}`, { icon: 'trash', iconOnly: true, cls: 'ghost danger small', onClick: () => remove(file) });
-      add(row, open, h('div', { class: 'brain-controls' }, modeSeg, enable, del));
+      // Settings › Shared brain: who each file is shared with ("Shared with", saved on its own).
+      const shareWith = sharedOnly && scopeName === 'shared' ? audienceChip(file.audience ?? null, () => chooseAudience(file)) : null;
+      add(row, open, h('div', { class: 'brain-controls' }, shareWith, modeSeg, enable, del));
       add(listEl, row);
     }
   }
@@ -441,12 +444,23 @@ export function mountBrain(container, botId, ctx = null) {
     }
   }
 
+  async function chooseAudience(file) {
+    const saved = await editAudience({
+      itemName: file.name,
+      audience: file.audience ?? null,
+      save: (audience) => api.put(`/api/brain/shared/${encodeURIComponent(file.name)}/audience`, { audience }),
+    });
+    if (saved === undefined || destroyed) return;
+    toast(`${file.name}: sharing saved.`, { kind: 'ok' });
+    await loadList();
+  }
+
   async function remove(file) {
     const scopeName = file.scope === 'shared' ? 'shared' : 'bot';
     const yes = await confirmDialog({
       title: 'Delete brain file',
       message: `Delete ${file.name}?`,
-      detail: scopeName === 'shared' ? 'This shared file is removed for every program.' : 'This cannot be undone.',
+      detail: scopeName === 'shared' ? 'This shared file is removed for every program it is shared with.' : 'This cannot be undone.',
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -468,7 +482,7 @@ export function mountBrain(container, botId, ctx = null) {
   async function newFile() {
     const raw = await promptDialog({
       title: 'New brain file',
-      message: uploadScope === 'shared' ? 'Shared file: every program gets it.' : 'A markdown file for this program.',
+      message: uploadScope === 'shared' ? 'Shared file: every program gets it until you choose programs under "Shared with".' : 'A markdown file for this program.',
       label: 'File name',
       placeholder: 'PLAYBOOK.md',
       confirmLabel: 'Create',

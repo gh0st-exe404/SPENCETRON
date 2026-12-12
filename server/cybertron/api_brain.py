@@ -10,7 +10,7 @@ import tempfile
 
 from aiohttp import web
 
-from . import brain_import
+from . import audience, brain_import
 from .api_core import kill_on
 from .api_util import ApiError, as_bool, get_ctx, json_response, read_json, require_bot, runtime_call
 from .brain import BUDGET_CHARS, MODES, BrainError, BrainNotFound, valid_name
@@ -49,7 +49,8 @@ async def list_brain(request: web.Request) -> web.Response:
     ctx = get_ctx(request)
     bot_id, _ = _scope(request)
     try:
-        files = (ctx.brain.list(bot_id) + ctx.brain.list_shared()) if bot_id else ctx.brain.list_shared()
+        # A program's list holds the shared files shared with it only (audience.py).
+        files = (ctx.brain.list(bot_id) + ctx.brain.list_shared_for(bot_id)) if bot_id else ctx.brain.list_shared()
         always = ctx.brain.always_chars(bot_id)
     except BrainError as exc:
         raise _wrap(exc)
@@ -77,17 +78,56 @@ async def put_brain_file(request: web.Request) -> web.Response:
     if mode is not None and mode not in MODES:
         raise ApiError(400, "mode must be 'always' or 'reference'")
     enabled = as_bool(data, "enabled") if data.get("enabled") is not None else None
+    ids = _audience_arg(ctx, data) if not bot_id and "audience" in data else _UNSET
     try:
         existed = ctx.brain.exists(bot_id, name)
+        if ids is not _UNSET and not existed:
+            # A new shared file is restricted before its text exists, never shared with all first.
+            audience.put(ctx.db, audience.BRAIN, name, ids)
+        elif ids is not _UNSET and name not in {f["name"] for f in ctx.brain.list_shared()}:
+            # Exists only under another letter case (case-insensitive file system): change nothing.
+            raise ApiError(404, f"No brain file named {name}")
         if content is not None or not existed:
             ctx.brain.write(bot_id, name, content or "")
         if mode is not None or enabled is not None:
             ctx.brain.set_meta(bot_id, name, mode=mode, enabled=enabled)
-        ctx.audit.log("user", "brain.write" if content is not None or not existed else "brain.meta",
-                      {"scope": label, "name": name, "mode": mode, "enabled": enabled})
+        if ids is not _UNSET:
+            ctx.brain.set_audience(name, ids)
+        detail = {"scope": label, "name": name, "mode": mode, "enabled": enabled}
+        if ids is not _UNSET:
+            detail["audience"] = ids
+        ctx.audit.log("user", "brain.write" if content is not None or not existed else "brain.meta", detail)
         return _file_reply(ctx, bot_id, name, 200 if existed else 201)
     except BrainError as exc:
         raise _wrap(exc)
+
+
+_UNSET = object()
+
+
+def _audience_arg(ctx, data: dict) -> list[int] | None:
+    try:
+        return audience.clean(ctx.db, data.get("audience"))
+    except audience.AudienceError as exc:
+        raise ApiError(400, str(exc))
+
+
+async def put_shared_audience(request: web.Request) -> web.Response:
+    """``PUT /api/brain/shared/{name}/audience {"audience": null | [program ids]}``: who a shared
+    file is shared with. Takes effect with the next prompt and the next brain tool call."""
+    ctx = get_ctx(request)
+    name = _name(request)
+    data = await read_json(request)
+    if "audience" not in data:
+        raise ApiError(400, "audience is required: null (every program) or a list of program ids")
+    ids = _audience_arg(ctx, data)
+    previous = audience.get(ctx.db, audience.BRAIN, name)
+    try:
+        info = ctx.brain.set_audience(name, ids)
+    except BrainError as exc:
+        raise _wrap(exc)
+    ctx.audit.log("user", "brain.audience", {"name": name, "from": previous, "to": ids})
+    return json_response({**info, "content": ctx.brain.read(0, name)})
 
 
 async def delete_brain_file(request: web.Request) -> web.Response:
@@ -185,5 +225,6 @@ def setup_routes(app: web.Application) -> None:
     r.add_delete(r"/api/bots/{id:\d+}/brain/{name}", delete_brain_file)
     r.add_get("/api/brain/shared", list_brain)
     r.add_get("/api/brain/shared/{name}", get_brain_file)
+    r.add_put("/api/brain/shared/{name}/audience", put_shared_audience)
     r.add_put("/api/brain/shared/{name}", put_brain_file)
     r.add_delete("/api/brain/shared/{name}", delete_brain_file)

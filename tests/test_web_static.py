@@ -271,8 +271,8 @@ API_ROUTES = [
     r"/api/auth", r"/api/setup", r"/api/login", r"/api/logout", r"/api/password", r"/api/ticket",
     r"/api/state", r"/api/kill", r"/api/events", r"/api/audit(\?limit=\d+)?",
     r"/api/providers", r"/api/providers/{}", r"/api/providers/{}/test", r"/api/providers/{}/models",
-    r"/api/bots", r"/api/bots/{}", r"/api/bots/{}/desktop", r"/api/bots/{}/control",
-    r"/api/bots/{}/vnc", r"/api/bots/{}/screenshot(\?t={})?",
+    r"/api/bots", r"/api/bots/order", r"/api/bots/{}", r"/api/bots/{}/desktop", r"/api/bots/{}/control",
+    r"/api/bots/{}/avatar(\?v={})?", r"/api/bots/{}/vnc", r"/api/bots/{}/screenshot(\?t={})?",
     r"/api/bots/{}/messages", r"/api/bots/{}/messages/{}/image", r"/api/bots/{}/messages/{}/images/{}",
     r"/api/bots/{}/(stop|pause|resume|reset|{})",
     r"/api/approvals", r"/api/approvals/{}",
@@ -280,6 +280,7 @@ API_ROUTES = [
     r"/api/bots/{}/brain/(import|review)", r"/api/brain/shared/import",
     r"/api/bots/{}/resources", r"/api/resources/shared",
     r"/api/bots/{}/resources/{}/mcp/test", r"/api/resources/shared/{}/mcp/test(\?bot={})?",
+    r"/api/resources/shared/{}/audience", r"/api/brain/shared/{}/audience",
     r"/api/bots/{}/routines", r"/api/routines/{}", r"/api/routines/{}/run",
     r"/api/bots/{}/files", r"/api/bots/{}/file",
 ]
@@ -325,7 +326,8 @@ class ApiContractTests(unittest.TestCase):
                        "/api/bots/{}/file", "/api/audit?limit=200", "/api/setup", "/api/login",
                        "/api/logout", "/api/auth", "/api/ticket", "/api/resources/shared",
                        "/api/bots/{}/resources/{}/mcp/test", "/api/resources/shared/{}/mcp/test",
-                       "/api/resources/shared/{}/mcp/test?bot={}"):
+                       "/api/resources/shared/{}/mcp/test?bot={}", "/api/resources/shared/{}/audience",
+                       "/api/brain/shared/{}/audience"):
             self.assertIn(needed, used, f"the UI never calls {needed}")
 
     def test_request_bodies_use_contract_field_names(self):
@@ -472,7 +474,8 @@ class SharedResourcesTests(unittest.TestCase):
         resources = strip_js_comments(read(WEB / "js" / "views" / "resources.js"))
         self.assertEqual(resources.count("export function mountResourceEditor("), 1)
         self.assertEqual(resources.count("mountResourceEditor(container, {"), 2)
-        self.assertEqual(resources.count("api.put("), 2, "one PUT for the list, one for the access switches")
+        self.assertEqual(resources.count("api.put("), 3,
+                         "one PUT for the list, one for the access switches, one for \"Shared with\"")
         self.assertIn("openSettings('shared-resources')", resources)
         self.assertIn("{ pane, navigate, openSettings }", strip_js_comments(read(WEB / "js" / "app.js")))
 

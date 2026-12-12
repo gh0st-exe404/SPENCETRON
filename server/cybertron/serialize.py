@@ -84,6 +84,8 @@ def bot_static(row: dict) -> dict:
         "allow_internet": bool(row.get("allow_internet")),
         "max_steps": int(row.get("max_steps") or 80),
         "display": row.get("display"),
+        "position": row.get("position"),
+        "avatar_version": row.get("avatar_version") or None,
         "paused": bool(row.get("paused")),
         "last_activity_at": row.get("last_activity_at"),
         "created_at": row.get("created_at"),

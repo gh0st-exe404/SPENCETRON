@@ -1,7 +1,8 @@
 // Pending approvals: resolve calls and the global indicator in the topbar (SPEC §5).
 
 import { api } from './api.js';
-import { add, h, button, icon, replace, avatar, relTime } from './dom.js';
+import { add, h, button, icon, replace, relTime } from './dom.js';
+import { avatar } from './avatars.js';
 import { state, on, emit, getBot, pendingApprovals } from './store.js';
 import { toast, toastError } from './modal.js';
 import { toolIcon, toolLabel, toolSummary, prettyArgs } from './tools.js';

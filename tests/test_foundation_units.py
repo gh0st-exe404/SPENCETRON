@@ -34,7 +34,7 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_wal(self):
         tables = {r["name"] for r in self.db.q("SELECT name FROM sqlite_master WHERE type='table'")}
         for name in ("settings", "sessions", "providers", "bots", "messages", "history", "runs",
-                     "approvals", "brain_meta", "resources", "routines", "audit"):
+                     "approvals", "brain_meta", "resources", "routines", "audit", "bot_avatars"):
             self.assertIn(name, tables)
         self.assertEqual(self.db.one("PRAGMA journal_mode")["journal_mode"], "wal")
         self.assertEqual(self.db.get_setting("schema_version"), "1")
@@ -42,7 +42,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(cols, {
             "id", "slug", "name", "role", "color", "provider_id", "model", "approval_mode", "allowed_tools",
             "allow_sudo", "allow_internet", "max_steps", "display", "paused", "created_at", "last_activity_at",
-            "brain_review"})
+            "brain_review", "position", "avatar_version"})
 
     def test_q_one_x(self):
         rid = self.db.x("INSERT INTO audit(at, actor, action, detail) VALUES(?,?,?,?)", ("t", "user", "a", "d"))

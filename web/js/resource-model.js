@@ -92,6 +92,10 @@ export function toDraft(resource = {}) {
     key: `r${localKey += 1}`,
     id: resource.id ?? null,
     testBot: null, // shared command servers: the program chosen in "Test as program"
+    // Shared resources: who it is shared with (null = every program, else program ids). Saved
+    // with its own request (PUT …/audience) once the resource exists; a new one sends it in the
+    // list PUT, so it is never shared with everyone first.
+    audience: Array.isArray(resource.audience) ? resource.audience.slice() : null,
     name: resource.name || '',
     kind: resource.kind || 'url',
     location: resource.location || '',
@@ -154,10 +158,17 @@ export function validateDrafts(drafts) {
   return '';
 }
 
+function draftAudience(audience, programs) {
+  if (!Array.isArray(audience)) return null;
+  if (!programs) return audience.slice();
+  const known = new Set(programs.map((b) => Number(b.id)));
+  return audience.filter((id) => known.has(Number(id)));
+}
+
 const secretObject = (rows) => Object.fromEntries(rows.map((e) => [e.name, e.value]));
 
-/** The Resource object for PUT …/resources. */
-export function toPayload(draft) {
+/** The Resource object for PUT …/resources (shared: for PUT /api/resources/shared). */
+export function toPayload(draft, { shared = false, programs = null } = {}) {
   const out = {
     name: draft.name.trim(),
     kind: draft.kind,
@@ -166,6 +177,11 @@ export function toPayload(draft) {
     env: secretObject(draft.env),
   };
   if (draft.id != null) out.id = draft.id;
+  // Only a new resource carries its audience in the list PUT; a stored one keeps the audience
+  // saved with "Shared with" (the key is left out, so the server keeps it).
+  // `programs` (the current ones, [{id}]) drops ids of programs deleted while the draft was
+  // open, which the server would refuse (as audience.liveAudience does for the dialog).
+  else if (shared) out.audience = draftAudience(draft.audience, programs);
   if (draft.kind === 'mcp') {
     const m = draft.mcp;
     const mcp = {

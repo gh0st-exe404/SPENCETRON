@@ -10,6 +10,7 @@ import { add, h, button, icon, clear, replace, busy, ago, debounce } from '../do
 import { getBot, botList, scope } from '../store.js';
 import { confirmDialog, toast, toastError } from '../modal.js';
 import { segmented } from '../forms.js';
+import { audienceChip, editAudience, LATER_HINT, normalizeAudience } from '../audience.js';
 import {
   KINDS, kindLabel, toDraft, toPayload, validateDrafts, mcpState, mcpFacts, MCP_STATUS_LABEL,
   TIMEOUT_MIN, TIMEOUT_MAX, pickTestBot, keepTestBots, localPortRisk,
@@ -44,6 +45,13 @@ function mcpSummary(draft) {
     h('span', { class: ['mcp-status', `ms-${facts.status}`], title: draft.state.lastError || null },
       h('span', { class: 'dot' }), h('span', { text: MCP_STATUS_LABEL[facts.status] })),
   ];
+}
+
+/** The programs a shared resource may be tested as: those it is shared with. */
+function eligibleBots(draft) {
+  const ids = normalizeAudience(draft.audience);
+  const bots = botList();
+  return ids === null ? bots : bots.filter((b) => ids.includes(b.id));
 }
 
 function toggleRow(input, title, hint = '', cls = '') {
@@ -266,7 +274,7 @@ export function mountResourceEditor(container, options) {
           'Servers started with npx or uvx need Node.js or uv installed on the VM.'),
         secretBlock(m.env, {
           label: 'Environment variables for the command', addLabel: 'Add variable', what: 'Variable', namePlaceholder: 'API_TOKEN', upper: true,
-          hintText: `These values are handed to the command, which runs as the program's user: ${isShared ? 'every program' : 'this program'} can read them. For a secret programs must not see, use an HTTP server.`,
+          hintText: `These values are handed to the command, which runs as the program's user: ${isShared ? 'every program it is shared with' : 'this program'} can read them. For a secret programs must not see, use an HTTP server.`,
         }),
       ];
     }
@@ -276,11 +284,11 @@ export function mountResourceEditor(container, options) {
     let picker = null;
     if (isShared && m.transport === 'stdio') {
       // The choice is this card's own: every shared command server has its own picker.
-      const bots = botList();
+      const bots = eligibleBots(draft);
       draft.testBot = pickTestBot(draft, bots);
       const select = h('select', { 'aria-label': 'Program to test with', disabled: !bots.length },
         bots.length ? bots.map((b) => h('option', { value: String(b.id), text: b.name, selected: b.id === draft.testBot }))
-          : h('option', { value: '', text: 'No programs yet' }));
+          : h('option', { value: '', text: botList().length ? 'Shared with no program' : 'No programs yet' }));
       select.addEventListener('change', () => {
         draft.testBot = select.value ? Number(select.value) : null;
       });
@@ -298,6 +306,36 @@ export function mountResourceEditor(container, options) {
         h('div', { class: 'mcp-test' }, picker, testBtn)),
       state.node);
     return { node, refreshState: state.render };
+  }
+
+  /** Settings › Shared resources: who this resource is shared with. A stored resource saves
+   *  the choice at once (PUT …/audience); a new one keeps it until the list is saved. */
+  function audienceRow(draft) {
+    const chip = audienceChip(draft.audience, async () => {
+      const stored = draft.id != null;
+      const saved = await editAudience({
+        itemName: draft.name.trim() || 'New resource',
+        audience: draft.audience,
+        save: async (audience) => {
+          if (!stored) return;
+          inFlight += 1;
+          try {
+            const res = await api.put(`/api/resources/shared/${draft.id}/audience`, { audience });
+            for (const warning of listOf(res, 'warnings')) toast(String(warning), { kind: 'error', timeout: 9000 });
+          } finally {
+            settle();
+          }
+        },
+      });
+      if (saved === undefined || destroyed) return;
+      draft.audience = saved;
+      if (!stored) markDirty();
+      else toast(`${draft.name}: sharing saved.`, { kind: 'ok' });
+      render();
+    });
+    return h('div', { class: 'audience-row' },
+      h('span', { class: 'label', text: 'Shared with' }), chip,
+      h('span', { class: 'hint', text: draft.id == null ? `Saved with the list. ${LATER_HINT}` : LATER_HINT }));
   }
 
   function card(draft) {
@@ -321,6 +359,7 @@ export function mountResourceEditor(container, options) {
       } };
       replace(node,
         head,
+        isShared ? audienceRow(draft) : null,
         h('div', { class: 'resource-grid' },
           field('Name', h('input', { type: 'text', value: draft.name, placeholder: isMcp ? 'GitHub' : 'Build NAS', maxLength: 80, onInput: bind(draft, 'name') })),
           field('Kind', h('select', {
@@ -393,11 +432,11 @@ export function mountResourceEditor(container, options) {
     replace(sharedEl,
       h('div', { class: 'section-head' },
         h('div', null, h('h2', { text: 'Shared' }),
-          h('p', { class: 'hint', text: 'Resources every program gets. They are edited in Settings; a variable this program sets itself wins over a shared one of the same name.' })),
+          h('p', { class: 'hint', text: 'Shared resources this program gets. They are edited in Settings, where each one is shared with every program or with chosen ones; a variable this program sets itself wins over a shared one of the same name.' })),
         openSettings ? h('div', { class: 'section-actions' },
           button('Edit in Settings', { icon: 'settings', cls: 'ghost', onClick: () => openSettings('shared-resources') })) : null),
       shared.length ? h('ul', { class: 'shared-list card' }, shared.map(sharedRow))
-        : h('p', { class: 'hint', text: 'No shared resources yet.' }));
+        : h('p', { class: 'hint', text: 'No shared resources are shared with this program.' }));
   }
 
   // --- list -----------------------------------------------------------------------------------
@@ -445,7 +484,8 @@ export function mountResourceEditor(container, options) {
       toast(problem, { kind: 'error' });
       return false;
     }
-    const resources = drafts.map(toPayload);
+    const programs = botList();
+    const resources = drafts.map((d) => toPayload(d, { shared: isShared, programs }));
     inFlight += 1;
     try {
       const res = await busy(saveBtn, () => api.put(listUrl, { resources }));
@@ -475,9 +515,10 @@ export function mountResourceEditor(container, options) {
       if (!target || target.id == null) return;
     }
     const stdio = target.mcp.transport === 'stdio';
-    const testBot = isShared && stdio ? pickTestBot(target, botList()) : null;
+    const testBot = isShared && stdio ? pickTestBot(target, eligibleBots(target)) : null;
     if (isShared && stdio && testBot == null) {
-      toast('Create a program first: a command server is tested as one of them.', { kind: 'info' });
+      toast(botList().length ? 'This server is shared with no program: a command server is tested as one of the programs it is shared with.'
+        : 'Create a program first: a command server is tested as one of them.', { kind: 'info' });
       return;
     }
     const show = () => cards.get(target.key)?.refreshState();
@@ -543,6 +584,12 @@ export function mountResourceEditor(container, options) {
     const byId = new Map(own.map((r) => [r.id, r]));
     for (const draft of drafts) {
       const fresh = draft.id == null ? null : byId.get(draft.id);
+      // The audience of a stored resource is not part of the unsaved edits: take the server's.
+      if (fresh && isShared && JSON.stringify(normalizeAudience(fresh.audience)) !== JSON.stringify(normalizeAudience(draft.audience))) {
+        draft.audience = normalizeAudience(fresh.audience);
+        const chipNode = listEl.querySelector(`[data-key="${draft.key}"] .audience-row`);
+        if (chipNode) chipNode.replaceWith(audienceRow(draft));
+      }
       if (!fresh || !fresh.mcp || draft.kind !== 'mcp') continue;
       draft.state = mcpState(fresh.mcp);
       cards.get(draft.key)?.refreshState();
@@ -591,14 +638,14 @@ export function mountResourceEditor(container, options) {
   };
 }
 
-/** Settings › Shared resources: the list every program gets. */
+/** Settings › Shared resources: resources shared with every program or with chosen ones. */
 export function mountSharedResources(container) {
   return mountResourceEditor(container, {
     botId: null,
     listUrl: '/api/resources/shared',
     testUrl: (rid, bot) => (bot == null ? `/api/resources/shared/${rid}/mcp/test` : `/api/resources/shared/${rid}/mcp/test?bot=${bot}`),
     title: 'Shared resources',
-    hint: 'Systems and MCP servers every program should know about. Names, locations and notes go into each program\'s prompt; secret variables are set in every program\'s shell (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Cybertron itself, so every program gets their tools, including programs with Internet off.',
+    hint: 'Systems and MCP servers several programs should know about. Each one is shared with every program or only with the programs chosen under "Shared with"; programs outside that list do not see it, its secret variables or its tools. Names, locations and notes go into the prompt of each program it is shared with; secret variables are set in their shells (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Cybertron itself, so they also work for programs with Internet off.',
     emptyText: 'Add what all programs share: the company wiki, a common file share, an MCP server everyone may use.',
   });
 }

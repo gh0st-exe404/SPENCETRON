@@ -45,6 +45,7 @@ CREATE TABLE resources(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, kind T
 CREATE TABLE routines(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, schedule TEXT, prompt TEXT, enabled INTEGER,
          last_run_at TEXT, next_run_at TEXT, last_status TEXT);
 CREATE TABLE audit(id INTEGER PRIMARY KEY, at TEXT, actor TEXT, action TEXT, detail TEXT);
+CREATE TABLE shared_audience(kind TEXT, ref TEXT, bot_ids TEXT, PRIMARY KEY(kind, ref));
 """
 
 

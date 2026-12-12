@@ -4,8 +4,11 @@
     <data>/bots/<slug>/brain/*.md     one bot's own files
 
     store.list(bot_id)                      -> [BrainFile]   (the bot's own files)
-    store.list_shared()                     -> [BrainFile]
-    store.list_all(bot_id)                  -> shared files, then the bot's
+    store.list_shared()                     -> [BrainFile]   (every shared file, with "audience")
+    store.list_shared_for(bot_id)           -> [BrainFile]   (the shared files shared with the bot)
+    store.list_all(bot_id)                  -> shared files for the bot, then the bot's
+    store.read_shared_for(bot_id, name)     -> str           (BrainNotFound unless shared with the bot)
+    store.set_audience(name, ids)           -> BrainFile     (None = every program; audience.py)
     store.read(bot_id, name)                -> str           (BrainNotFound if missing)
     store.write(bot_id, name, content, by_bot=False) -> BrainFile
     store.delete(bot_id, name)
@@ -28,6 +31,8 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import audience
 
 log = logging.getLogger("cybertron.brain")
 
@@ -154,12 +159,12 @@ class BrainStore:
         rows = self.db.q("SELECT name, mode, enabled FROM brain_meta WHERE bot_id=?", (meta_id,))
         return {r["name"]: r for r in rows}
 
-    def _describe(self, meta_id: int, path: Path, meta: dict | None) -> dict:
+    def _describe(self, meta_id: int, path: Path, meta: dict | None, rules: dict | None = None) -> dict:
         st = path.stat()
         name = path.name
         mode = (meta or {}).get("mode")
         enabled = (meta or {}).get("enabled")
-        return {
+        out = {
             "name": name,
             "size": st.st_size,
             "mode": mode if mode in MODES else default_mode(name),
@@ -168,6 +173,13 @@ class BrainStore:
             "updated_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "writable_by_bot": bool(meta_id) and name in BOT_WRITABLE,
         }
+        if not meta_id:
+            # Who the shared file is shared with: null = every program, else program ids.
+            if rules is None:
+                rules = audience.restricted(self.db, audience.BRAIN)
+            ids = rules.get(name)
+            out["audience"] = None if ids is None else sorted(ids)
+        return out
 
     def _list(self, meta_id: int, directory: Path) -> list[dict]:
         try:
@@ -175,10 +187,11 @@ class BrainStore:
         except FileNotFoundError:
             return []
         metas = self._metas(meta_id)
+        rules = None if meta_id else audience.restricted(self.db, audience.BRAIN)
         out = []
         for name in sorted(names, key=_sort_key):
             with contextlib.suppress(OSError):
-                out.append(self._describe(meta_id, directory / name, metas.get(name)))
+                out.append(self._describe(meta_id, directory / name, metas.get(name), rules))
         return out
 
     # -- public API ----------------------------------------------------------------------------
@@ -189,8 +202,32 @@ class BrainStore:
     def list_shared(self) -> list[dict]:
         return self._list(0, self.shared_dir)
 
+    def list_shared_for(self, bot_id) -> list[dict]:
+        """The shared files shared with ``bot_id`` (its audience is every program or names it).
+        This is the access rule for everything a program sees of the shared brain."""
+        return [f for f in self.list_shared() if f["audience"] is None or (bot_id and int(bot_id) in f["audience"])]
+
     def list_all(self, bot_id) -> list[dict]:
-        return self.list_shared() + self.list(bot_id)
+        return self.list_shared_for(bot_id) + self.list(bot_id)
+
+    def shared_with(self, bot_id, name: str) -> bool:
+        return audience.allows(self.db, audience.BRAIN, name, bot_id)
+
+    def read_shared_for(self, bot_id, name: str) -> str:
+        """A shared file as a program may read it: BrainNotFound unless shared with ``bot_id``."""
+        if not self.shared_with(bot_id, name):
+            raise BrainNotFound(f"No brain file named {name}")
+        return self.read(0, name)
+
+    def set_audience(self, name: str, ids: list[int] | None) -> dict:
+        """Share a shared file with every program (None) or the listed program ids (validated by
+        the caller with ``audience.clean``)."""
+        path = self._path(self.shared_dir, name)
+        if not path.is_file() or name not in {e.name for e in os.scandir(self.shared_dir)}:
+            raise BrainNotFound(f"No brain file named {name}")
+        audience.put(self.db, audience.BRAIN, name, ids)
+        self._notify(0)
+        return self._describe(0, path, self._metas(0).get(name))
 
     def info(self, bot_id, name: str) -> dict:
         meta_id, directory = self._scope(bot_id)
@@ -290,6 +327,8 @@ class BrainStore:
         except (FileNotFoundError, IsADirectoryError):
             raise BrainNotFound(f"No brain file named {name}")
         self.db.x("DELETE FROM brain_meta WHERE bot_id=? AND name=?", (meta_id, name))
+        if not meta_id:
+            audience.forget(self.db, audience.BRAIN, name)
         self._notify(meta_id)
 
     def touch(self, bot_id=None) -> None:
@@ -301,11 +340,12 @@ class BrainStore:
     def always_chars(self, bot_id) -> int:
         """Characters of enabled 'always' files that apply to the bot (shared + its own)."""
         total = 0
-        scopes = [(0, self.shared_dir)]
+        scopes = [(0, self.shared_dir, self.list_shared_for(bot_id) if bot_id else self.list_shared())]
         if bot_id:
-            scopes.append(self._scope(bot_id))
-        for meta_id, directory in scopes:
-            for f in self._list(meta_id, directory):
+            meta_id, directory = self._scope(bot_id)
+            scopes.append((meta_id, directory, self._list(meta_id, directory)))
+        for meta_id, directory, files in scopes:
+            for f in files:
                 if f["enabled"] and f["mode"] == "always":
                     with contextlib.suppress(OSError):
                         total += len((directory / f["name"]).read_text(encoding="utf-8", errors="replace"))

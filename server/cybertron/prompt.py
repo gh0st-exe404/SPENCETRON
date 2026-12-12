@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from . import audience
 from .tools_server import IDENTITY_FILE, MEMORY_FILE, BrainAccess
 
 log = logging.getLogger("cybertron.prompt")
@@ -145,6 +146,11 @@ def environment_section(env: EnvFacts) -> str:
     return "\n".join(lines)
 
 
+def _shared_note(item: dict) -> str:
+    """How a shared item is labelled: for every bot, or for some (its ``audience`` is a list)."""
+    return ", shared with every bot" if item.get("audience") is None else ", shared with selected bots"
+
+
 def resources_section(resources: list[dict], mcp_tools: dict | None = None) -> str:
     """``mcp_tools``: resource id -> function names of that MCP server offered in this run
     (None when the caller does not know, e.g. a prompt preview)."""
@@ -169,7 +175,7 @@ def resources_section(resources: list[dict], mcp_tools: dict | None = None) -> s
             if isinstance(cfg, dict) and cfg.get("enabled") is False:
                 continue                    # switched off: the bot has nothing to know about it
         head = "- **%s** (%s%s)" % (str(res.get("name") or "unnamed").strip(), "MCP server" if kind == "mcp" else kind,
-                                    ", shared with every bot" if shared else "")
+                                    _shared_note(res) if shared else "")
         location = str(res.get("location") or "").strip()
         if location:
             head += ": `%s`" % location
@@ -269,7 +275,7 @@ def brain_section(selection: BrainSelection) -> str:
     for entry, content in selection.always:
         name = entry.get("name") or ""
         if entry.get("scope") == "shared":
-            label = "shared with every bot"
+            label = _shared_note(entry)[2:]
         elif name == MEMORY_FILE:
             label = "your own long-term memory — maintain it with memory_write"
         elif name == IDENTITY_FILE:
@@ -343,14 +349,20 @@ async def load_brain(ctx: Any, bot_id: int) -> list[tuple[dict, str]]:
 
 
 def load_resources(ctx: Any, bot_id: int) -> list[dict]:
-    """The bot's own resources, then the shared ones (``bot_id`` 0), marked with ``scope``."""
+    """The bot's own resources, then the shared ones (``bot_id`` 0) shared with it (audience.py),
+    marked with ``scope``."""
     try:
-        rows = ctx.db.q("SELECT * FROM resources WHERE bot_id IN (?, 0) ORDER BY (bot_id=0), id", (bot_id,))
+        rows = audience.filter_resources(ctx.db, ctx.db.q(
+            "SELECT * FROM resources WHERE bot_id IN (?, 0) ORDER BY (bot_id=0), id", (bot_id,)), bot_id)
     except Exception:
         log.exception("loading resources failed")
         return []
+    rules = audience.restricted(ctx.db, audience.RESOURCE)
     for row in rows:
         row["scope"] = "bot" if row.get("bot_id") else "shared"
+        if not row.get("bot_id"):
+            ids = rules.get(str(row["id"]))
+            row["audience"] = None if ids is None else sorted(ids)
     return rows
 
 

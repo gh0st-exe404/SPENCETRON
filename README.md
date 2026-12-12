@@ -250,6 +250,16 @@ live view appears on the right after a few seconds. Then just type in the chat.
   current run, **PAUSE** holds the bot, **KILL** (top right) stops every bot and refuses new runs.
 - The window titled **BOT TERMINAL** on each desktop is a live transcript of every shell command
   the bot runs.
+- **Order of the programs**: drag a program in the sidebar list to another place (a glowing line
+  shows where it lands), or focus it and press **Alt+Up** / **Alt+Down**. The order is saved on
+  the server and used everywhere, the Grid view included; new programs go last. Reordering is
+  off while the search box filters the list.
+- **Picture of a program**: the program's **SETTINGS** tab → Identity → **UPLOAD PICTURE**. Any
+  photo works: the browser crops the centre square and stores it at 128×128 px. It replaces the
+  two letters in the sidebar, the chat, the Grid view and the approvals, inside the same
+  coloured frame; **REMOVE** brings the letters back. The server keeps it in its database
+  (PNG, JPEG or WebP, at most 200 KB and 512×512 px) and deletes it with the program; the
+  program itself never sees it.
 - **Routines** run a prompt on a schedule (`every 30m`, or cron such as `0 9 * * 1-5`).
 - **Resources** tell a bot about systems it may use (URLs, shares, hosts) and can carry secret
   environment variables that are exported into the bot's shell. The bot can read those values.
@@ -272,12 +282,25 @@ server; its tools appear to the bot as extra functions named `mcp__<server>__<to
   VM as the bot's own Linux user, with the bot's permissions and network policy, at most 8 per
   bot. What the command needs (`node`, `uvx`, …) must be installed for that user. Variables
   entered here are given to this process only.
-- **Shared resources** (Settings, next to Shared brain; the same editor) apply to every bot and
-  show read-only under *Shared* in each bot's Resources tab. To test a shared command server,
-  pick the program to run it as. They work like this: an MCP server added
-  there is available to all of them, notes and locations appear in every bot's prompt, and secret
-  variables are exported into every bot's shell (a bot's own resource wins when both define the
-  same name).
+- **Shared resources** (Settings, next to Shared brain; the same editor) apply to the bots they
+  are shared with and show read-only under *Shared* in those bots' Resources tab. To test a
+  shared command server, pick the program to run it as (only programs it is shared with are
+  offered). They work like this: an MCP server added there is available to those bots, notes and
+  locations appear in their prompts, and secret variables are exported into their shells (a
+  bot's own resource wins when both define the same name).
+- **Shared with.** Every shared resource and every shared brain file is shared with *All
+  programs* by default (everything that existed before this setting keeps doing that). Its
+  "Shared with" control lets you untick *All programs* and pick programs instead; the list shows
+  the result compactly (*All programs*, *3 programs*, *No programs*). Programs created later
+  receive *All programs* items only. This is enforced by the control server, not just hidden in
+  the UI: a program outside the list does not get the item in its prompt, cannot open or search
+  the file, is not offered the MCP server's tools and cannot call them (a change applies to its
+  very next call, also mid-run), and its shell no longer gets the resource's secret variables
+  (an env file that could not be rewritten is retried with the next change and after a restart
+  of the control server, and a command server it was running is stopped even if it was started
+  before such a restart).
+  Deleting a program removes it from every list. What a program already read before it was
+  removed stays in that conversation.
 
 Security notes: an MCP server is third-party code and text. Tool descriptions and results are
 treated as untrusted content, but a server you add can still mislead a bot or receive whatever
@@ -325,7 +348,8 @@ edit them in place.
 - **ALWAYS** files are put into the system prompt in full on every run (budget 48 000 characters;
   what does not fit is demoted for that run). **REFERENCE** files are only listed, and the bot
   opens them on demand.
-- **Shared brain** (Settings) applies to every bot.
+- **Shared brain** (Settings) applies to every bot, or only to the programs chosen under *Shared
+  with* (see Shared resources above; the same rule).
 
 ### Zip import and structure review
 

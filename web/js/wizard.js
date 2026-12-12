@@ -2,7 +2,8 @@
 // IDENTITY + optional brain uploads → creates the bot and opens it while its desktop boots.
 
 import { api, unwrap, errorText } from './api.js';
-import { add, h, button, icon, clear, replace, avatar, bytes, dropZone, readFileText } from './dom.js';
+import { add, h, button, icon, clear, replace, bytes, dropZone, readFileText } from './dom.js';
+import { avatar } from './avatars.js';
 import { state, on, upsertBot } from './store.js';
 import { openModal, confirmDialog, toast } from './modal.js';
 import { field, segmented, colorPicker, providerSelect, modelInput } from './forms.js';

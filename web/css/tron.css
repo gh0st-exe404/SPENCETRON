@@ -330,6 +330,11 @@ button.chip:hover:not(:disabled) { border-color: var(--cyan); }
 .avatar.sm { --size: 22px; border-radius: 5px; }
 .avatar.lg { --size: 42px; }
 .avatar.xl { --size: 72px; border-radius: 14px; }
+/* With a picture (avatars.js): the picture fills the frame; ring and glow stay the colour's. */
+.avatar-img { display: none; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.avatar.has-img { overflow: hidden; background: #02080c; text-shadow: none; }
+.avatar.has-img .avatar-img { display: block; }
+.avatar.has-img .avatar-text { display: none; }
 
 /* Panels with a tracer segment running around the frame. */
 .panel {

@@ -3,7 +3,8 @@
 
 import { api } from '../api.js';
 import { add, h, button, icon, replace, busy, fullTime } from '../dom.js';
-import { state, getBot, scope, removeBot } from '../store.js';
+import { state, getBot, scope, removeBot, upsertBot } from '../store.js';
+import { avatar, squarePicture, uploadAvatar, AVATAR_ACCEPT, AVATAR_SIZE } from '../avatars.js';
 import { dropTimeline } from '../messages.js';
 import { confirmDialog, promptDialog, toast, toastError } from '../modal.js';
 import { field, segmented, colorPicker, providerSelect, modelInput } from '../forms.js';
@@ -71,6 +72,48 @@ export function mountBotSettings(container, botId, ctx) {
   }
   renderAllowed();
 
+  // Picture: saved at once (not with "Save changes"); the browser makes the 128 px square.
+  const picPreview = h('span', { class: 'picture-preview' });
+  const picker = h('input', { type: 'file', accept: AVATAR_ACCEPT, hidden: true, tabIndex: -1, 'aria-hidden': 'true' });
+  const picUploadBtn = button('Upload picture', { icon: 'image', onClick: () => picker.click() });
+  const picRemoveBtn = button('Remove', { icon: 'trash', cls: 'ghost' });
+  let picKey = null;
+  function refreshPicture() {
+    const now = getBot(id);
+    if (!now) return;
+    const key = `${now.name}\n${now.color}\n${now.avatar_version || ''}`;
+    if (key === picKey) return;
+    picKey = key;
+    replace(picPreview, avatar(now, 'xl'));
+    picRemoveBtn.hidden = !now.avatar_version;
+    picUploadBtn.querySelector('.btn-label').textContent = now.avatar_version ? 'Change picture' : 'Upload picture';
+  }
+  picker.addEventListener('change', async () => {
+    const file = picker.files && picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    try {
+      await busy(picUploadBtn, async () => {
+        const updated = await uploadAvatar(id, await squarePicture(file));
+        if (updated) upsertBot(updated);
+      });
+      refreshPicture();
+      toast('Picture saved.', { kind: 'ok' });
+    } catch (err) {
+      toastError(err, 'Picture not saved');
+    }
+  });
+  picRemoveBtn.addEventListener('click', async () => {
+    try {
+      const res = await busy(picRemoveBtn, () => api.del(`/api/bots/${id}/avatar`));
+      if (res && res.bot) upsertBot(res.bot);
+      refreshPicture();
+      toast('Picture removed; the initials are shown again.', { kind: 'ok' });
+    } catch (err) {
+      toastError(err, 'Remove failed');
+    }
+  });
+
   const desktopState = h('span', { class: 'desktop-state' });
   const startBtn = button('Start', { icon: 'power' });
   const stopBtn = button('Stop', { icon: 'stop', cls: 'ghost' });
@@ -111,6 +154,11 @@ export function mountBotSettings(container, botId, ctx) {
       field('Name', name),
       field('Role', role, { hint: 'One line the program sees as its job description.' })),
     h('div', { class: 'field' }, h('span', { class: 'label', text: 'Colour' }), color.node),
+    h('div', { class: 'field' }, h('span', { class: 'label', text: 'Picture' }),
+      h('div', { class: 'picture-row' }, picPreview,
+        h('div', { class: 'picture-actions' },
+          h('div', { class: 'picture-buttons' }, picUploadBtn, picRemoveBtn, picker),
+          h('p', { class: 'hint', text: `Shown instead of the initials everywhere. Any picture works: it is cropped to the centre square and stored at ${AVATAR_SIZE}×${AVATAR_SIZE} px. Saved at once.` })))),
     h('h2', { text: 'Model' }),
     h('div', { class: 'form-grid' },
       field('Provider', provider.node, { hint: state.providers.length ? '' : 'Add an LLM provider in Settings first.' }),
@@ -235,6 +283,7 @@ export function mountBotSettings(container, botId, ctx) {
     if (updated.id !== id) return;
     refreshDesktop();
     refreshFacts();
+    refreshPicture();
     // "Always allow" from an approval card changes the list while this tab is open.
     // The chips follow the server even while other fields are being edited.
     renderAllowed();
@@ -252,6 +301,7 @@ export function mountBotSettings(container, botId, ctx) {
   window.addEventListener('beforeunload', beforeUnload);
   refreshDesktop();
   refreshFacts();
+  refreshPicture();
 
   return {
     canLeave() {

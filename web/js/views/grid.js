@@ -3,7 +3,8 @@
 // visible; each new frame is preloaded off-screen so tiles never flash.
 
 import { imageUrl } from '../api.js';
-import { add, h, button, icon, clear, avatar, statusLabel, statusClass, relTime, truncate, setBlobImage } from '../dom.js';
+import { add, h, button, icon, clear, statusLabel, statusClass, relTime, truncate, setBlobImage } from '../dom.js';
+import { avatar } from '../avatars.js';
 import { state, scope, botList, pendingApprovals } from '../store.js';
 
 const REFRESH_MS = 3000;
@@ -99,6 +100,12 @@ export function mountGrid(container, ctx) {
         tiles.delete(id);
       }
     }
+    // Same order as the sidebar (botList). A tile moves only when out of place: moving a node
+    // restarts its animations.
+    bots.forEach((bot, index) => {
+      const node = tiles.get(bot.id).node;
+      if (wrap.children[index] !== node) wrap.insertBefore(node, wrap.children[index] || null);
+    });
     wrap.querySelector('.state-block')?.remove();
     if (!bots.length) {
       add(wrap, h('div', { class: 'state-block' }, icon('grid', 'big'),

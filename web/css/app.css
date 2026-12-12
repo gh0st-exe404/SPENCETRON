@@ -81,6 +81,16 @@ body.conn-offline .grid-status { color: var(--red); }
 }
 .bot-item:hover { background: rgba(0, 229, 255, 0.05); }
 .bot-item.is-active { background: rgba(0, 229, 255, 0.09); border-color: var(--line); box-shadow: inset 2px 0 0 var(--c), 0 0 16px rgba(0, 229, 255, 0.08); }
+/* Reordering (sidebar.js): the dragged row fades, a glowing line marks where it will land. */
+.bot-list > li { position: relative; }
+.bot-list > li.is-dragging > .bot-item { opacity: 0.4; }
+.bot-list.is-sorting .bot-item:hover { background: transparent; }
+.bot-list > li.drop-before::before, .bot-list > li.drop-after::after {
+  content: ""; position: absolute; left: 2px; right: 2px; height: 2px; border-radius: 2px; z-index: 2;
+  background: var(--cyan); box-shadow: 0 0 8px var(--cyan); pointer-events: none;
+}
+.bot-list > li.drop-before::before { top: -2px; }
+.bot-list > li.drop-after::after { bottom: -2px; }
 .bot-avatar { position: relative; flex: none; align-self: flex-start; }
 .bot-avatar-slot { display: contents; }
 .status-dot {
@@ -270,3 +280,24 @@ body.desktop-full .has-control .screen-frame, body.desktop-full .computer.has-co
   .bot-item { justify-content: center; }
   .grid-status { display: none; }
 }
+
+/* Program settings: picture. */
+.picture-row { display: flex; align-items: center; gap: var(--s4); flex-wrap: wrap; }
+.picture-preview { display: inline-flex; flex: none; }
+.picture-actions { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; flex: 1 1 220px; }
+.picture-buttons { display: flex; gap: var(--s2); flex-wrap: wrap; }
+
+/* "Shared with" (audience.js): the chip on shared brain files and shared resources, and its dialog. */
+button.audience-chip { cursor: pointer; background: transparent; font: inherit; font-size: 9.5px; }
+button.audience-chip:hover:not(:disabled) { border-color: var(--cyan); color: var(--cyan); }
+.audience-chip.is-some { color: var(--orange); border-color: rgba(255, 138, 0, 0.55); }
+.audience-chip.is-none { color: var(--red); border-color: rgba(255, 42, 77, 0.55); }
+.audience-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.audience-all { display: flex; align-items: center; gap: var(--s2); font-weight: 600; }
+.audience-list { list-style: none; margin: var(--s2) 0; padding: 0; max-height: 300px; overflow: auto; display: grid; gap: 2px; }
+.audience-list.is-off { opacity: 0.45; }
+.audience-bot { display: flex; align-items: center; gap: var(--s2); padding: 3px var(--s2); border-radius: 4px; cursor: pointer; }
+.audience-bot:hover { background: rgba(0, 229, 255, 0.06); }
+.audience-chip.is-all { color: var(--cyan); border-color: var(--line); }
+dialog.audience-modal .modal-body { display: grid; gap: var(--s2); }
+.audience-summary { margin: 0; }

@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from . import audience
 from . import mcp as mcp_mod
 from . import serialize
 from .api_util import (
@@ -39,10 +40,19 @@ _SIMPLE_SCHEDULE_RE = re.compile(r"^(every\s+\d{1,5}\s*[mhd]|[0-9*,/\-]+(\s+[0-9
 
 
 # =============================================================================================
-# resources (per bot: bot_id = the bot; shared with every bot: bot_id = 0)
+# resources (per bot: bot_id = the bot; shared: bot_id = 0, with the programs of its audience)
 # =============================================================================================
+_KEEP = object()        # an item of a shared PUT without "audience": keep the stored one
+
+
 def _resource_rows(ctx, bot_id: int) -> list[dict]:
     return ctx.db.q("SELECT * FROM resources WHERE bot_id=? ORDER BY id", (bot_id,))
+
+
+def shared_rows_for(ctx, bot_id: int) -> list[dict]:
+    """The shared resources whose audience includes ``bot_id`` (audience.py): the only shared
+    rows whose variables, listing or tools may reach that program."""
+    return audience.filter_resources(ctx.db, _resource_rows(ctx, 0), bot_id)
 
 
 def _clean_env(raw, previous: dict) -> dict:
@@ -83,9 +93,9 @@ def _env_of(rows: list[dict]) -> list[dict]:
 
 
 def bot_env_text(ctx, bot_id: int, own: list[dict] | None = None, shared: list[dict] | None = None) -> str:
-    """What belongs in a bot's env file: the variables of every shared resource, then the
-    bot's own (a bot's own value wins when both set the same name)."""
-    shared = _env_of(_resource_rows(ctx, 0)) if shared is None else shared
+    """What belongs in a bot's env file: the variables of every shared resource shared with
+    the bot, then the bot's own (a bot's own value wins when both set the same name)."""
+    shared = _env_of(shared_rows_for(ctx, bot_id)) if shared is None else shared
     own = _env_of(_resource_rows(ctx, bot_id)) if own is None else own
     return env_file_text([*shared, *own])
 
@@ -102,6 +112,24 @@ async def sync_bot_env(ctx, bot: dict) -> None:
     Raises GridctlError."""
     await ctx.gridctl.run("bot-env", bot["slug"], stdin=bot_env_text(ctx, bot["id"]))
     _env_dirty(ctx).discard(bot["id"])
+
+
+async def retry_dirty_env(ctx) -> int:
+    """Start-up: rewrite the env file of every bot still marked dirty (the mark is kept in the
+    database, ``settings.env_dirty``, so a write that failed before a restart, for example one
+    removing a revoked shared secret, is not forgotten). Returns how many are still dirty."""
+    dirty = _env_dirty(ctx)
+    for bot_id in sorted(dirty):
+        bot = ctx.db.one("SELECT id, slug FROM bots WHERE id=?", (bot_id,))
+        if bot is None:
+            dirty.discard(bot_id)
+            continue
+        try:
+            await sync_bot_env(ctx, bot)
+        except GridctlError as exc:
+            log.warning("env file of %s still not written: %s", bot["slug"], exc)
+            ctx.audit.log("system", "resources.env_failed", {"slug": bot["slug"], "error": str(exc)})
+    return len(dirty)
 
 
 # -- MCP server configuration (resource kind "mcp") --------------------------------------------
@@ -241,14 +269,27 @@ def _resources_reply(ctx, bot_id: int, **extra) -> dict:
     manager = getattr(ctx, "mcp", None)
     info = manager.describe(bot_id) if manager is not None else {}
     # A command (stdio) MCP server's state is per bot: a bot sees that of its own instance.
-    out = {"resources": [serialize.resource(r, info.get(r["id"]), bot_id) for r in _resource_rows(ctx, bot_id)]}
+    rules = audience.restricted(ctx.db, audience.RESOURCE)
+
+    def one(row: dict) -> dict:
+        obj = serialize.resource(row, info.get(row["id"]), bot_id)
+        if not row.get("bot_id"):
+            ids = rules.get(str(row["id"]))
+            obj["audience"] = None if ids is None else sorted(ids)
+        return obj
+
+    out = {"resources": [one(r) for r in _resource_rows(ctx, bot_id)]}
     if bot_id:
-        out["shared"] = [serialize.resource(r, info.get(r["id"]), bot_id) for r in _resource_rows(ctx, 0)]
+        # Only the shared resources shared with this program (audience.py).
+        out["shared"] = [one(r) for r in shared_rows_for(ctx, bot_id)]
     out.update(extra)
     return out
 
 
-def _parse_items(items, old_rows: list[dict]) -> list[dict]:
+def _parse_items(items, old_rows: list[dict], ctx=None) -> list[dict]:
+    """``ctx`` is given for the shared list only: then an item's ``audience`` (null = every
+    program, or program ids) is read too; without the key the stored audience is kept. A bot's
+    own resources have no audience (the key is ignored there)."""
     if not isinstance(items, list) or len(items) > MAX_RESOURCES:
         raise ApiError(400, "resources must be a list")
     by_id = {r["id"]: r for r in old_rows}
@@ -280,7 +321,13 @@ def _parse_items(items, old_rows: list[dict]) -> list[dict]:
             "env": _clean_env(item.get("env"), previous),
             "mcp": None,
             "mcp_state": None,
+            "audience": _KEEP,
         }
+        if ctx is not None and "audience" in item:
+            try:
+                res["audience"] = audience.clean(ctx.db, item.get("audience"))
+            except audience.AudienceError as exc:
+                raise ApiError(400, f"{name}: {exc}")
         if kind == "mcp":
             old_cfg = serialize.loads(old.get("mcp"), {}) if old and old.get("kind") == "mcp" else {}
             try:
@@ -337,7 +384,7 @@ def _prune_mcp_grants(ctx, before: dict[int, dict[str, int]]) -> None:
 
 
 def _store(ctx, bot_id: int, old_rows: list[dict], new: list[dict]) -> None:
-    affected = [bot_id] if bot_id else [b["id"] for b in ctx.db.q("SELECT id FROM bots ORDER BY id")]
+    affected = [bot_id] if bot_id else [b["id"] for b in ctx.db.q("SELECT id FROM bots ORDER BY position, id")]
     grants_before = _slug_owners(ctx, affected)
     with ctx.db.tx():
         # The connection state may have been written since the caller read ``old_rows`` (a
@@ -350,14 +397,22 @@ def _store(ctx, bot_id: int, old_rows: list[dict], new: list[dict]) -> None:
                 same = mcp_mod.fingerprint(serialize.loads(now.get("mcp"), {})) == mcp_mod.fingerprint(res["mcp"])
                 res["mcp_state"] = now.get("mcp_state") if same else None
         ctx.db.x("DELETE FROM resources WHERE bot_id=?", (bot_id,))
+        if not bot_id:
+            # A removed shared resource takes its audience with it (its id may be reused).
+            kept_ids = {res["id"] for res in new if res["id"] is not None}
+            for row in old_rows:
+                if row["id"] not in kept_ids:
+                    audience.forget(ctx.db, audience.RESOURCE, row["id"])
         for res in new:
-            ctx.db.x(
+            rid = ctx.db.x(
                 "INSERT INTO resources(id, bot_id, name, kind, location, notes, env, mcp, mcp_state) "
                 "VALUES(?,?,?,?,?,?,?,?,?)",
                 (res["id"], bot_id, res["name"], res["kind"], res["location"], res["notes"],
                  serialize.dumps(res["env"]), serialize.dumps(res["mcp"]) if res["mcp"] is not None else None,
                  res["mcp_state"]),
             )
+            if not bot_id and res.get("audience", _KEEP) is not _KEEP:
+                audience.put(ctx.db, audience.RESOURCE, rid, res["audience"])
     manager = getattr(ctx, "mcp", None)
     if manager is not None:
         # Sessions (and stdio processes) of servers that were removed, switched off or are now
@@ -370,6 +425,8 @@ def _store(ctx, bot_id: int, old_rows: list[dict], new: list[dict]) -> None:
             if (res is None or res["mcp"].get("enabled") is False
                     or mcp_mod.fingerprint(res["mcp"]) != mcp_mod.fingerprint(serialize.loads(row.get("mcp"), {}))):
                 manager.forget_resource(row["id"])
+        if not bot_id:
+            manager.revoke_unshared()
     _prune_mcp_grants(ctx, grants_before)
     ctx.events.publish("resources.updated", {"bot_id": bot_id or None})
 
@@ -378,6 +435,8 @@ def _audit_list(new: list[dict]) -> list[dict]:
     out = []
     for res in new:
         entry = {"name": res["name"], "kind": res["kind"], "env_keys": list(res["env"])}
+        if res.get("audience", _KEEP) is not _KEEP:
+            entry["audience"] = res["audience"]
         if res["mcp"] is not None:
             entry["mcp"] = _mcp_audit(res["mcp"])
         out.append(entry)
@@ -396,7 +455,7 @@ async def put_resources(request: web.Request) -> web.Response:
     data = await read_json(request)
     old_rows = _resource_rows(ctx, bot["id"])
     new = _parse_items(data.get("resources"), old_rows)
-    shared_rows = _resource_rows(ctx, 0)
+    shared_rows = shared_rows_for(ctx, bot["id"])
     if _stdio_count(new) + _stdio_count(shared_rows) > MAX_STDIO_SERVERS:
         raise ApiError(400, f"A program can run at most {MAX_STDIO_SERVERS} command (stdio) MCP servers, shared "
                             "ones included; switch one off first")
@@ -418,29 +477,37 @@ async def get_shared_resources(request: web.Request) -> web.Response:
     return json_response(_resources_reply(get_ctx(request), 0))
 
 
-async def put_shared_resources(request: web.Request) -> web.Response:
-    """Replace the shared resources. Their variables go into every bot's env file (a bot's own
-    resource wins on a name clash); a bot whose file could not be written is reported in
-    ``warnings`` and tried again with the next resource change."""
-    ctx = get_ctx(request)
-    data = await read_json(request)
-    old_rows = _resource_rows(ctx, 0)
-    new = _parse_items(data.get("resources"), old_rows)
-    bots = ctx.db.q("SELECT id, slug, name FROM bots ORDER BY id")
-    stdio = _stdio_count(new)
+def _audience_of(ctx, res: dict, old_rules: dict) -> list[int] | None:
+    """The audience an item of a shared PUT ends up with (``_KEEP``: the stored one; a new
+    resource without one: every program)."""
+    if res.get("audience", _KEEP) is not _KEEP:
+        return res["audience"]
+    if res["id"] is None:
+        return None
+    ids = old_rules.get(str(res["id"]))
+    return None if ids is None else sorted(ids)
+
+
+def _check_stdio_limit(ctx, bots: list[dict], items: list[dict], audiences: list) -> None:
+    """Every program may run at most MAX_STDIO_SERVERS command servers: its own plus the shared
+    ones shared with it. ``audiences[i]`` is the audience of ``items[i]``."""
     for bot in bots:
-        if stdio + _stdio_count(_resource_rows(ctx, bot["id"])) > MAX_STDIO_SERVERS:
+        mine = [item for item, ids in zip(items, audiences) if ids is None or bot["id"] in ids]
+        if _stdio_count(mine) + _stdio_count(_resource_rows(ctx, bot["id"])) > MAX_STDIO_SERVERS:
             raise ApiError(400, f"A program can run at most {MAX_STDIO_SERVERS} command (stdio) MCP servers, "
                                 f"shared ones included; {bot['name']} would exceed that")
-    old_shared_env = _env_of(old_rows)
-    _store(ctx, 0, old_rows, new)
-    ctx.audit.log("user", "resources.shared_update", {"resources": _audit_list(new)})
+
+
+async def _push_env(ctx, bots: list[dict], before: dict[int, str]) -> list[str]:
+    """Write the env file of every bot whose text changed from ``before`` (or that is marked
+    dirty). Returns warnings for the bots whose file could not be written."""
     warnings: list[str] = []
     dirty = _env_dirty(ctx)
     for bot in bots:
-        own = _env_of(_resource_rows(ctx, bot["id"]))
-        text = env_file_text([*new, *own])
-        if text == env_file_text([*old_shared_env, *own]) and bot["id"] not in dirty:
+        if ctx.db.one("SELECT id FROM bots WHERE id=?", (bot["id"],)) is None:
+            continue                    # deleted meanwhile
+        text = bot_env_text(ctx, bot["id"])
+        if text == before.get(bot["id"]) and bot["id"] not in dirty:
             continue
         try:
             await ctx.gridctl.run("bot-env", bot["slug"], stdin=text)
@@ -449,6 +516,66 @@ async def put_shared_resources(request: web.Request) -> web.Response:
             dirty.add(bot["id"])
             warnings.append(f"Could not update the environment of {bot['name']}: {exc}")
             ctx.audit.log("system", "resources.env_failed", {"slug": bot["slug"], "error": str(exc)})
+    return warnings
+
+
+async def put_shared_resources(request: web.Request) -> web.Response:
+    """Replace the shared resources. Their variables go into the env file of every bot they are
+    shared with (a bot's own resource wins on a name clash); a bot whose file could not be
+    written is reported in ``warnings`` and tried again with the next resource change."""
+    ctx = get_ctx(request)
+    data = await read_json(request)
+    old_rows = _resource_rows(ctx, 0)
+    new = _parse_items(data.get("resources"), old_rows, ctx)
+    bots = ctx.db.q("SELECT id, slug, name FROM bots ORDER BY position, id")
+    old_rules = audience.restricted(ctx.db, audience.RESOURCE)
+    _check_stdio_limit(ctx, bots, new, [_audience_of(ctx, res, old_rules) for res in new])
+    before = {bot["id"]: bot_env_text(ctx, bot["id"]) for bot in bots}
+    _store(ctx, 0, old_rows, new)
+    ctx.audit.log("user", "resources.shared_update", {"resources": _audit_list(new)})
+    warnings = await _push_env(ctx, bots, before)
+    return json_response(_resources_reply(ctx, 0, **({"warnings": warnings} if warnings else {})))
+
+
+async def put_shared_audience(request: web.Request) -> web.Response:
+    """``PUT /api/resources/shared/{rid}/audience {"audience": null | [program ids]}``: who one
+    shared resource is shared with. Applied at once everywhere: env files are rewritten, the
+    MCP sessions of programs that lost it end, their ALWAYS ALLOW grants for it are dropped."""
+    ctx = get_ctx(request)
+    rid = path_int(request, "rid")
+    data = await read_json(request)
+    # Looked up after the body is read, and nothing below awaits until the audience is stored:
+    # a shared PUT running during the body read may have deleted this resource, and a new one
+    # may have been given its id; the rule must apply to the resource that exists now.
+    row = ctx.db.one("SELECT * FROM resources WHERE id=? AND bot_id=0", (rid,))
+    if row is None:
+        raise ApiError(404, "No such shared resource")
+    if "audience" not in data:
+        raise ApiError(400, "audience is required: null (every program) or a list of program ids")
+    try:
+        ids = audience.clean(ctx.db, data.get("audience"))
+    except audience.AudienceError as exc:
+        raise ApiError(400, str(exc))
+    bots = ctx.db.q("SELECT id, slug, name FROM bots ORDER BY position, id")
+    others = [r for r in _resource_rows(ctx, 0) if r["id"] != rid]
+    old_rules = audience.restricted(ctx.db, audience.RESOURCE)
+    _check_stdio_limit(ctx, bots, [row, *others],
+                       [ids, *(None if str(r["id"]) not in old_rules else old_rules[str(r["id"])] for r in others)])
+    previous = audience.get(ctx.db, audience.RESOURCE, rid)
+    before = {bot["id"]: bot_env_text(ctx, bot["id"]) for bot in bots}
+    grants_before = _slug_owners(ctx, [bot["id"] for bot in bots])
+    with ctx.db.tx():
+        audience.put(ctx.db, audience.RESOURCE, rid, ids)
+    manager = getattr(ctx, "mcp", None)
+    if manager is not None:
+        was = {bot["id"] for bot in bots} if previous is None else set(previous)
+        now = {bot["id"] for bot in bots} if ids is None else set(ids)
+        manager.revoke_unshared(rid, was - now)
+    _prune_mcp_grants(ctx, grants_before)
+    ctx.events.publish("resources.updated", {"bot_id": None})    # also reloads every program's tab
+    ctx.audit.log("user", "resources.shared_audience", {"id": rid, "name": row.get("name"),
+                                                        "from": previous, "to": ids})
+    warnings = await _push_env(ctx, bots, before)
     return json_response(_resources_reply(ctx, 0, **({"warnings": warnings} if warnings else {})))
 
 
@@ -484,6 +611,8 @@ async def test_bot_mcp(request: web.Request) -> web.Response:
     ctx = get_ctx(request)
     bot = require_bot(request)
     row = ctx.db.one("SELECT * FROM resources WHERE id=? AND bot_id IN (?, 0)", (path_int(request, "rid"), bot["id"]))
+    if row is not None and not row.get("bot_id") and not audience.allows(ctx.db, audience.RESOURCE, row["id"], bot["id"]):
+        row = None                      # a shared resource not shared with this program: none of its business
     return await _mcp_test(ctx, row, bot)
 
 
@@ -498,6 +627,10 @@ async def test_shared_mcp(request: web.Request) -> web.Response:
         bot = ctx.db.one("SELECT * FROM bots WHERE id=?", (int(raw),))
         if bot is None:
             raise ApiError(404, "No such program")
+        if row is not None and not audience.allows(ctx.db, audience.RESOURCE, row["id"], bot["id"]):
+            # Testing as a program connects as that program (a command server runs as its
+            # user, with the server's secrets): only for programs the resource is shared with.
+            raise ApiError(403, f"This shared resource is not shared with {bot['name']}")
     return await _mcp_test(ctx, row, bot)
 
 
@@ -640,6 +773,7 @@ def setup_routes(app: web.Application) -> None:
     r.add_get("/api/resources/shared", get_shared_resources)
     r.add_put("/api/resources/shared", put_shared_resources)
     r.add_post(r"/api/resources/shared/{rid:\d+}/mcp/test", test_shared_mcp)
+    r.add_put(r"/api/resources/shared/{rid:\d+}/audience", put_shared_audience)
     r.add_get(r"/api/bots/{id:\d+}/routines", list_routines)
     r.add_post(r"/api/bots/{id:\d+}/routines", create_routine)
     r.add_put(r"/api/routines/{id:\d+}", update_routine)

@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import re
 import time
 import unicodedata
 
-from . import serialize
+from cybertron_common import images as imagelib
+
+from . import audience, serialize
 from .api_util import ApiError, as_bool, as_int, as_str, runtime_call
 from .botd_client import BotdError, image_mime
 from .gridctl import GridctlError
@@ -39,6 +42,14 @@ ALERT_NO_SANDBOX = ("The browser on this desktop is running WITHOUT its sandbox 
 ALERT_FIREWALL = ("This program's firewall rules are not active on the VM: its network isolation is not "
                   "enforced right now. gridctl reloads them within a minute; if this stays, check "
                   "'systemctl status cybertron-firewall' on the VM.")
+# The order of the program list everywhere (sidebar, Grid View, every bot list of the API).
+# ``position`` is set by ``reorder`` (PUT /api/bots/order); ``id`` breaks ties.
+ORDER_BY = "ORDER BY position, id"
+# Program picture (replaces the initials in the UI; the model never sees it). The browser sends
+# a 128x128 square; the server takes any PNG/JPEG/WebP within these limits, judged by content.
+AVATAR_MAX_BYTES = 200 * 1024
+AVATAR_MAX_SIDE = 512
+AVATAR_TYPES = ("image/png", "image/jpeg", "image/webp")
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _SLUG_MAX = 24
 
@@ -76,6 +87,28 @@ def slugify(name: str) -> str:
     if not slug[0].isalpha():
         slug = "p" + slug
     return slug[:_SLUG_MAX].rstrip("-")
+
+
+def check_avatar(data: bytes) -> imagelib.ImageInfo:
+    """``data`` as a program picture, or ApiError 413 (too large) / 400 (anything else)."""
+    if len(data) > AVATAR_MAX_BYTES:
+        raise ApiError(413, "The picture is %s; the limit is %s"
+                       % (imagelib.human_size(len(data)), imagelib.human_size(AVATAR_MAX_BYTES)))
+    if imagelib.sniff(data) not in AVATAR_TYPES:
+        raise ApiError(400, "The picture must be a PNG, JPEG or WebP image (judged by its content)")
+    try:
+        info = imagelib.inspect(data, AVATAR_MAX_BYTES)
+    except imagelib.ImageError as exc:
+        raise ApiError(400, "The picture cannot be used: %s" % exc)
+    if info.width > AVATAR_MAX_SIDE or info.height > AVATAR_MAX_SIDE:
+        raise ApiError(400, "The picture is %dx%d pixels; at most %dx%d is accepted"
+                       % (info.width, info.height, AVATAR_MAX_SIDE, AVATAR_MAX_SIDE))
+    return info
+
+
+def avatar_version(data: bytes) -> str:
+    """Version of a stored picture: made from its bytes, also its ETag (without the quotes)."""
+    return hashlib.sha256(data).hexdigest()[:32]
 
 
 class BotService:
@@ -172,7 +205,7 @@ class BotService:
         return self._serialize(row) if row else None
 
     def list(self) -> list[BotDict]:
-        return [self._serialize(r) for r in self.ctx.db.q("SELECT * FROM bots ORDER BY id")]
+        return [self._serialize(r) for r in self.ctx.db.q(f"SELECT * FROM bots {ORDER_BY}")]
 
     def publish(self, bot_id: int) -> _Done:
         """Emit bot.updated for the bot (no-op if it no longer exists)."""
@@ -189,7 +222,7 @@ class BotService:
         return self._serialize(row)
 
     async def list_fresh(self) -> list[BotDict]:
-        rows = self.ctx.db.q("SELECT * FROM bots ORDER BY id")
+        rows = self.ctx.db.q(f"SELECT * FROM bots {ORDER_BY}")
         if rows:
             await asyncio.gather(*(self.refresh(r["slug"]) for r in rows), return_exceptions=True)
         return [self._serialize(r) for r in rows]
@@ -431,7 +464,8 @@ class BotService:
             bot_id = ctx.db.x(
                 "INSERT INTO bots(slug, name, role, color, provider_id, model, approval_mode, allowed_tools, "
                 "allow_sudo, allow_internet, max_steps, display, paused, created_at, last_activity_at, "
-                "brain_review) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "brain_review, position) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position), 0) + 1 FROM bots))",
                 (slug, name, role, color, provider_id, model, mode, "[]", 0, 1, max_steps, display, 0, now, now,
                  review),
             )
@@ -552,6 +586,68 @@ class BotService:
         self.publish(bot_id)
         return self.get(bot_id)
 
+    def reorder(self, order) -> list[BotDict]:
+        """Store a new order of the program list. ``order`` must name every bot exactly once
+        (400 when it is not a list of ids, 409 when it is not the current set: a program was
+        added or removed meanwhile). Positions become 1..n in one transaction; every client
+        learns the order from ``bots.reordered``. Returns the bots in the new order."""
+        if (not isinstance(order, list) or len(order) > MAX_BOTS * 4
+                or any(isinstance(i, bool) or not isinstance(i, int) for i in order)):
+            raise ApiError(400, "order must be a list of program ids")
+        if len(set(order)) != len(order):
+            raise ApiError(400, "order names a program more than once")
+        db = self.ctx.db
+        with db.tx():
+            rows = db.q(f"SELECT id, slug, position FROM bots {ORDER_BY}")
+            if {r["id"] for r in rows} != set(order):
+                raise ApiError(409, "The list of programs has changed meanwhile; reload and try again")
+            before = [r["id"] for r in rows]
+            positions = {r["id"]: r["position"] for r in rows}
+            changed = before != order or any(positions[i] != n for n, i in enumerate(order, start=1))
+            if changed:
+                for n, bot_id in enumerate(order, start=1):
+                    if positions[bot_id] != n:
+                        db.x("UPDATE bots SET position=? WHERE id=?", (n, bot_id))
+        if before != order:
+            slugs = {r["id"]: r["slug"] for r in rows}
+            self.ctx.audit.log("user", "bot.reorder", {"order": [slugs[i] for i in order]})
+        if changed:
+            self.ctx.events.publish("bots.reordered", {"order": list(order)})
+        return self.list()
+
+    # -- picture (SPEC Deviations "Program picture") ------------------------------------------------
+    def set_avatar(self, bot_id: int, data: bytes) -> BotDict:
+        """Store ``data`` as the program's picture after checking it by content (PNG, JPEG or
+        WebP, at most AVATAR_MAX_BYTES and AVATAR_MAX_SIDE px a side). Raises ApiError 400/413."""
+        info = check_avatar(data)
+        version = avatar_version(data)
+        db = self.ctx.db
+        with db.tx():
+            row = self.row(bot_id)
+            if row is None:
+                raise ApiError(404, "No such program")
+            db.x("INSERT OR REPLACE INTO bot_avatars(bot_id, mime, data, version, updated_at) VALUES(?,?,?,?,?)",
+                 (bot_id, info.mime, bytes(data), version, serialize.now_iso()))
+            db.x("UPDATE bots SET avatar_version=? WHERE id=?", (version, bot_id))
+        self.ctx.audit.log("user", "bot.avatar", {"slug": row["slug"], "mime": info.mime, "size": info.size,
+                                                  "width": info.width, "height": info.height})
+        self.publish(bot_id)
+        return self.get(bot_id)
+
+    def remove_avatar(self, bot_id: int) -> BotDict:
+        """Drop the program's picture (the UI shows the initials again). Removing none is a no-op."""
+        db = self.ctx.db
+        with db.tx():
+            row = self.row(bot_id)
+            if row is None:
+                raise ApiError(404, "No such program")
+            gone = db.x("DELETE FROM bot_avatars WHERE bot_id=?", (bot_id,))
+            db.x("UPDATE bots SET avatar_version=NULL WHERE id=? AND avatar_version IS NOT NULL", (bot_id,))
+        if gone or row.get("avatar_version"):
+            self.ctx.audit.log("user", "bot.avatar_remove", {"slug": row["slug"]})
+            self.publish(bot_id)
+        return self.get(bot_id)
+
     async def set_paused(self, bot_id: int, paused: bool) -> None:
         ctx = self.ctx
         row = self.row(bot_id)
@@ -600,9 +696,13 @@ class BotService:
         if watcher is not None:
             watcher.cancel()
         with ctx.db.tx():
-            for table in ("message_images", "messages", "history", "runs", "approvals", "resources", "routines"):
+            for table in ("message_images", "messages", "history", "runs", "approvals", "resources", "routines",
+                          "bot_avatars"):
                 ctx.db.x(f"DELETE FROM {table} WHERE bot_id=?", (bot_id,))
             ctx.db.x("DELETE FROM bots WHERE id=?", (bot_id,))
+            # Out of every "Shared with" list in the same transaction: the id may be given to
+            # the next program created, which must not inherit this one's shared items.
+            audience.remove_bot(ctx.db, bot_id)
         if review is not None:
             review.forget(bot_id)       # anything registered during the awaits above
             review.unforget(bot_id)     # the row is gone; the id may be reused by a new bot

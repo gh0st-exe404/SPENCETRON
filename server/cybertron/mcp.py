@@ -34,12 +34,12 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterable
 from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
-from . import __version__, serialize
+from . import __version__, audience, serialize
 from .botd_client import BotdError
 
 log = logging.getLogger("cybertron.mcp")
@@ -955,11 +955,19 @@ class McpManager:
         return self.ctx.db.one("SELECT * FROM resources WHERE id=? AND kind='mcp'", (resource_id,))
 
     def rows_for_bot(self, bot_id: int | None) -> list[dict]:
-        """MCP resources that apply to a bot: its own first, then the shared ones."""
+        """MCP resources that apply to a bot: its own first, then the shared ones shared with it
+        (audience.py). None/0: every shared one (the settings view, not a program)."""
         if not bot_id:
             return self.ctx.db.q("SELECT * FROM resources WHERE kind='mcp' AND bot_id=0 ORDER BY id")
-        return self.ctx.db.q("SELECT * FROM resources WHERE kind='mcp' AND bot_id IN (?, 0) "
-                             "ORDER BY (bot_id=0), id", (bot_id,))
+        return audience.filter_resources(self.ctx.db, self.ctx.db.q(
+            "SELECT * FROM resources WHERE kind='mcp' AND bot_id IN (?, 0) ORDER BY (bot_id=0), id", (bot_id,)), bot_id)
+
+    def allowed(self, row: dict, bot_id: int) -> bool:
+        """May ``bot_id`` use this resource row right now: its own, or shared with it."""
+        owner = int(row.get("bot_id") or 0)
+        if owner:
+            return owner == int(bot_id)
+        return audience.allows(self.ctx.db, audience.RESOURCE, row["id"], bot_id)
 
     def _publish(self, row: dict) -> None:
         try:
@@ -1243,7 +1251,9 @@ class McpManager:
         """Run one tool call. Returns ``{"ok": bool, "text": str}``; raises only CancelledError."""
         row = self._row(ref.resource_id)
         label = _one_line(ref.resource_name, 60) or "MCP server"
-        if row is None or (row.get("bot_id") or 0) not in (0, bot["id"]):
+        # Checked on every call, not only when the run's tool list was built: a program taken
+        # out of a shared server's audience mid-run loses it with its next call.
+        if row is None or not self.allowed(row, int(bot["id"])):
             return {"ok": False, "text": 'MCP server "%s" is no longer configured for this program.' % label}
         cfg = load_config(row)
         if cfg.get("enabled") is False:
@@ -1334,7 +1344,10 @@ class McpManager:
 
     def _has_stdio(self, bot_id: int) -> bool:
         try:
-            return any(load_config(row).get("transport") == "stdio" for row in self.rows_for_bot(bot_id))
+            # Every shared one, not only those shared with the bot now: a process started before
+            # an audience change (or a restart) must be stopped too.
+            rows = self.ctx.db.q("SELECT * FROM resources WHERE kind='mcp' AND bot_id IN (?, 0)", (bot_id,))
+            return any(load_config(row).get("transport") == "stdio" for row in rows)
         except Exception:
             return False
 
@@ -1353,6 +1366,64 @@ class McpManager:
         bots |= {bot_id for bot_id in slugs if self._has_stdio(bot_id)}
         await asyncio.gather(*(self.stop_bot(bot_id, slugs.get(bot_id)) for bot_id in bots if bot_id),
                              return_exceptions=True)
+
+    # Delays (seconds) of the attempts to stop a command server a program lost (revoke_unshared).
+    REVOKE_STOP_DELAYS: tuple[float, ...] = (0, 5, 30, 120)
+
+    def revoke_unshared(self, resource_id: int | None = None, lost: Iterable[int] = ()) -> None:
+        """After an audience change: end the sessions (and command server processes) and pending
+        discoveries a program holds for shared servers no longer shared with it.
+
+        ``resource_id`` + ``lost`` (the bots that just lost that shared resource): when it is a
+        command server, its process (botd id ``r<rid>``) is also stopped directly under each of
+        those bots, whether or not this process holds a session for it. A server started before
+        an unclean restart of the control server is unknown to ``_sessions`` but still runs as
+        the bot's user with the shared server's env; and a session close swallows a failed stop.
+        Each stop is retried (REVOKE_STOP_DELAYS); a stop that never succeeds is audited
+        ``mcp.revoke_failed``."""
+        rows = {r["id"]: r for r in self.ctx.db.q("SELECT * FROM resources WHERE kind='mcp' AND bot_id=0")}
+        rules = audience.restricted(self.ctx.db, audience.RESOURCE)
+
+        def gone(key: tuple[int, int]) -> bool:
+            bot_id, rid = key
+            return bool(bot_id) and rid in rows and not audience.visible(rules, rid, bot_id)
+
+        for key in [k for k in self._sessions if gone(k)]:
+            self._drop_session(key, self._sessions[key])
+        for key, task in list(self._discovering.items()):
+            if gone(key):
+                task.cancel()
+        row = rows.get(resource_id) if resource_id is not None else None
+        if row is None or load_config(row).get("transport") != "stdio":
+            return
+        for bot_id in sorted({int(b) for b in lost if b}):
+            if not gone((bot_id, int(resource_id))):
+                continue
+            bot = self.ctx.db.one("SELECT slug FROM bots WHERE id=?", (bot_id,))
+            if bot is not None:
+                self._spawn(self._stop_revoked(bot["slug"], "r%d" % int(resource_id), int(resource_id), bot_id))
+
+    async def _stop_revoked(self, slug: str, sid: str, resource_id: int, bot_id: int) -> bool:
+        error = ""
+        for delay in self.REVOKE_STOP_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            if self._closing:
+                return False
+            if audience.allows(self.ctx.db, audience.RESOURCE, resource_id, bot_id):
+                return True             # shared with it again meanwhile: leave it alone
+            try:
+                await asyncio.wait_for(self.ctx.botd.mcp_stop(slug, sid), 10)
+                return True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:    # BotdError, timeout: try again
+                error = _one_line(str(exc) or type(exc).__name__, 300)
+        log.warning("could not stop MCP server %s of %s after it was unshared: %s", sid, slug, error)
+        with contextlib.suppress(Exception):
+            self.ctx.audit.log("system", "mcp.revoke_failed", {"slug": slug, "resource_id": resource_id,
+                                                                "error": error})
+        return False
 
     def forget_resource(self, resource_id: int) -> None:
         """The resource was removed or reconfigured: end its sessions (all bots)."""
