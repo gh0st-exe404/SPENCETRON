@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from aiohttp import web
 
-from . import access, api_bots, api_brain, api_core, api_providers, api_resources, auth, hostcheck, vnc
+from . import access, api_bots, api_brain, api_core, api_providers, api_resources, auth, hostcheck, hostinfo, vnc
 from .api_util import ApiError, error_response
 from .audit import Audit
 from .botd_client import BotdClient
@@ -103,6 +103,7 @@ class Ctx:
     access: access.AccessPolicy
     web_dir: Path
     novnc_dir: Path
+    hostinfo: hostinfo.HostInfo      # GET /api/host (hostinfo.py)
 
     def __init__(self) -> None:
         self.runtime = None
@@ -334,6 +335,7 @@ def create_app(
     ctx.bots = BotService(ctx)
     ctx.review = BrainReviewer(ctx)
     ctx.mcp = McpManager(ctx)
+    ctx.hostinfo = hostinfo.HostInfo(ctx.data_dir)
 
     def _peer_mismatch(info: dict) -> None:
         # Somebody other than the bot's own user listens on its socket: a compromise signal.

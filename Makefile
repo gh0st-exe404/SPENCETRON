@@ -22,7 +22,7 @@ AUTH ?= none
 FAKE_PASSWORD ?= cybertron-dev
 
 PY_DIRS := common server botd scripts tests
-SH_DIRS := vm scripts windows
+SH_DIRS := vm scripts windows mac
 
 .PHONY: test lint run-fake smoke-fake clean
 

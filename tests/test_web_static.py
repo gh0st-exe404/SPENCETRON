@@ -282,7 +282,7 @@ API_ROUTES = [
     r"/api/bots/{}/resources/{}/mcp/test", r"/api/resources/shared/{}/mcp/test(\?bot={})?",
     r"/api/resources/shared/{}/audience", r"/api/brain/shared/{}/audience",
     r"/api/bots/{}/routines", r"/api/routines/{}", r"/api/routines/{}/run",
-    r"/api/bots/{}/files", r"/api/bots/{}/file",
+    r"/api/bots/{}/files", r"/api/bots/{}/file", r"/api/host",
 ]
 API_ROUTE_RES = [re.compile("^" + r.replace("{}", r"\{\}") + "$") for r in API_ROUTES]
 
@@ -327,7 +327,7 @@ class ApiContractTests(unittest.TestCase):
                        "/api/logout", "/api/auth", "/api/ticket", "/api/resources/shared",
                        "/api/bots/{}/resources/{}/mcp/test", "/api/resources/shared/{}/mcp/test",
                        "/api/resources/shared/{}/mcp/test?bot={}", "/api/resources/shared/{}/audience",
-                       "/api/brain/shared/{}/audience"):
+                       "/api/brain/shared/{}/audience", "/api/host"):
             self.assertIn(needed, used, f"the UI never calls {needed}")
 
     def test_request_bodies_use_contract_field_names(self):

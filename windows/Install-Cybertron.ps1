@@ -159,7 +159,8 @@ $DedicatedMarker = '/etc/.cybertron-dedicated'
 $KeepDrivesOption = '--wsl-keep-windows-drives'
 # -AllowFrom: IPs / CIDRs only (it becomes part of a remote command line), or "auto".
 $AllowFromPattern = '^[0-9A-Fa-f:./,]+$'
-$TarExcludes = @('.git', '.venv', 'node_modules', '__pycache__', '.pytest_cache', '*.pyc')
+# Secret and data files (.env, databases, logs) never leave this PC: programs could read them in the VM.
+$TarExcludes = @('.git', '.venv', 'node_modules', '__pycache__', '.pytest_cache', '*.pyc', '.env', '.env.*', '*.db', '*.db-wal', '*.db-shm', '*.log')
 
 function Write-Step([string]$Text) {
     Write-Host ''

@@ -17,8 +17,9 @@
 #       forward on the host would hand the connection back with the host's
 #       address, which CYBERTRON_ALLOW_FROM lets in). A forward that listens on
 #       a DIFFERENT port number cannot be recognised here: see README.
-#   (e) no bot can connect to TCP 11434 anywhere: Ollama on the Windows host
-#       (windows/Setup-LocalLLM.ps1) has no login and is reachable from WSL
+#   (e) no bot can connect to TCP 11434 anywhere: Ollama on the host has no
+#       login (windows/Setup-LocalLLM.ps1: reachable from WSL; macOS
+#       `cybertron local-llm`: forwarded to the VM's own 127.0.0.1:11434)
 #   (+) no TCP VNC/X11 for bots or from outside, whatever Xtigervnc does
 #   (d) the UI has no login: its port only answers this machine (loopback) and
 #       the sources in CYBERTRON_ALLOW_FROM; everything else is dropped. The

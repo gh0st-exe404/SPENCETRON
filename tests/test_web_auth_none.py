@@ -198,10 +198,10 @@ class NoLoginStaticTests(unittest.TestCase):
         settings = strip_js_comments(read("js/views/settings.js"))
         tab = settings[settings.index("function accountTab(container) {"):settings.index("const TABS = [")]
         guard = tab.index("if (state.auth === 'none') {")
-        early_return = tab.index("return { destroy() {} };", guard)
+        early_return = tab.index("return { destroy };", guard)      # destroy stops the Grid resources poll
         for needle in ("'Change password'", "'/api/password'", "'/api/logout'", "'Log out'", "clearSessionKey()"):
             self.assertGreater(tab.index(needle), early_return, needle)      # all of it is after the early return
-        self.assertIn("aboutCard()", tab[guard:early_return])
+        self.assertIn("aboutCard(parts)", tab[guard:early_return])
         self.assertIn("return `Access: no login — reachable from ${from}`;", settings)
         self.assertIn("text: accessLine()", settings)
         self.assertIn("state.auth === 'none' ? 'About' : 'Account'", settings)

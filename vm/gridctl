@@ -555,9 +555,10 @@ def ui_public(ui: dict) -> dict:
 # --------------------------------------------------------------------------
 
 BOT_UI_MARK = "ui-port any"
-# Ollama on the Windows host (windows/Setup-LocalLLM.ps1) has no login and is
-# reachable from WSL: the control server talks to it, bots must not (they could
-# delete or pull models). Its default port, on every address.
+# Ollama on the host (windows/Setup-LocalLLM.ps1: reachable from WSL; macOS
+# `cybertron local-llm`: forwarded to this VM's 127.0.0.1) has no login: the
+# control server talks to it, bots must not (they could delete or pull models).
+# Its default port, on every address - the forwarded loopback listener included.
 LOCAL_LLM_PORT = 11434
 BOT_LLM_MARK = "local-llm"
 

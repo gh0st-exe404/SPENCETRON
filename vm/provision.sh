@@ -20,6 +20,9 @@
 #   --bind ADDR         bind address (kept on re-runs). Default: 127.0.0.1 under
 #                       WSL (Windows reaches it through localhost forwarding),
 #                       0.0.0.0 on any other VM.
+#                       Lima guest (macOS launcher, mac/cybertron): always
+#                       --bind 127.0.0.1; Lima forwards only that port to the
+#                       Mac's 127.0.0.1.
 #   --auth MODE         none (default) | password. none = the UI has no login and
 #                       opens straight into the grid; who can reach its port is
 #                       the access control (see --allow-from). password = the
@@ -1022,6 +1025,8 @@ if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
     tar -C "$SRC_DIR" \
         --exclude=./.git --exclude=./.venv --exclude=./.pytest_cache --exclude=./node_modules \
         --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
+        --exclude='.env' --exclude='.env.*' --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
+        --exclude='*.log' \
         -cf - . | tar -C "$staging" --no-same-owner -xf -
     [ -f "$staging/vm/gridctl" ] || die "copy to $staging is incomplete"
     old="${INSTALL_DIR}.old.$$"

@@ -1,4 +1,4 @@
-"""Grid-wide routes: state, kill switch, approvals, audit and the SSE stream (SPEC 4.3, 4.4)."""
+"""Grid-wide routes: state, host usage, kill switch, approvals, audit and the SSE stream (SPEC 4.3, 4.4)."""
 
 from __future__ import annotations
 
@@ -62,6 +62,17 @@ async def get_state(request: web.Request) -> web.Response:
         # How the UI is protected (non-secret; shown in Settings): "none" = no login.
         **ctx.access.public(),
     })
+
+
+def bots_running(ctx) -> int:
+    """Programs whose desktop is up, from the cached desktop state (no probe is awaited)."""
+    return sum(1 for r in ctx.db.q("SELECT slug FROM bots") if ctx.bots.desktop_cached(r["slug"]) == "running")
+
+
+async def get_host(request: web.Request) -> web.Response:
+    """Memory, CPU and disk use of the grid machine (Settings > About; hostinfo.py)."""
+    ctx = get_ctx(request)
+    return json_response(ctx.hostinfo.get(bots_running=bots_running(ctx)))
 
 
 async def post_kill(request: web.Request) -> web.Response:
@@ -141,6 +152,7 @@ async def get_events(request: web.Request) -> web.StreamResponse:
 def setup_routes(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/state", get_state)
+    r.add_get("/api/host", get_host)
     r.add_post("/api/kill", post_kill)
     r.add_get("/api/approvals", get_approvals)
     r.add_post(r"/api/approvals/{id:\d+}", post_approval)

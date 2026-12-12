@@ -2,8 +2,10 @@
 
 Self-hosted AI bots that each own a live Linux desktop.
 
-Cybertron runs entirely on your own machine. A Windows PC shows the interface; one Ubuntu 24.04
-virtual machine (WSL2, Hyper-V, VMware, VirtualBox or Parallels) holds everything else. Every bot
+Cybertron runs entirely on your own machine. A Mac or a Windows PC shows the interface; one
+Ubuntu 24.04 virtual machine holds everything else (on a Mac a private Lima VM that the launcher
+creates; on Windows WSL2, Hyper-V, VMware, VirtualBox or Parallels; or any Ubuntu 24.04 machine you
+already have). Every bot
 ("PROGRAM") is a separate Linux account with its own XFCE desktop, browser and terminal. You watch
 each desktop live, take control of it when a human is needed, chat with the bots, feed them
 markdown "brain" files, and point them at any OpenAI-compatible LLM endpoint or at the
@@ -75,11 +77,47 @@ Captured from a running grid (Ubuntu 24.04 VM, two programs, a local Ollama mode
   [Security model](#security-model-and-its-limits)).
 - **gridctl** is the only code that runs as root. The server reaches it through one sudoers rule.
 
+On a Mac the picture is the same with the Mac in the place of the Windows host: the VM is a
+private [Lima](https://lima-vm.io) VM, and the UI port is forwarded to the Mac's `127.0.0.1` and
+nowhere else (see [`mac/README.md`](mac/README.md)).
+
 Repository layout: `server/` control server, `botd/` tool daemon, `common/` shared constants and
 tool schemas, `web/` UI, `vm/` provisioning + root helper + systemd units, `windows/` installer and
-launcher, `scripts/` dev helpers, `tests/`. [`SPEC.md`](SPEC.md) is the interface contract.
+launcher, `mac/` macOS launcher, `scripts/` dev helpers, `tests/`. [`SPEC.md`](SPEC.md) is the interface contract.
 
-## Quick start on Windows (WSL2)
+## Install
+
+Pick the one for the computer you sit at. All three end with the same grid; the differences are
+only in how the Ubuntu VM is made and how the UI window is opened.
+
+### macOS (Apple silicon)
+
+Requirements: macOS 13 or newer (tested on macOS 26), an Apple silicon Mac, about 8 GB of free
+disk, 16 GB of memory or more for more than one or two programs at a time, and
+[Lima](https://lima-vm.io) 2.3 or newer (`brew install lima`; without it the installer downloads
+the pinned Lima release and checks its checksum - it never runs Homebrew for you). Intel Macs are
+best effort and untested.
+
+1. Put this folder anywhere, for example `~/Cybertron`.
+2. Open **Terminal** in that folder and run:
+
+   ```bash
+   bash mac/cybertron install
+   ```
+
+   Run it with `bash` exactly like this: it also works when the folder came from a zip that a
+   browser downloaded (macOS does not let you double-click such a script). It creates the grid VM
+   (`cybertron`, in its own Lima home under `~/.cybertron`; anything you run with Lima yourself is
+   not touched), copies this folder into it, provisions it (5-15 minutes the first time) and adds
+   **Cybertron.app** to `~/Applications`.
+3. The UI opens at `http://127.0.0.1:7717/`, straight into the grid. Afterwards, open the app, or
+   use `~/.cybertron/bin/cybertron start | stop | status | resources | local-llm | help`.
+
+Closing the window does not stop the programs; `cybertron stop` does. Everything about the Mac
+launcher - what it changes on the Mac, its security model, resizing the VM, a local model with
+Ollama, uninstalling - is in [`mac/README.md`](mac/README.md).
+
+### Windows (WSL2)
 
 Requirements: Windows 10 2004+ or Windows 11, virtualization enabled, about 6 GB of free disk,
 8 GB RAM or more (each running bot desktop with a browser uses roughly 0.5-1 GB).
@@ -101,7 +139,11 @@ Requirements: Windows 10 2004+ or Windows 11, virtualization enabled, about 6 GB
    who open the UI to a network: `--auth password`, see the security section.)
 
 Using a "real" VM instead (Hyper-V, VMware, VirtualBox, Parallels), or installing by hand:
-see [`windows/README.md`](windows/README.md). On any Ubuntu 24.04 machine the whole Linux side is:
+see [`windows/README.md`](windows/README.md).
+
+### Linux (any Ubuntu 24.04 machine or VM)
+
+On any Ubuntu 24.04 machine the whole Linux side is:
 
 ```bash
 sudo bash vm/provision.sh        # idempotent; prints the URL and who can reach it
@@ -109,7 +151,8 @@ sudo bash vm/provision.sh        # idempotent; prints the URL and who can reach 
 
 Run over ssh, it lets the machine you are connecting from open the UI (and nothing else); run at
 the VM's console, the VM's private subnets. `--allow-from <ip[,ip/cidr...]>` sets the list
-explicitly.
+explicitly. `--bind 127.0.0.1` keeps the UI on the machine itself (what WSL and the Mac launcher
+use). The options are listed at the top of `vm/provision.sh`.
 
 ## Connecting an LLM
 
@@ -159,7 +202,8 @@ Notes for the `anthropic` protocol:
 - Gateways that speak the Anthropic API (LiteLLM, a company proxy) work the same way: their URL
   as base URL, and custom headers if they want `Authorization: Bearer ...` instead of `x-api-key`.
 
-Reaching an LLM server that runs **on the Windows host** from inside the VM: `localhost` inside
+Reaching an LLM server that runs **on the Windows host** from inside the VM (for the Mac, see
+the next sections): `localhost` inside
 the VM is the VM itself. For Ollama on a WSL installation, the guide below does all of it. By
 hand (or for a VM): use the Windows machine's address as the VM sees it, make the LLM server
 listen beyond `127.0.0.1` (for Ollama: set `OLLAMA_HOST=0.0.0.0`) and allow **only the VM's
@@ -203,6 +247,29 @@ the hardware check to a tested provider:
 Undo everything the guide changed with `Setup-LocalLLM.ps1 -Remove` (Ollama and the downloaded
 models stay; it prints the commands to remove those). Details, the list of what is changed on
 the PC, and what is not automated for VM installations: [`windows/README.md`](windows/README.md#local-llm-ollama-on-this-pc).
+
+### A local model on your Mac (guided)
+
+```bash
+~/.cybertron/bin/cybertron local-llm --dry-run    # look and recommend only
+~/.cybertron/bin/cybertron local-llm              # do it, asking before each change
+```
+
+(`bash mac/cybertron install --local-llm` starts the same guide after the installation.) Apple
+silicon shares one memory between macOS, the grid VM and the model, so the guide works out what
+is left: the smaller of 70 % of the memory and the memory minus the grid VM's ceiling minus 6 GB
+for macOS (a 64 GB Mac with a 16 GB VM: about 42 GB). It recommends models for that budget from
+`mac/local-llm-models.json`, uses the [Ollama](https://ollama.com) you have (it never installs it:
+`brew install --cask ollama` or the download from ollama.com), downloads a model only after you
+say yes, makes the same `cybertron-<name>` alias with the context window as on Windows, and
+creates and tests the provider "Local (Ollama on this Mac)" through the grid (never twice).
+
+Ollama keeps listening on the Mac's `127.0.0.1` only; nothing about it is changed and nothing is
+opened to your network. The VM reaches exactly that one port through a forward on Lima's own ssh
+connection (VM `127.0.0.1:11434` to Mac `127.0.0.1:11434`), and the VM's firewall keeps the
+programs' accounts away from it. `cybertron start` re-makes the link and `cybertron status`
+reports it. `cybertron local-llm --remove` undoes it (Ollama and downloaded models stay). Details:
+[`mac/README.md`](mac/README.md#a-local-model-ollama-on-the-mac).
 
 Set the provider's **context size** honestly: Cybertron compacts old conversation turns when the
 history passes 75 % of it. Tick **vision** only for models that accept images; screenshots are
@@ -413,6 +480,8 @@ What Cybertron enforces:
   enforces instead is *who can connect to port 7717 at all*:
   - **WSL:** the server listens on `127.0.0.1` inside the distribution (`CYBERTRON_BIND`). Windows
     reaches it through WSL's localhost forwarding; no other machine can.
+  - **Mac (Lima):** the same: `127.0.0.1` inside the VM, and Lima forwards that one port to the
+    Mac's `127.0.0.1` - not to the network, not to IPv6.
   - **Any other VM:** the server listens on `0.0.0.0`, and everything except the VM itself and the
     addresses in `CYBERTRON_ALLOW_FROM` (`/etc/cybertron/cybertron.env`, comma separated IPs/CIDRs)
     is dropped - twice: by the firewall (`nft` table `inet cybertron`, chain `input`, rebuilt by
@@ -520,6 +589,28 @@ What it does **not** protect against - read this before giving a bot real creden
   with or without the password. To bind differently: `sudo bash /opt/cybertron/vm/provision.sh
   --skip-packages --bind <address>`.
 
+### On a Mac
+
+What the Mac launcher adds (details in [`mac/README.md`](mac/README.md#security-model)):
+
+- **The VM sees nothing of the Mac.** No shared folders of any kind, no ssh agent or keys, no
+  proxy settings, no Rosetta; the Mac user's full name is not copied into the VM. The VM cannot
+  reach services on the Mac's `127.0.0.1` (Lima's `hostLoopback` is off), with one exception that
+  you switch on yourself: after `cybertron local-llm`, Ollama's port. Programs are kept from that
+  port by the VM's firewall; a program with `allow sudo` is root in the VM and can reach Ollama
+  (and pull or delete models), not anything else on the Mac's loopback.
+- **Like any VM behind NAT**, the VM can reach your LAN, including services on the Mac that
+  listen on all addresses (file sharing, AirPlay receiver, an Ollama you set to `0.0.0.0`).
+- **Every local process and every user account on the Mac** can open `http://127.0.0.1:7717/`
+  and so has full control of the grid while there is no login. On a Mac with more than one user
+  account the installer says so; `bash mac/cybertron install --auth password` turns the login on.
+- **Port squatting.** The UI forward and the local-model link exist only while the server and the
+  link hold their ports inside the VM. If the server is down, a program could listen on its port
+  and be shown on the Mac as a fake UI; if the local-model link is down (Ollama not running, the
+  VM just started), a program could listen on `127.0.0.1:11434` inside the VM and receive what the
+  server sends to the local model. `cybertron start` refuses to link when anyone but the link
+  holds that port and `cybertron status` names who does; WSL has the same exposure for the UI.
+
 ## Upgrading from NeonGrid
 
 Cybertron is the new name of NeonGrid. An installed NeonGrid is upgraded in place: every bot
@@ -611,6 +702,12 @@ means restoring the backup.
 | Turn the password login on / off | `sudo bash /opt/cybertron/vm/provision.sh --skip-packages --auth password` / `--auth none` |
 | Lost admin password (password mode only) | stop the server, `sudo sqlite3 /var/lib/cybertron/grid.db "DELETE FROM settings WHERE key='admin_pw'"`, start it, set up again with the setup token |
 
+On a Mac (from Terminal, `~/.cybertron/bin/cybertron ...`): `status`, `stop`, `start`,
+`restart` (also hands the VM's memory back to macOS), `resources` (show or change CPUs, memory
+and disk), `logs --server -f`, `shell` (a shell inside the VM, where the commands in this table
+work), `upgrade` (from the updated Cybertron folder), `uninstall`. See
+[`mac/README.md`](mac/README.md#commands).
+
 On Windows: `Start-Cybertron.ps1 -Stop` shuts the WSL distribution down. `Install-Cybertron.ps1
 -AllowFrom auto` (ssh mode) lets this PC in again after its address changed.
 
@@ -681,14 +778,31 @@ In WSL the server listens on `127.0.0.1` and relies on WSL's localhost forwardin
 WSL shuts idle distributions down. The launcher keeps one hidden `wsl.exe` process alive for this;
 start Cybertron through the shortcut (or install with `-Autostart` to start it at sign-in).
 
+**Mac: the app or `cybertron start` says the port is in use.**
+Another program on the Mac listens on 7717; the message names it. Stop it, or move Cybertron:
+`bash mac/cybertron install --port 7727` (from the Cybertron folder; the VM and its programs stay).
+
+**Mac: the grid uses a lot of memory although the programs are idle.**
+The VM's memory setting is a ceiling: the VM takes memory as programs need it and only gives it
+back when it restarts. `~/.cybertron/bin/cybertron restart` hands it back; `cybertron resources`
+shows the numbers and changes the ceiling. Settings > About in the UI shows memory, CPU load and
+disk inside the VM.
+
+**Mac: the local model stops answering after the Mac slept, or Ollama was quit.**
+`~/.cybertron/bin/cybertron status` says whether the VM reaches Ollama; `cybertron start` starts
+Ollama if needed and makes the link again. `cybertron logs --server` shows the provider errors.
+
 **Something is stuck after an experiment.**
 Deleting a bot in the UI removes its Linux user, home, desktop and firewall rules. Removing
 Cybertron entirely under WSL: `powershell -ExecutionPolicy Bypass -File .\windows\Install-Cybertron.ps1
 -Uninstall` removes Cybertron from the distribution, the launcher and the shortcuts; add
 `-RemoveDistro` to delete the dedicated `Cybertron` distribution as well (a distribution the
 installer did not create is never unregistered). In a VM: `sudo bash /opt/cybertron/vm/provision.sh
---uninstall`.
+--uninstall`. On a Mac: `~/.cybertron/bin/cybertron uninstall` (`--keep-vm` keeps the programs
+for a later install).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Mac launcher uses [Lima](https://github.com/lima-vm/lima)
+(Apache-2.0), which is installed by you or downloaded from its official releases; it is not
+part of this repository.

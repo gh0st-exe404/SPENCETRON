@@ -165,6 +165,14 @@ class TestModelTable(unittest.TestCase):
         self.assertGreaterEqual(gpu[-1]["models"][0]["download_gb"], gpu[0]["models"][0]["download_gb"])
 
 
+class TestSharedInvariants(unittest.TestCase):
+    """The checks this table shares with mac/local-llm-models.json (tests/local_llm_table_checks.py)."""
+
+    def test_shared(self):
+        from local_llm_table_checks import check_common, load
+        check_common(self, load(TABLE), ram_tier_key="min_ram_gb")
+
+
 class TestSetupScriptStatic(unittest.TestCase):
     NAME = "Setup-LocalLLM.ps1"
 

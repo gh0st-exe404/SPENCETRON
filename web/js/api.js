@@ -185,6 +185,14 @@ export const api = {
   del: (path, options) => request('DELETE', path, options),
 };
 
+/**
+ * Memory, CPU load and disk of the grid machine (GET /api/host, SPEC 4.3). Never shows an error
+ * toast: callers poll it and show a dash when it fails.
+ */
+export function fetchHost(options = {}) {
+  return request('GET', '/api/host', { ...options, quiet401: true });
+}
+
 /** Build a path with query parameters; skips null/undefined values. */
 export function withQuery(path, params) {
   const query = new URLSearchParams();

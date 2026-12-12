@@ -314,6 +314,16 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
 GET  /api/auth | POST /api/setup | POST /api/login | POST /api/logout
 GET  /api/state                         → {"version","kill":bool,"bots":[Bot],"providers":[Provider],"pending_approvals":[Approval],"browser":"chrome|chromium","hostname"}
 POST /api/kill {"on":bool}              → kill switch: stops every run, refuses new ones while on
+GET  /api/host                          → {"platform":"lima|wsl|linux","cpus":int|null,"load":[1m,5m,15m]|null,
+                                           "memory":{"total_mb","available_mb","used_pct"},"swap":{"total_mb","used_mb"},
+                                           "disks":[{"label":"system|data","total_gb","free_gb","used_pct"}],
+                                           "bots_running":int,"pressure":{"memory":bool,"disk":bool,"cpu":bool}}
+                                        Usage of the grid machine (server/cybertron/hostinfo.py): /proc/meminfo,
+                                        os.cpu_count, os.getloadavg, os.statvfs of / (and of the data dir when it
+                                        is another device); no subprocess, cached 5 s; a missing source is null.
+                                        No paths or host names. pressure: memory < 15 % or < 768 MB available;
+                                        disk < 10 % or < 3 GB free; cpu 5-min load > 1.5 x cpus. Same auth and
+                                        Origin/Host checks as every /api route. Not part of /api/state.
 
 GET/POST /api/providers                 PUT/DELETE /api/providers/{id}
 POST /api/providers/{id}/test           → {"ok":bool,"detail":"reply text or error","latency_ms":int,"tools_ok":bool}
@@ -639,6 +649,25 @@ Bot terminology in the UI: bots are "PROGRAMS", the user is "USER", the VM is "T
   `sudo`) so a first installation lets exactly this PC reach the UI; `-AllowFrom auto|<list>`
   passes `--allow-from` and replaces the stored list.
 - PowerShell 5.1 compatible, no admin needed except for the WSL feature install.
+
+## 6a. macOS host (`mac/`)
+
+- `mac/cybertron` (bash 3.2, BSD tools, no Python on the Mac): `install`, `start`, `stop`,
+  `restart`, `status [--json]`, `open`, `upgrade`, `resources`, `local-llm`, `autostart`, `logs`,
+  `shell`, `uninstall`; see `mac/README.md`. One Lima VM `cybertron` (vz) in a private
+  `LIMA_HOME=$CYBERTRON_HOME/lima` (default `~/.cybertron`), defined by `mac/lima.yaml.in`: no
+  mounts, `hostLoopback: false`, one port forward (guest port = host port = the UI port, host IP
+  `127.0.0.1`), everything else ignored.
+- The code is tar-copied (root-owned, no macOS metadata) to `/opt/cybertron-src` and provisioned
+  with `vm/provision.sh --bind 127.0.0.1 --port <P>`, so the access model is the WSL one.
+- `local-llm`: Ollama stays on the Mac's `127.0.0.1:11434`; the guest gets
+  `127.0.0.1:11434` through `ssh -O forward -R 127.0.0.1:11434:127.0.0.1:11434` on Lima's control
+  master, re-applied by `start` and checked by `status` (the guest listener must be `sshd`). The
+  provider (`base_url http://127.0.0.1:11434/v1`, model `cybertron-<tag>` = an Ollama alias with
+  `num_ctx`) is created or updated by `mac/register-provider.py` run with the guest's `python3`;
+  bots are kept off the port by the existing nft rule `meta skuid <bot> tcp dport 11434 reject`.
+- Settings > About shows `GET /api/host` as "Grid resources" meters (`web/js/host-usage.js`),
+  polled every 10 s while the tab is open, with a hint per `platform` under pressure.
 
 ## 7. Dev/test helpers
 

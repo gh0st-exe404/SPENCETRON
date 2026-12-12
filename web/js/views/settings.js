@@ -3,7 +3,7 @@
 // account (change password, logout; with CYBERTRON_AUTH=none neither exists and the tab only says
 // how the grid is reached).
 
-import { api, listOf, unwrap, errorText, setSessionKey, clearSessionKey } from '../api.js';
+import { api, listOf, unwrap, errorText, setSessionKey, clearSessionKey, fetchHost } from '../api.js';
 import { add, h, button, icon, clear, replace, busy, fullTime, clockTime } from '../dom.js';
 import { state, scope, setProviders } from '../store.js';
 import { openModal, confirmDialog, toast, toastError } from '../modal.js';
@@ -12,6 +12,7 @@ import { field, parseJsonObject, segmented, nextId } from '../forms.js';
 import { PROTOCOLS, PRESET_GROUPS, NO_MODEL_HINT, modelOf, protocolOf, protocolTexts, checkProvider } from '../provider-presets.js';
 import { mountBrain } from './brain.js';
 import { mountSharedResources } from './resources.js';
+import { hostRows, pressureHint } from '../host-usage.js';
 
 const BLANK = { name: '', protocol: 'openai', base_url: '', model: '', has_key: false, headers: {}, verify_tls: true, vision: false, context_tokens: 64000, max_output_tokens: 8192, temperature: null, extra_body: {}, is_default: false };
 
@@ -421,7 +422,55 @@ export function accessLine() {
   return `Access: no login — reachable from ${from}`;
 }
 
-function aboutCard() {
+const HOST_POLL_MS = 10000;
+
+/** The "Grid resources" block: fetched on mount and every 10 s until destroy(). */
+function hostBlock() {
+  const rowsEl = h('div', { class: 'host-meters' }, h('p', { class: 'hint', text: 'Reading…' }));
+  const hintEl = h('p', { class: 'hint host-hint', hidden: true });
+  const running = h('p', { class: 'hint host-running' });
+  const el = h('section', { class: 'host-usage stack', 'aria-label': 'Grid resources' },
+    h('h3', { text: 'Grid resources' }), rowsEl, running, hintEl);
+  let timer = null;
+  let dead = false;
+
+  function meter(row) {
+    const pct = row.pct == null ? 0 : Math.max(0, Math.min(100, row.pct));
+    const fill = h('span', { class: 'meter-fill' });
+    fill.style.width = `${pct}%`;          // CSSOM, not a style attribute (CSP)
+    return h('span', { class: 'meter', role: 'meter', 'aria-label': row.label, 'aria-valuemin': '0',
+      'aria-valuemax': '100', 'aria-valuenow': String(pct) }, fill);
+  }
+
+  function render(host) {
+    replace(rowsEl, hostRows(host).map((row) => h('div', { class: ['host-row', row.hot ? 'is-hot' : ''] },
+      h('span', { class: 'host-label', text: row.label }),
+      meter(row),
+      h('span', { class: 'host-text', text: row.text }))));
+    const n = host && host.bots_running;
+    running.textContent = n == null ? '' : `${n} program desktop${n === 1 ? '' : 's'} running`;
+    const hint = pressureHint(host);
+    hintEl.textContent = hint;
+    hintEl.hidden = !hint;
+  }
+
+  async function load() {
+    try {
+      const host = await fetchHost();
+      if (!dead) render(host);
+    } catch {
+      if (!dead) render(null);
+    }
+    if (!dead) timer = setTimeout(load, HOST_POLL_MS);
+  }
+
+  load();
+  return { el, destroy() { dead = true; if (timer) clearTimeout(timer); timer = null; } };
+}
+
+function aboutCard(owner) {
+  const host = hostBlock();
+  owner.push(host);
   return h('div', { class: 'card stack' },
     h('h2', { text: 'About' }),
     h('p', { class: 'access-line', text: accessLine() }),
@@ -429,14 +478,17 @@ function aboutCard() {
       h('div', null, h('dt', { text: 'Version' }), h('dd', { text: state.version || '—' })),
       h('div', null, h('dt', { text: 'Grid host' }), h('dd', { text: state.hostname || '—' })),
       h('div', null, h('dt', { text: 'Browser on the grid' }), h('dd', { text: state.browser || '—' })),
-      h('div', null, h('dt', { text: 'Address' }), h('dd', null, h('code', { text: window.location.host })))));
+      h('div', null, h('dt', { text: 'Address' }), h('dd', null, h('code', { text: window.location.host })))),
+    host.el);
 }
 
 function accountTab(container) {
+  const parts = [];
+  const destroy = () => { for (const part of parts.splice(0)) part.destroy(); };
   if (state.auth === 'none') {
     // No login: nothing to change and nothing to log out of.
-    add(container, h('div', { class: 'account scroll-view' }, aboutCard()));
-    return { destroy() {} };
+    add(container, h('div', { class: 'account scroll-view' }, aboutCard(parts)));
+    return { destroy };
   }
 
   const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -496,8 +548,8 @@ function accountTab(container) {
         h('div', null, h('p', { class: 'toggle-title', text: 'Log out of this browser' }),
           h('p', { class: 'hint', text: 'Programs keep running on the grid.' })),
         logoutBtn)),
-    aboutCard()));
-  return { destroy() {} };
+    aboutCard(parts)));
+  return { destroy };
 }
 
 // --- modal --------------------------------------------------------------------------------
