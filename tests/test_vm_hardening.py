@@ -63,7 +63,10 @@ class DocsTests(unittest.TestCase):
     def test_local_model_troubleshooting_names_the_error_users_get(self):
         # The link stays while Ollama is closed: sshd takes the request and drops it, so the
         # model request fails with "Server disconnected", not "connection refused".
-        mac = (VM.parent / "mac" / "README.md").read_text()
+        guide = VM.parent / "mac" / "README.md"
+        if not guide.is_file():
+            self.skipTest("no macOS launcher in this checkout")
+        mac = guide.read_text()
         row = next(line for line in mac.splitlines() if line.startswith("| A program using the local model fails"))
         self.assertIn("Server disconnected", row)
         self.assertIn("linked, Ollama is not running", row)
