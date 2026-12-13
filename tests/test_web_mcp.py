@@ -114,7 +114,7 @@ const http = {
   fresh.env.push({ name: 'lower', value: 'v', stored: false });
   check('bad_env_name', /not a valid variable name/.test(model.validateDrafts([fresh])));
   check('kinds_offer_mcp', model.KINDS.some(([value, label]) => value === 'mcp' && label === 'MCP server') && model.kindLabel('mcp') === 'MCP server');
-  check('state_defaults', same(model.mcpState(null), { status: 'untested', lastError: '', fetchedAt: null, server: null, tools: [], dropped: 0, slug: '', stateBot: null }));
+  check('state_defaults', same(model.mcpState(null), { status: 'untested', lastError: '', fetchedAt: null, server: null, tools: [], changed: [], dropped: 0, slug: '', stateBot: null }));
 }
 
 // --- "Test as program" is chosen per card, never one value for the whole list --------------------
@@ -226,6 +226,18 @@ class WebMcpTests(unittest.TestCase):
         source = (WEB / "js" / "views" / "resources.js").read_text(encoding="utf-8")
         self.assertIn("localPortRisk(urlInput.value)", source)
         self.assertIn("port below 1024", source)
+
+    def test_accept_sends_the_digest_of_what_is_shown(self):
+        """A changed or new tool is accepted one at a time, with the digest of the definition on
+        the page (the server refuses a newer one), and its input schema is shown too."""
+        source = (WEB / "js" / "views" / "resources.js").read_text(encoding="utf-8")
+        self.assertIn("{ digests: { [tool.name]: tool.digest } }", source)
+        self.assertNotIn("{ tools: names }", source)
+        self.assertIn("JSON.stringify(tool.input_schema, null, 2)", source)
+        self.assertIn("'New tool'", source)
+        # the read-only shared group shows each pending tool in full, with its own button
+        self.assertIn("function changedList(draft)", source)
+        self.assertNotIn("acceptButton(draft, null", source)
 
     def test_resources_updated_reaches_the_views(self):
         self._ok("resources_event")

@@ -334,9 +334,13 @@ def _parse_items(items, old_rows: list[dict], ctx=None) -> list[dict]:
                 res["mcp"] = _clean_mcp(item.get("mcp"), old_cfg)
             except ApiError as exc:
                 raise ApiError(exc.status, f"{name}: {exc.message}")
-            # The cached tool list stays only while the server is reached the same way.
+            # The cached tool list stays only while the server is reached the same way; the
+            # pinned definitions stay in any case (a new address or token is no reason to trust
+            # what the server says next, nor to keep ALWAYS ALLOW for definitions never seen).
             if old_cfg and mcp_mod.fingerprint(old_cfg) == mcp_mod.fingerprint(res["mcp"]):
                 res["mcp_state"] = old.get("mcp_state")
+            elif old_cfg:
+                res["mcp_state"] = mcp_mod.carry_pins(old.get("mcp_state"), old_cfg, res["mcp"])
         new.append(res)
     return new
 
@@ -394,8 +398,10 @@ def _store(ctx, bot_id: int, old_rows: list[dict], new: list[dict]) -> None:
         for res in new:
             now = current.get(res["id"]) if res["id"] is not None else None
             if res["kind"] == "mcp" and now is not None and now.get("kind") == "mcp":
-                same = mcp_mod.fingerprint(serialize.loads(now.get("mcp"), {})) == mcp_mod.fingerprint(res["mcp"])
-                res["mcp_state"] = now.get("mcp_state") if same else None
+                now_cfg = serialize.loads(now.get("mcp"), {})
+                same = mcp_mod.fingerprint(now_cfg) == mcp_mod.fingerprint(res["mcp"])
+                res["mcp_state"] = (now.get("mcp_state") if same
+                                    else mcp_mod.carry_pins(now.get("mcp_state"), now_cfg, res["mcp"]))
         ctx.db.x("DELETE FROM resources WHERE bot_id=?", (bot_id,))
         if not bot_id:
             # A removed shared resource takes its audience with it (its id may be reused).
@@ -634,6 +640,53 @@ async def test_shared_mcp(request: web.Request) -> web.Response:
     return await _mcp_test(ctx, row, bot)
 
 
+# -- MCP: accept changed tool definitions ---------------------------------------------------------
+async def _mcp_accept(request: web.Request, ctx, row: dict | None, bot: dict | None) -> web.Response:
+    """Body ``{"digests": {tool name: digest}}``: the pending definitions the user was shown
+    (``digest`` of each changed tool in the resource). They become the accepted ones; for a
+    command server only ``bot``'s instance (None: every instance whose pending definition is the
+    one shown). 409 when a definition changed again since it was shown."""
+    if row is None:
+        raise ApiError(404, "No such resource")
+    if row.get("kind") != "mcp":
+        raise ApiError(400, "This resource is not an MCP server")
+    manager = getattr(ctx, "mcp", None)
+    if manager is None:
+        raise ApiError(501, "MCP support is not available")
+    data = await read_json(request, allow_empty=True)
+    digests = data.get("digests") if isinstance(data, dict) else None
+    if not isinstance(digests, dict) or len(digests) > mcp_mod.MAX_TOOLS_PER_SERVER \
+            or not all(isinstance(k, str) and isinstance(v, str) and len(v) <= 128 for k, v in digests.items()):
+        raise ApiError(400, "digests must map tool names to the digest of the definition shown")
+    accepted, stale = manager.accept_changes(row, bot["id"] if bot else None, digests)
+    if stale:
+        raise ApiError(409, "The definition of %s changed again since this page was loaded. Read the new "
+                            "definition, then accept it." % ", ".join(stale[:8]))
+    if accepted:
+        ctx.audit.log("user", "mcp.tool_accepted", {"resource": row.get("name"), "id": row["id"], "tools": accepted,
+                                                     "digests": {n: digests[n] for n in accepted},
+                                                     "slug": bot["slug"] if bot else None})
+    fresh = ctx.db.one("SELECT * FROM resources WHERE id=?", (row["id"],)) or row
+    info = manager.describe(bot["id"] if bot else 0).get(row["id"])
+    return json_response({"ok": True, "accepted": accepted,
+                          "resource": serialize.resource(fresh, info, bot["id"] if bot else None)})
+
+
+async def accept_bot_mcp(request: web.Request) -> web.Response:
+    ctx = get_ctx(request)
+    bot = require_bot(request)
+    row = ctx.db.one("SELECT * FROM resources WHERE id=? AND bot_id IN (?, 0)", (path_int(request, "rid"), bot["id"]))
+    if row is not None and not row.get("bot_id") and not audience.allows(ctx.db, audience.RESOURCE, row["id"], bot["id"]):
+        row = None
+    return await _mcp_accept(request, ctx, row, bot)
+
+
+async def accept_shared_mcp(request: web.Request) -> web.Response:
+    ctx = get_ctx(request)
+    row = ctx.db.one("SELECT * FROM resources WHERE id=? AND bot_id=0", (path_int(request, "rid"),))
+    return await _mcp_accept(request, ctx, row, None)
+
+
 # =============================================================================================
 # routines
 # =============================================================================================
@@ -773,6 +826,8 @@ def setup_routes(app: web.Application) -> None:
     r.add_get("/api/resources/shared", get_shared_resources)
     r.add_put("/api/resources/shared", put_shared_resources)
     r.add_post(r"/api/resources/shared/{rid:\d+}/mcp/test", test_shared_mcp)
+    r.add_post(r"/api/bots/{id:\d+}/resources/{rid:\d+}/mcp/accept", accept_bot_mcp)
+    r.add_post(r"/api/resources/shared/{rid:\d+}/mcp/accept", accept_shared_mcp)
     r.add_put(r"/api/resources/shared/{rid:\d+}/audience", put_shared_audience)
     r.add_get(r"/api/bots/{id:\d+}/routines", list_routines)
     r.add_post(r"/api/bots/{id:\d+}/routines", create_routine)

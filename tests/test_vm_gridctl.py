@@ -438,10 +438,13 @@ class TestFirewall(GridctlCase):
         rules = module.build_ruleset(
             [
                 {"slug": "vault", "uid": 1002, "display": 11, "cdp_port": 9311, "internet": "off"},
-                {"slug": "scout", "uid": 1001, "display": 10, "cdp_port": 9310, "internet": "on"},
+                {"slug": "scout", "uid": 1001, "display": 10, "cdp_port": 9310, "internet": "on",
+                 "localnet": [module.parse_localnet_entry("192.168.1.20:631"),
+                              module.parse_localnet_entry("10.8.0.0/16")]},
             ],
             7717,
             module.ui_policy({"CYBERTRON_BIND": "0.0.0.0", "CYBERTRON_ALLOW_FROM": "192.168.64.1"}, 7717),
+            ["10.255.255.254"],
         )
         example = (REPO / "vm/nft/cybertron.example.nft").read_text()
 
@@ -468,6 +471,15 @@ LISTING_ONE_OFF = """table inet cybertron {
 		meta skuid 1002 tcp dport { 53, 853, 5355 } reject with tcp reset
 		meta skuid 1002 oifname != "lo" meta l4proto tcp reject with tcp reset
 		meta skuid 1002 oifname != "lo" reject
+		meta skuid 1002 jump bot_lan
+	}
+
+	chain bot_lan {
+		fib daddr type local return
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } meta l4proto tcp reject with tcp reset
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } reject with icmp port-unreachable
+		ip6 daddr { 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/99, 64:ff9b:1::/48, fc00::/7, fe80::/10, ff00::/8 } meta l4proto tcp reject with tcp reset
+		ip6 daddr { 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/99, 64:ff9b:1::/48, fc00::/7, fe80::/10, ff00::/8 } reject with icmpv6 port-unreachable comment "lan 141e942c1f39"
 	}
 
 	chain input {
@@ -485,6 +497,15 @@ LISTING_TWO = """table inet cybertron {
 		meta skuid { 1001, 1002 } fib daddr type local tcp dport 5910-6255 reject with tcp reset
 		fib daddr type local tcp dport 9310 meta skuid != 1001 reject with tcp reset comment "cdp b"
 		fib daddr type local tcp dport 9311 meta skuid != 1002 reject with tcp reset comment "cdp solo"
+		meta skuid { 1001, 1002 } jump bot_lan
+	}
+
+	chain bot_lan {
+		fib daddr type local return
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } meta l4proto tcp reject with tcp reset
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } reject with icmp port-unreachable
+		ip6 daddr { 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/99, 64:ff9b:1::/48, fc00::/7, fe80::/10, ff00::/8 } meta l4proto tcp reject with tcp reset
+		ip6 daddr { 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/99, 64:ff9b:1::/48, fc00::/7, fe80::/10, ff00::/8 } reject with icmpv6 port-unreachable comment "lan 141e942c1f39"
 	}
 
 	chain input {
@@ -500,7 +521,8 @@ def bot(slug, uid, display, internet="on"):
 
 
 class TestLiveFirewallCheck(unittest.TestCase):
-    """live_rules_missing() against real `nft list table inet cybertron` output (nft 1.0.9)."""
+    """live_rules_missing() against real `nft list table inet cybertron` output (nft 1.0.9;
+    the bot_lan chain as nft 1.0.9 on Ubuntu 24.04 prints it: 224/4 and 240/4 merged)."""
 
     @classmethod
     def setUpClass(cls):
@@ -537,6 +559,14 @@ class TestLiveFirewallCheck(unittest.TestCase):
         """Ollama on the Windows host has no login: a table from before that rule lets bots reach it."""
         old = "\n".join(line for line in LISTING_TWO.splitlines() if "local-llm" not in line)
         self.assertEqual(self.missing(old, [bot("b", 1001, 10), bot("solo", 1002, 11)]), ["b", "solo"])
+
+    def test_table_without_the_lan_chain_is_reloaded(self):
+        """A table from before the home-network block lets bots reach the LAN."""
+        bots = [bot("b", 1001, 10), bot("solo", 1002, 11)]
+        old = "\n".join(line for line in LISTING_TWO.splitlines() if "jump bot_lan" not in line)
+        self.assertEqual(self.missing(old, bots), ["b", "solo"])
+        old = LISTING_TWO.replace("lan 141e942c1f39", "lan 000000000000")
+        self.assertEqual(self.missing(old, bots), ["b", "solo"])
 
     def test_internet_off_needs_its_own_rules(self):
         self.assertEqual(self.missing(LISTING_TWO, [bot("b", 1001, 10), bot("solo", 1002, 11, "off")]), ["solo"])

@@ -100,17 +100,19 @@ ROOT = os.environ.get("GRIDCTL_ROOT", "").rstrip("/") if DRY else ""
 
 MUTATING = frozenset(
     "bot-create bot-delete desktop-start desktop-stop desktop-restart bot-env "
-    "bot-sudo bot-internet firewall-sync firewall-check".split()
+    "bot-sudo bot-internet bot-localnet firewall-sync firewall-check".split()
 )
 
 USAGE = """usage: gridctl <command> [args]
-  bot-create <slug> <display_num>
+  bot-create <slug> <display_num> [on|off]   (internet access of a new bot, default on)
   bot-delete <slug>
   desktop-start|desktop-stop|desktop-restart <slug>
   bot-status <slug>
   bot-env <slug>            (new env file on stdin)
   bot-sudo <slug> on|off
   bot-internet <slug> on|off
+  bot-localnet <slug>       (local network allow-list on stdin: entries separated by
+                             new lines or commas; empty = none)
   firewall-sync             (re)apply every isolation rule
   firewall-check            verify the live rules, repair when missing (timer)
   access                    who may reach the UI port (read-only)
@@ -369,6 +371,9 @@ def read_conf(slug: str):
         "CDP_PORT": CDP_BASE + display,
         "GEOMETRY": geometry,
         "INTERNET": internet,
+        # Never fatal: a bot whose conf could not be read would lose ALL its rules. An
+        # entry that does not parse allows nothing (and is reported by firewall-sync).
+        "LOCALNET": localnet_from_conf(conf.get("LOCALNET", ""), slug),
     }
 
 
@@ -379,6 +384,9 @@ def write_conf(slug: str, conf: dict) -> None:
         conf["GEOMETRY"],
         conf["INTERNET"],
     )
+    entries = [localnet_text(net, port) for net, port in conf.get("LOCALNET") or []]
+    if entries:
+        text += "LOCALNET=%s\n" % ",".join(entries)
     write_file(conf_path(slug), text, 0o644)
 
 
@@ -551,6 +559,188 @@ def ui_public(ui: dict) -> dict:
 
 
 # --------------------------------------------------------------------------
+# the home/office network (LOCALNET)
+# --------------------------------------------------------------------------
+# Bots reach the public internet (INTERNET=on) but no private, link-local,
+# CGNAT or multicast destination: not the router, the NAS, the printers, a
+# Tailscale peer, nor a service of the host that listens on all addresses.
+# Exceptions: the VM's own addresses (fib type local), the DNS servers the VM
+# itself is configured with (WSL points /etc/resolv.conf at a private address),
+# and a per-bot allow-list (LOCALNET= in <slug>.conf, set by bot-localnet).
+# Besides the fixed ranges, every network the VM is directly attached to is
+# blocked too (onlink_networks: a route without a gateway). That catches the
+# global IPv6 prefix an ISP gives a home network, where the VM shares it (WSL
+# mirrored networking, a bridged VM): the router and the NAS have global
+# addresses there. Those networks change with the network, so they are part of
+# the chain's digest and firewall-check reloads the table when they change.
+# The same entry rules live in common/cybertron_common/localnet.py (the
+# server checks before it calls us); keep the two in step.
+
+LAN_BLOCKED_V4 = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12",
+                  "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")
+LAN_BLOCKED_V6 = ("fc00::/7", "fe80::/10", "ff00::/8",
+                  # NAT64 (RFC 6052 well-known prefix) to the blocked IPv4 ranges and loopback, and
+                  # the local-use NAT64 prefix (RFC 8215): a translator on the LAN would otherwise
+                  # carry a bot to 64:ff9b::192.168.1.1 = 192.168.1.1.
+                  "64:ff9b::/104", "64:ff9b::a00:0/104", "64:ff9b::6440:0/106", "64:ff9b::7f00:0/104",
+                  "64:ff9b::a9fe:0/112", "64:ff9b::ac10:0/108", "64:ff9b::c0a8:0/112", "64:ff9b::e000:0/100",
+                  "64:ff9b::f000:0/100", "64:ff9b:1::/48")
+LAN_NEVER_ALLOWED = ("0.0.0.0/8",)
+LAN_MAX_ENTRIES = 16
+LAN_CHAIN = "bot_lan"
+RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
+LOCALNET_ENTRY_RE = re.compile(
+    r"(?P<v4>[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/[0-9]{1,2})?)(?::(?P<p4>[0-9]{1,5}))?"
+    r"|\[(?P<b6>[0-9A-Fa-f:.]{2,45}(?:/[0-9]{1,3})?)\](?::(?P<p6>[0-9]{1,5}))?"
+    r"|(?P<v6>[0-9A-Fa-f:.]{2,45}(?:/[0-9]{1,3})?)")
+
+
+def parse_localnet_entry(text: str, reserved_ports=()):
+    """One allow-list entry -> (ip_network, port or None). Raises ValueError.
+    IP, CIDR, IP:port, CIDR:port; IPv6 with a port in brackets. The network
+    must lie inside a blocked range (not 0.0.0.0/8) and be at least a /8 (v4)
+    or a /32 (v6); the port may not be 11434 or one of reserved_ports."""
+    raw = (text or "").strip()
+    match = LOCALNET_ENTRY_RE.fullmatch(raw)
+    if not raw or not match:
+        raise ValueError("not an address, a network or address:port: %r" % raw)
+    net_text = match.group("v4") or match.group("b6") or match.group("v6")
+    port_text = match.group("p4") or match.group("p6")
+    if match.group("v6") and net_text.count(":") < 2:
+        raise ValueError("not an address, a network or address:port: %r" % raw)
+    net = ipaddress.ip_network(net_text, strict=True)
+    if (net.version == 4) != bool(match.group("v4")):
+        raise ValueError("not a valid address: %r" % raw)
+    if any(net.version == n.version and net.subnet_of(n) for n in map(ipaddress.ip_network, LAN_NEVER_ALLOWED)):
+        raise ValueError("%s is this machine itself" % net)
+    blocked = [ipaddress.ip_network(n) for n in LAN_BLOCKED_V4 + LAN_BLOCKED_V6]
+    if not any(net.version == n.version and net.subnet_of(n) for n in blocked):
+        raise ValueError("%s is not a local network address" % net)
+    if net.prefixlen < (8 if net.version == 4 else 32):
+        raise ValueError("%s is too wide" % net)
+    port = None
+    if port_text is not None:
+        port = int(port_text)
+        if not 1 <= port <= 65535 or port_text != str(port):
+            raise ValueError("bad port in %r" % raw)
+        if port == LOCAL_LLM_PORT or port in reserved_ports:
+            raise ValueError("port %d is never reachable for bots" % port)
+    return net, port
+
+
+def localnet_text(net, port) -> str:
+    base = net_text(net)
+    if port is None:
+        return base
+    return ("[%s]:%d" if net.version == 6 else "%s:%d") % (base, port)
+
+
+def parse_localnet_list(text: str, reserved_ports=()) -> tuple:
+    """-> (entries [(net, port)] de-duplicated in order, invalid items)."""
+    entries, bad = [], []
+    for item in re.split(r"[\s,]+", text or ""):
+        if not item:
+            continue
+        try:
+            entry = parse_localnet_entry(item, reserved_ports)
+        except ValueError:
+            bad.append(item)
+            continue
+        if entry not in entries:
+            entries.append(entry)
+    return entries, bad
+
+
+def localnet_from_conf(value: str, slug: str) -> list:
+    entries, bad = parse_localnet_list(value, (server_port(),))
+    for item in bad:
+        journal("LOCALNET of bot '%s': ignoring invalid entry %r (it allows nothing)" % (slug, item))
+    if len(entries) > LAN_MAX_ENTRIES:
+        journal("LOCALNET of bot '%s': only the first %d entries are used" % (slug, LAN_MAX_ENTRIES))
+    return entries[:LAN_MAX_ENTRIES]
+
+
+def resolver_addresses(onlink=()) -> list:
+    """Nameserver addresses the VM itself uses that are inside the blocked
+    ranges or the onlink networks (loopback ones need nothing). Read from
+    resolv.conf, never trusted as text: every value is parsed as an IP
+    address; zone ids are dropped."""
+    found = []
+    blocked = [ipaddress.ip_network(n) for n in tuple(LAN_BLOCKED_V4 + LAN_BLOCKED_V6) + tuple(onlink or ())]
+    for path in RESOLV_FILES:
+        try:
+            with open(P(path), "r", errors="replace") as handle:
+                lines = handle.read(65536).splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 2 or fields[0] != "nameserver":
+                continue
+            try:
+                addr = ipaddress.ip_address(fields[1].split("%", 1)[0])
+            except ValueError:
+                continue
+            if any(addr.version == n.version and addr in n for n in blocked) and str(addr) not in found:
+                found.append(str(addr))
+    return sorted(found, key=lambda a: (ipaddress.ip_address(a).version, ipaddress.ip_address(a)))
+
+
+def onlink_from_routes(routes: list) -> list:
+    """Networks to block besides the fixed ranges, from `ip -j route` output:
+    each destination reached without a gateway (directly attached), on any
+    interface but loopback, that the fixed ranges do not already cover. Never
+    wider than a /16 (IPv4) or a /48 (IPv6), never a default route. Pure."""
+    blocked = [ipaddress.ip_network(n) for n in LAN_BLOCKED_V4 + LAN_BLOCKED_V6]
+    found = []
+    for route in routes if isinstance(routes, list) else []:
+        if not isinstance(route, dict) or route.get("gateway") or route.get("via"):
+            continue
+        if route.get("dev") in (None, "lo") or route.get("type", "unicast") != "unicast":
+            continue
+        try:
+            net = ipaddress.ip_network(str(route.get("dst", "")).split("%", 1)[0], strict=False)
+        except ValueError:
+            continue                                  # "default" and the like
+        if net.prefixlen < (16 if net.version == 4 else 48) or net.is_loopback:
+            continue
+        if any(net.version == n.version and net.subnet_of(n) for n in blocked):
+            continue
+        if net not in found:
+            found.append(net)
+    return sorted((net_text(n) for n in found), key=lambda t: (ipaddress.ip_network(t).version, ipaddress.ip_network(t)))
+
+
+def onlink_networks() -> list:
+    """onlink_from_routes() over the live main routing tables (v4 and v6)."""
+    if DRY:
+        return []
+    routes = []
+    for family in ("-4", "-6"):
+        rc, out, _ = run(["ip", "-j", family, "route", "show", "table", "main"], check=False, timeout=10)
+        if rc != 0:
+            continue
+        try:
+            routes.extend(json.loads(out or "[]"))
+        except ValueError:
+            continue
+    return onlink_from_routes(routes)
+
+
+def lan_tag(bots: list, nameservers: list, onlink=None) -> str:
+    """Digest of everything the bot_lan chain depends on: firewall-check
+    reloads the table when it differs from the live one (new resolv.conf, a
+    new network, a new version of the fixed ranges)."""
+    parts = ["ns=" + ",".join(nameservers), "net=" + ",".join(onlink or []),
+             "fixed=" + ",".join(LAN_BLOCKED_V4 + LAN_BLOCKED_V6)]
+    for bot in sorted(bots, key=lambda b: b["uid"]):
+        if not bot.get("localnet"):
+            continue    # a bot without a list adds nothing (its jump rule is checked on its own)
+        parts.append("%d=%s" % (bot["uid"], ",".join(localnet_text(n, p) for n, p in bot.get("localnet") or [])))
+    return "lan " + hashlib.sha256("|".join(parts).encode("ascii")).hexdigest()[:12]
+
+
+# --------------------------------------------------------------------------
 # firewall
 # --------------------------------------------------------------------------
 
@@ -563,11 +753,46 @@ LOCAL_LLM_PORT = 11434
 BOT_LLM_MARK = "local-llm"
 
 
-def build_ruleset(bots: list, port: int, ui=None) -> str:
+def lan_chain(bots: list, nameservers: list, onlink=None) -> list:
+    """Lines of the bot_lan chain (jumped to for every bot uid). Pure function.
+    onlink: onlink_networks() (blocked like the fixed ranges)."""
+    v4 = [n for n in nameservers if ":" not in n]
+    v6 = [n for n in nameservers if ":" in n]
+    block4 = list(LAN_BLOCKED_V4) + [n for n in onlink or [] if ":" not in n]
+    block6 = list(LAN_BLOCKED_V6) + [n for n in onlink or [] if ":" in n]
+    out = ["    chain %s {" % LAN_CHAIN]
+    out.append("        # the VM's own addresses stay reachable (the rules before the jump guard them)")
+    out.append("        fib daddr type local return")
+    if v4 or v6:
+        out.append("        # the DNS servers this VM itself uses (WSL: a private address in /etc/resolv.conf)")
+    if v4:
+        out.append("        ip daddr { %s } meta l4proto { tcp, udp } th dport 53 return" % ", ".join(v4))
+    if v6:
+        out.append("        ip6 daddr { %s } meta l4proto { tcp, udp } th dport 53 return" % ", ".join(v6))
+    for bot in bots:
+        for net, lport in bot.get("localnet") or []:
+            family = "ip6" if net.version == 6 else "ip"
+            where = "meta l4proto { tcp, udp } th dport %d " % lport if lport is not None else ""
+            out.append("        meta skuid %d %s daddr %s %sreturn comment \"lan %s\""
+                       % (bot["uid"], family, net_text(net), where, bot["slug"]))
+    if onlink:
+        out.append("        # networks this VM is attached to directly (%s)" % ", ".join(onlink))
+    out.append("        ip daddr { %s } meta l4proto tcp reject with tcp reset" % ", ".join(block4))
+    out.append("        ip daddr { %s } reject" % ", ".join(block4))
+    out.append("        ip6 daddr { %s } meta l4proto tcp reject with tcp reset" % ", ".join(block6))
+    out.append("        ip6 daddr { %s } reject comment \"%s\"" % (", ".join(block6), lan_tag(bots, nameservers, onlink)))
+    out.append("    }")
+    return out
+
+
+def build_ruleset(bots: list, port: int, ui=None, nameservers=None, onlink=None) -> str:
     """nft script for table `inet cybertron`.
 
-    bots: [{"slug", "uid", "display", "cdp_port", "internet"}] (uid is an int).
+    bots: [{"slug", "uid", "display", "cdp_port", "internet"[, "localnet"]}]
+    (uid is an int; localnet: [(ip_network, port or None)], see bot-localnet).
     ui: ui_policy() result; None or not "restricted" = no rules for the UI port.
+    nameservers: resolver_addresses() (IP strings that stay reachable on port 53).
+    onlink: onlink_networks() (networks blocked besides the fixed ranges).
     Pure function: unit tested without nft.
     """
     bots = sorted(bots, key=lambda b: b["uid"])
@@ -624,7 +849,15 @@ def build_ruleset(bots: list, port: int, ui=None) -> str:
             "        meta skuid { %s } oifname != \"lo\" meta l4proto tcp reject with tcp reset" % off_uids
         )
         out.append("        meta skuid { %s } oifname != \"lo\" reject" % off_uids)
+    if bots:
+        # Last in the chain: everything above (UI port, 11434, VNC, CDP,
+        # INTERNET=off) has already rejected what it must, whatever the
+        # allow-list says. bot_lan only ever returns or rejects.
+        out.append("        # the home/office network: only what a bot's Local network access list allows")
+        out.append("        meta skuid { %s } jump %s" % (all_uids, LAN_CHAIN))
     out.append("    }")
+    if bots:
+        out.extend(lan_chain(bots, nameservers or [], onlink))
     out.append("    chain input {")
     out.append("        type filter hook input priority 0; policy accept;")
     out.append("        # desktops are served over unix sockets only; never expose VNC/X11 TCP")
@@ -655,6 +888,7 @@ def firewall_bots() -> list:
                 "display": conf["DISPLAY_NUM"],
                 "cdp_port": conf["CDP_PORT"],
                 "internet": conf["INTERNET"],
+                "localnet": conf["LOCALNET"],
             }
         )
     return bots
@@ -831,7 +1065,8 @@ def firewall_apply() -> dict:
     ui = ui_policy(port=port)
     for item in ui["invalid"]:
         journal("CYBERTRON_ALLOW_FROM: ignoring invalid entry %r (it allows nothing)" % item)
-    ruleset = build_ruleset(bots, port, ui)
+    onlink = onlink_networks()
+    ruleset = build_ruleset(bots, port, ui, resolver_addresses(onlink), onlink)
     users = [bot_user(b["slug"]) for b in bots]
     off_users = [bot_user(b["slug"]) for b in bots if b["internet"] == "off"]
     # The units cannot even start without their BindPaths= source (and /tmp is
@@ -864,15 +1099,17 @@ def firewall_soft() -> str:
         return "error: %s" % exc
 
 
-def firewall_missing(bots: list, port: int) -> list:
+def firewall_missing(bots: list, port: int, everyone=None) -> list:
     """Slugs whose rules are absent from the LIVE nft table (all of them when
-    the table itself is gone). [] means the kernel enforces what we generate."""
+    the table itself is gone). [] means the kernel enforces what we generate.
+    everyone: all bots (default: bots), for the digest of the bot_lan chain."""
     if DRY:
         return []
     rc, out, _ = run(["nft", "list", "table", "inet", "cybertron"], check=False, timeout=30)
     if rc != 0:
         return [b["slug"] for b in bots] or ["*"]
-    return live_rules_missing(out, bots, port, ui_policy(port=port))
+    onlink = onlink_networks()
+    return live_rules_missing(out, bots, port, ui_policy(port=port), resolver_addresses(onlink), everyone, onlink)
 
 
 UI_MARK = "(ui-port)"
@@ -889,11 +1126,15 @@ def ui_rules_stale(lines: list, port: int, ui: dict) -> bool:
     return not any(wanted in line and ("tcp dport %d drop" % port) in line for line in tagged)
 
 
-def live_rules_missing(listing: str, bots: list, port: int, ui=None) -> list:
+def live_rules_missing(listing: str, bots: list, port: int, ui=None, nameservers=None, everyone=None,
+                       onlink=None) -> list:
     """Compare `nft list table` output with what build_ruleset() emits for each
     bot. Tolerant of nft's formatting (single-element sets lose their braces),
     strict about the facts: uid, ports, comment. With `ui` (ui_policy()) the
     UI-port rules are checked too; UI_MARK in the result means they differ.
+    The bot_lan chain carries a digest of the nameservers and every bot's
+    allow-list (lan_tag, over `everyone`: all bots, default `bots`): when it
+    differs, every bot counts as missing (they all jump to that one chain).
     Pure function."""
     lines = [" ".join(line.split()) for line in listing.splitlines()]
     missing = []
@@ -913,9 +1154,12 @@ def live_rules_missing(listing: str, bots: list, port: int, ui=None) -> list:
                 return True
         return False
 
+    tag = lan_tag(everyone if everyone is not None else bots, nameservers or [], onlink)
+    lan_ok = not bots or any('comment "%s"' % tag in line for line in lines)
     for bot in bots:
         uid = bot["uid"]
-        ok = has(uid, "fib daddr type local tcp dport %d reject" % port)
+        ok = lan_ok and has(uid, "jump %s" % LAN_CHAIN)
+        ok = ok and has(uid, "fib daddr type local tcp dport %d reject" % port)
         ok = ok and has(uid, "tcp dport %d reject" % port, 'comment "%s"' % BOT_UI_MARK)
         ok = ok and has(uid, "tcp dport %d reject" % LOCAL_LLM_PORT, 'comment "%s"' % BOT_LLM_MARK)
         ok = ok and has(uid, "tcp dport %d " % bot["cdp_port"], "skuid != %d " % uid,
@@ -931,12 +1175,13 @@ def firewall_state(slug: str) -> str:
     """"ok" when the live table carries this bot's rules, else "missing"."""
     if DRY:
         return "ok"
-    bots = [b for b in firewall_bots() if b["slug"] == slug]
+    everyone = firewall_bots()
+    bots = [b for b in everyone if b["slug"] == slug]
     if not bots:
         return "missing"
     # UI_MARK is about who reaches the UI, not about this bot's isolation
     # (firewall-check reloads it within a minute).
-    missing = [m for m in firewall_missing(bots, server_port()) if m != UI_MARK]
+    missing = [m for m in firewall_missing(bots, server_port(), everyone) if m != UI_MARK]
     return "missing" if missing else "ok"
 
 
@@ -1427,7 +1672,9 @@ def cmd_session_prep(slug: str) -> dict:
     return result
 
 
-def cmd_bot_create(slug: str, display: int) -> dict:
+def cmd_bot_create(slug: str, display: int, internet=None) -> dict:
+    """internet: "on"/"off" sets INTERNET (before the desktop first starts);
+    None keeps an existing bot's setting ("on" for a new one)."""
     user = bot_user(slug)
     existing = read_conf(slug)
     for other, conf in all_confs():
@@ -1481,7 +1728,8 @@ def cmd_bot_create(slug: str, display: int) -> dict:
     conf = {
         "DISPLAY_NUM": display,
         "GEOMETRY": existing["GEOMETRY"] if existing else DEFAULT_GEOMETRY,
-        "INTERNET": existing["INTERNET"] if existing else "on",
+        "INTERNET": internet or (existing["INTERNET"] if existing else "on"),
+        "LOCALNET": existing["LOCALNET"] if existing else [],
     }
     write_conf(slug, conf)
 
@@ -1531,6 +1779,7 @@ def cmd_bot_create(slug: str, display: int) -> dict:
         "cdp_port": CDP_BASE + display,
         "created": created,
         "firewall": firewall,
+        "internet": conf["INTERNET"],
     }
     if warning:
         result["warning"] = warning
@@ -1613,6 +1862,7 @@ def cmd_bot_status(slug: str) -> dict:
         "botd": unit_state(unit_botd(slug)),
         "display": conf["DISPLAY_NUM"],
         "internet": conf["INTERNET"],
+        "localnet": [localnet_text(net, port) for net, port in conf["LOCALNET"]],
         "sudo": "on" if os.path.exists(sudoers_path(slug)) else "off",
         # "missing": the live nft table does not carry this bot's rules (flushed
         # by another tool?). `gridctl firewall-check` (timer, every minute) repairs it.
@@ -1712,6 +1962,43 @@ def cmd_bot_internet(slug: str, state: str) -> dict:
     return {"ok": True, "slug": slug, "internet": state}
 
 
+MAX_LOCALNET_BYTES = 4096
+
+
+def cmd_bot_localnet(slug: str) -> dict:
+    """Replace the bot's local network allow-list (stdin) and reload the rules.
+    Strict here (the conf reader only skips bad entries): any invalid entry,
+    or more than LAN_MAX_ENTRIES, fails the command and changes nothing."""
+    conf = require_conf(slug)
+    raw = sys.stdin.buffer.read(MAX_LOCALNET_BYTES + 1)
+    if len(raw) > MAX_LOCALNET_BYTES:
+        raise UsageError("local network list too large (max %d bytes)" % MAX_LOCALNET_BYTES)
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        raise UsageError("local network list is not ASCII")
+    entries, bad = parse_localnet_list(text, (server_port(),))
+    if bad:
+        raise UsageError(
+            "not allowed as local network entries (an address, network or address:port inside a "
+            "private, link-local, CGNAT or multicast range, at most a /8 or IPv6 /32, not port %d or %d): %s"
+            % (server_port(), LOCAL_LLM_PORT, ", ".join(bad[:8]))
+        )
+    if len(entries) > LAN_MAX_ENTRIES:
+        raise UsageError("at most %d local network entries" % LAN_MAX_ENTRIES)
+    previous = conf["LOCALNET"]
+    conf["LOCALNET"] = entries
+    write_conf(slug, conf)
+    try:
+        firewall_apply()
+    except (GridError, OSError) as exc:
+        conf["LOCALNET"] = previous
+        write_conf(slug, conf)
+        firewall_soft()
+        raise GridError("local network access of '%s' not changed: %s" % (slug, exc))
+    return {"ok": True, "slug": slug, "localnet": [localnet_text(net, port) for net, port in entries]}
+
+
 def cmd_firewall_sync() -> dict:
     wsl_lockdown()
     result = firewall_apply()
@@ -1794,6 +2081,8 @@ def need(args: list, count: int) -> None:
 
 def dispatch(command: str, args: list) -> dict:
     if command == "bot-create":
+        if len(args) == 3:
+            return cmd_bot_create(check_slug(args[0]), check_display(args[1]), check_onoff(args[2]))
         need(args, 2)
         return cmd_bot_create(check_slug(args[0]), check_display(args[1]))
     if command == "bot-delete":
@@ -1814,6 +2103,9 @@ def dispatch(command: str, args: list) -> dict:
     if command == "bot-internet":
         need(args, 2)
         return cmd_bot_internet(check_slug(args[0]), check_onoff(args[1]))
+    if command == "bot-localnet":
+        need(args, 1)
+        return cmd_bot_localnet(check_slug(args[0]))
     if command == "firewall-sync":
         need(args, 0)
         return cmd_firewall_sync()

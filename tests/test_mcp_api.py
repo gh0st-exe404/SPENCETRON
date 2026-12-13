@@ -89,7 +89,7 @@ class ConfigTests(Case):
             "url": self.srv.url, "headers": {"Authorization": "", "X-Team": ""},
             "header_keys": ["Authorization", "X-Team"], "verify_tls": True,
             "status": "untested", "last_error": "", "fetched_at": None, "server": None, "tools": [],
-            "tool_count": 0, "dropped_tools": 0, "slug": "mock"})
+            "tool_count": 0, "changed_tools": [], "dropped_tools": 0, "slug": "mock"})
         self.assertEqual(self.stored(res["id"])["headers"], {"Authorization": SECRET, "X-Team": "blue-team-7"})
 
         # test it: connects with the stored headers, lists tools, caches them

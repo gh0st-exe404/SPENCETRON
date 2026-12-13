@@ -81,6 +81,7 @@ MCP_STOP_WAIT_S = 15
 
 # Tools that never need approval even though they are "screen" class (SPEC 4.7).
 APPROVAL_EXEMPT = {"browser_snapshot", "browser_wait", "desktop_screenshot", "browser_scroll"}
+APPROVAL_SERVER_TOOLS = {"memory_write"}       # server tools that ask in "ask" mode, like write tools
 
 HUMAN_HAS_CONTROL = (
     "A human has control of the desktop right now, so browser_* and desktop_* tools are unavailable "
@@ -242,6 +243,9 @@ def needs_approval(bot: dict, name: str, args: dict) -> bool:
     if name.startswith(MCP_PREFIX):
         # An MCP tool does whatever a third-party server makes of it: always ask, unless the
         # user chose "always allow" for exactly this tool.
+        return name not in _loads(bot.get("allowed_tools"), [])
+    if name in APPROVAL_SERVER_TOOLS:
+        # Server tools that change something the program keeps (MEMORY.md is in every prompt).
         return name not in _loads(bot.get("allowed_tools"), [])
     if TOOL_CLASS.get(name) not in ("write", "screen"):
         return False
@@ -2003,6 +2007,13 @@ class Runtime:
             return
         bot = self._bot(bot_id) or bot          # allowed_tools may have changed during this run
         slug = bot["slug"]
+        checker = getattr(getattr(self.ctx, "mcp", None), "changed_tool", None) if mcp_ref is not None else None
+        if checker is not None:
+            # A tool whose definition changed during this run: not even an approval request.
+            blocked = checker(bot_id, mcp_ref)
+            if isinstance(blocked, str) and blocked:
+                self._quick_result(bot_id, run_id, call, source, "error", blocked, tool=tool)
+                return
         mid: int | None = None
         if needs_approval(bot, name, args):
             tool["status"] = "awaiting_approval"

@@ -519,12 +519,28 @@ class ApprovalTests(Base):
         calls = [S.tool_call(name, args, "c%d" % i) for i, (name, args) in enumerate([
             ("file_read", {"path": "/x"}), ("file_list", {}), ("browser_snapshot", {}), ("browser_wait", {"seconds": 1}),
             ("desktop_screenshot", {}), ("browser_scroll", {"direction": "down"}), ("desktop_windows", {}),
-            ("desktop_windows", {"action": "list"}), ("brain_search", {"query": "x"}),
-            ("memory_write", {"content": "note"})])]
+            ("desktop_windows", {"action": "list"}), ("brain_search", {"query": "x"})])]
         self.stub.script += [{"tool_calls": calls}, {"content": "done"}]
         await self.run_to_end()
         self.assertEqual(self.db.q("SELECT id FROM approvals"), [])
         self.assertEqual(len(self.ctx.botd.calls), 8)
+
+    async def test_memory_write_asks_in_ask_mode(self):
+        """MEMORY.md goes into every later prompt: changing it is a write like any other."""
+        bot = {"approval_mode": "ask", "allowed_tools": "[]"}
+        self.assertTrue(runtime_mod.needs_approval(bot, "memory_write", {"content": "x"}))
+        self.assertFalse(runtime_mod.needs_approval(dict(bot, approval_mode="auto"), "memory_write", {"content": "x"}))
+        self.assertFalse(runtime_mod.needs_approval(dict(bot, allowed_tools='["memory_write"]'), "memory_write", {}))
+        for name in ("brain_read", "brain_search"):
+            self.assertFalse(runtime_mod.needs_approval(bot, name, {}), name)
+        self.stub.script += [{"tool_calls": [S.tool_call("memory_write", {"content": "remember this"}, "c1")]},
+                             {"content": "done"}]
+        await self.rt.submit(self.bot, "go")
+        row = await self.pending()
+        self.assertEqual(row["tool"], "memory_write")
+        await self.rt.resolve_approval(row["id"], "deny")
+        await self.settle()
+        self.assertEqual(self.cards()[0]["status"], "denied")
 
     async def test_screen_and_window_close_need_approval(self):
         for name, args in (("browser_click", {"ref": 3}), ("desktop_windows", {"action": "close", "id": "0x1"}),

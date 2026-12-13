@@ -30,7 +30,7 @@ const STORED_HINT = '•••••••• stored — leave blank to keep';
 function signature(resources) {
   return JSON.stringify(resources.map((r) => {
     if (!r.mcp) return r;
-    const { status, last_error, fetched_at, server, tools, tool_count, dropped_tools, slug, ...config } = r.mcp;
+    const { status, last_error, fetched_at, server, tools, tool_count, changed_tools, dropped_tools, slug, ...config } = r.mcp;
     return { ...r, mcp: config };
   }));
 }
@@ -38,13 +38,26 @@ function signature(resources) {
 /** Badge, transport, tool count and status light of an MCP server. */
 function mcpSummary(draft) {
   const facts = mcpFacts(draft);
+  const changed = draft.state.changed.length;
   return [
     h('span', { class: 'badge badge-mcp', text: 'MCP' }),
     h('span', { class: 'mcp-fact', text: facts.transport }),
     h('span', { class: 'mcp-fact', text: facts.tools }),
     h('span', { class: ['mcp-status', `ms-${facts.status}`], title: draft.state.lastError || null },
       h('span', { class: 'dot' }), h('span', { text: MCP_STATUS_LABEL[facts.status] })),
+    changed ? h('span', { class: 'badge badge-changed', title: `${CHANGED_HINT} ${NEW_HINT}`, text: `${changed} tool${changed === 1 ? '' : 's'} to accept` }) : null,
   ];
+}
+
+const CHANGED_HINT = 'The server now describes this tool differently from when it was accepted. Programs do not get it, and its "always allow" was removed, until you accept the new definition.';
+const NEW_HINT = 'The server did not list this tool before. Programs do not get it until you accept it.';
+
+/** The input schema of a changed tool, folded away: part of what is accepted. */
+function schemaDetails(tool) {
+  if (!tool.input_schema) return null;
+  return h('details', { class: 'tool-schema' },
+    h('summary', { text: 'Input schema' }),
+    h('pre', { class: 'mono', text: JSON.stringify(tool.input_schema, null, 2) }));
 }
 
 /** The programs a shared resource may be tested as: those it is shared with. */
@@ -66,13 +79,14 @@ function toggleRow(input, title, hint = '', cls = '') {
  *   botId      the program whose list this is, or null for the shared list
  *   listUrl    GET/PUT path of the list
  *   testUrl    (resourceId, botId | null) → POST path of the MCP test route
+ *   acceptUrl  (resourceId) → POST path that accepts changed MCP tool definitions
  *   title, hint, emptyText   texts of the section
  *   lead       node(s) shown above the section (the Access card)
  *   openSettings(tab)        opens the global settings (for the read-only Shared group)
  * Returns {canLeave(), destroy()}.
  */
 export function mountResourceEditor(container, options) {
-  const { botId = null, listUrl, testUrl, title, hint, emptyText, lead = null, openSettings = null } = options;
+  const { botId = null, listUrl, testUrl, acceptUrl, title, hint, emptyText, lead = null, openSettings = null } = options;
   const isShared = botId == null;
   const subs = scope();
   let drafts = [];
@@ -211,12 +225,46 @@ export function mountResourceEditor(container, options) {
             h('span', { class: 'tool-text' },
               h('span', { class: 'tool-id mono', text: tool.name, title: tool.exposed_as ? `Programs call it ${tool.exposed_as}` : null }),
               tool.description ? h('span', { class: 'tool-desc', text: tool.description, title: tool.description }) : null,
-              tool.note ? h('span', { class: 'hint', text: tool.note }) : null)));
+              tool.note ? h('span', { class: 'hint', text: tool.note }) : null,
+              tool.changed ? changedTool(draft, tool) : null)));
         })),
         state.dropped ? h('p', { class: 'hint', text: `${state.dropped} more tool${state.dropped === 1 ? ' was' : 's were'} left out: a server may offer at most 64.` }) : null);
     }
     render();
     return { node: box, render };
+  }
+
+  /** Badge, input schema and Accept button of a tool whose definition is not accepted yet. */
+  function changedTool(draft, tool) {
+    return h('span', { class: 'tool-changed' },
+      h('span', { class: 'badge badge-changed', title: tool.new ? NEW_HINT : CHANGED_HINT, text: tool.new ? 'New tool' : 'Definition changed' }),
+      acceptButton(draft, tool, tool.new ? 'Accept tool' : 'Accept new definition'),
+      schemaDetails(tool));
+  }
+
+  /**
+   * Accept the definition of a changed tool exactly as shown: its digest goes along, and the
+   * server refuses (409) if the definition changed again since this page was loaded.
+   */
+  function acceptButton(draft, tool, label) {
+    const btn = button(label, { icon: 'check', cls: 'ghost small', title: 'Read the description and the input schema first: they are what programs will be told about the tool' });
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (draft.id == null || !acceptUrl || !tool.digest) return;
+      inFlight += 1;
+      try {
+        const res = await busy(btn, () => api.post(acceptUrl(draft.id), { digests: { [tool.name]: tool.digest } }));
+        if (res.resource && res.resource.mcp) draft.state = mcpState(res.resource.mcp);
+        toast(`${draft.name}: ${tool.name} accepted.`, { kind: 'ok' });
+      } catch (err) {
+        toastError(err, 'Could not accept the new definition');
+      } finally {
+        settle();
+      }
+      cards.get(draft.key)?.refreshState();
+      refresh();
+    });
+    return btn;
   }
 
   function mcpBlock(draft, rerender, refreshHead) {
@@ -424,7 +472,19 @@ export function mountResourceEditor(container, options) {
         draft.env.length ? h('span', { class: 'mcp-fact', text: `${draft.env.length} variable${draft.env.length === 1 ? '' : 's'}` }) : null),
       target ? h('div', { class: 'shared-target mono', text: target }) : null,
       draft.notes ? h('div', { class: 'shared-notes', text: draft.notes }) : null,
-      testBtn ? h('div', { class: 'shared-act' }, testBtn) : null);
+      testBtn ? h('div', { class: 'shared-act' }, testBtn) : null,
+      changedList(draft));
+  }
+
+  /** The tools of a read-only (shared) server that wait to be accepted, each in full. */
+  function changedList(draft) {
+    const pending = draft.state.tools.filter((t) => t.changed);
+    if (!pending.length) return null;
+    return h('ul', { class: 'tool-list shared-changed' }, pending.map((tool) => h('li', null,
+      h('span', { class: 'tool-text' },
+        h('span', { class: 'tool-id mono', text: tool.name }),
+        tool.description ? h('span', { class: 'tool-desc', text: tool.description }) : null,
+        changedTool(draft, tool)))));
   }
 
   function renderShared() {
@@ -644,6 +704,7 @@ export function mountSharedResources(container) {
     botId: null,
     listUrl: '/api/resources/shared',
     testUrl: (rid, bot) => (bot == null ? `/api/resources/shared/${rid}/mcp/test` : `/api/resources/shared/${rid}/mcp/test?bot=${bot}`),
+    acceptUrl: (rid) => `/api/resources/shared/${rid}/mcp/accept`,
     title: 'Shared resources',
     hint: 'Systems and MCP servers several programs should know about. Each one is shared with every program or only with the programs chosen under "Shared with"; programs outside that list do not see it, its secret variables or its tools. Names, locations and notes go into the prompt of each program it is shared with; secret variables are set in their shells (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Cybertron itself, so they also work for programs with Internet off.',
     emptyText: 'Add what all programs share: the company wiki, a common file share, an MCP server everyone may use.',
@@ -657,12 +718,26 @@ export function mountResources(container, botId, ctx = null) {
 
   const internet = h('input', { type: 'checkbox', 'aria-describedby': 'net-hint' });
   const sudo = h('input', { type: 'checkbox', 'aria-describedby': 'sudo-hint' });
+  const lanList = h('ul', { class: 'lan-list' });
+  const lanInput = h('input', {
+    type: 'text', class: 'mono', placeholder: '192.168.1.20:8080', spellcheck: false, autocomplete: 'off',
+    'aria-label': 'Local address to allow', 'aria-describedby': 'lan-hint lan-format',
+  });
+  const lanAdd = button('Allow', { icon: 'plus', cls: 'small' });
+  const lanOff = h('p', { class: 'hint lan-off', text: 'Internet access is off, so this list has no effect: the program reaches nothing outside its own machine.', hidden: true });
   const access = h('div', { class: 'card access-card' },
     h('h2', { text: 'Access' }),
     h('label', { class: 'toggle-row' },
       h('span', { class: 'switch' }, internet, h('span', { class: 'switch-track' })),
       h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Internet access' }),
         h('span', { class: 'hint', id: 'net-hint', text: 'Off: the firewall confines this program to its own machine. It cannot browse or download. HTTP MCP servers (its own and shared ones) still work, because Cybertron contacts them.' }))),
+    h('div', { class: 'lan-block' },
+      h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Local network access' }),
+        h('span', { class: 'hint', id: 'lan-hint', text: 'Programs cannot reach devices on your home or office network. Add an address here to allow one.' })),
+      lanList,
+      h('div', { class: 'lan-add' }, lanInput, lanAdd),
+      h('p', { class: 'hint', id: 'lan-format', text: 'An address, a network or address:port, for example 192.168.1.20, 192.168.1.0/24 or 192.168.1.20:8080 (with a port: only that port). Up to 16 entries.' }),
+      lanOff),
     h('label', { class: 'toggle-row' },
       h('span', { class: 'switch switch-warn' }, sudo, h('span', { class: 'switch-track' })),
       h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Sudo (root on the grid VM)' }),
@@ -672,6 +747,7 @@ export function mountResources(container, botId, ctx = null) {
     botId: id,
     listUrl: `/api/bots/${id}/resources`,
     testUrl: (rid) => `/api/bots/${id}/resources/${rid}/mcp/test`,
+    acceptUrl: (rid) => `/api/bots/${id}/resources/${rid}/mcp/accept`,
     title: 'Resources',
     hint: 'Systems and MCP servers this program should know about. Names, locations and notes go into its prompt; secrets are exposed only as environment variables in its shell, and an MCP server\'s tools become tools of the program.',
     emptyText: 'Add the file shares, hosts, dashboards, APIs and MCP servers this program works with, and tell it how to use them.',
@@ -679,17 +755,69 @@ export function mountResources(container, botId, ctx = null) {
     openSettings: ctx && ctx.openSettings,
   });
 
+  /** The one PUT of the program's own settings from this view (access switches and the list). */
+  const putBot = (body) => api.put(`/api/bots/${id}`, body);
+
+  let lanBusy = false;
+  function renderLan(bot) {
+    const entries = Array.isArray(bot.local_network) ? bot.local_network : [];
+    lanOff.hidden = Boolean(bot.allow_internet) || !entries.length;
+    replace(lanList, entries.length ? entries.map((entry) => h('li', { class: 'lan-row' },
+      icon('link'), h('span', { class: 'mono lan-entry', text: entry }),
+      button(`Remove ${entry}`, { icon: 'close', iconOnly: true, cls: 'ghost small', disabled: lanBusy,
+        onClick: () => saveLan(entries.filter((e) => e !== entry)) })))
+      : h('li', { class: 'hint', text: 'No local addresses allowed.' }));
+    lanAdd.disabled = lanBusy;
+    lanInput.disabled = lanBusy;
+  }
+
+  async function saveLan(entries) {
+    lanBusy = true;
+    const bot = getBot(id);
+    if (bot) renderLan(bot);
+    try {
+      await putBot({ local_network: entries });
+      return true;
+    } catch (err) {
+      toastError(err, 'Could not change local network access');
+      return false;
+    } finally {
+      lanBusy = false;
+      refreshAccess();
+    }
+  }
+
+  async function addLan() {
+    const value = lanInput.value.trim();
+    if (!value) {
+      lanInput.focus();
+      return;
+    }
+    const bot = getBot(id);
+    const entries = Array.isArray(bot?.local_network) ? bot.local_network : [];
+    if (await saveLan([...entries, ...value.split(/[\s,]+/).filter(Boolean)])) lanInput.value = '';
+    lanInput.focus();
+  }
+  lanAdd.addEventListener('click', addLan);
+  lanInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addLan();
+    }
+  });
+
   function refreshAccess() {
     const bot = getBot(id);
     if (!bot) return;
     internet.checked = Boolean(bot.allow_internet);
     sudo.checked = Boolean(bot.allow_sudo);
+    renderLan(bot);
   }
 
   async function setAccess(input, field, value) {
     input.disabled = true;
     try {
-      await api.put(`/api/bots/${id}`, { [field]: value });
+      await putBot({ [field]: value });
     } catch (err) {
       toastError(err, 'Could not change access');
     } finally {

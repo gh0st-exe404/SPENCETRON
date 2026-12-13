@@ -162,6 +162,18 @@ class TestCliStatic(unittest.TestCase):
         for _, model in models(load(TABLE)):
             self.assertNotIn(model["tag"], self.code)
 
+    def test_relink_makes_the_link_before_asking_ollama(self):
+        body = function_body(self.text, "llm_relink")
+        self.assertLess(body.index("llm_link"), body.index("ollama_wake"))
+        self.assertNotRegex(body.split("llm_link", 1)[0], r"ollama_")
+
+    def test_the_url_override_is_a_test_hook_only(self):
+        self.assertRegex(self.text, r"# CYBERTRON_OLLAMA_URL is a test hook[^\n]*\n# [^\n]*always targets the Mac's 127.0.0.1:11434")
+        self.assertNotIn("OLLAMA_URL", function_body(self.text, "llm_link"))
+        # the app is only started for the real address
+        wake = function_body(self.text, "ollama_wake")
+        self.assertLess(wake.index('[ "$OLLAMA_URL" = "http://127.0.0.1:$OLLAMA_PORT" ] || return 1'), wake.index("open -ga Ollama"))
+
     def test_provider_registration_goes_through_the_vm(self):
         self.assertIn('guest python3 - "$@" < "$script"', self.text)
         self.assertIn("register-provider.py", function_body(self.text, "install_cli"))
@@ -306,6 +318,91 @@ class TestLocalLlmDry(unittest.TestCase):
         self.assertFalse([c for c in self.calls() if c.startswith("ollama create")])
 
 
+@unittest.skipUnless(BASH, "bash not available")
+class TestRelinkAndStatus(unittest.TestCase):
+    """start re-makes the link even when Ollama does not answer; status tells the two apart."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        write_exe(self.bin / "limactl", STUB_LIMACTL)
+        self.log = self.tmp / "calls.log"
+        self.ct = self.home / ".cybertron-test"
+        inst = self.ct / "lima" / "cybertron"
+        inst.mkdir(parents=True)
+        (inst / "lima.yaml").write_text("# stub\n")
+        (self.ct / "config").write_text("PORT=1\nLIMACTL=%s\nVERSION=0.0.0\nINSTALLED_AT=x\n" % (self.bin / "limactl"))
+        (self.ct / "local-llm").write_text("MODEL=qwen3:4b\nALIAS=cybertron-qwen3-4b\nPROVIDER_ID=3\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def env(self, **extra):
+        env = {"HOME": str(self.home), "PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % self.bin,
+               "CYBERTRON_HOME": str(self.ct), "STUB_LOG": str(self.log), "CYBERTRON_NO_OPEN": "1",
+               "CYBERTRON_LIMA_FALLBACKS": "", "CYBERTRON_OLLAMA_URL": "http://127.0.0.1:9",
+               "CYBERTRON_OLLAMA_FALLBACKS": ""}
+        env.update(extra)
+        return env
+
+    def relink(self, link_ok=True):
+        script = ('source "%s"; llm_link() { echo LINKED >> "$STUB_LOG"; return %d; }; llm_relink'
+                  % (CLI, 0 if link_ok else 1))
+        return subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(), capture_output=True, text=True, timeout=60)
+
+    def test_relink_without_ollama_still_links(self):
+        proc = self.relink()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("LINKED", self.log.read_text())
+        self.assertIn("local model linked (cybertron-qwen3-4b), but Ollama does not answer", proc.stderr)
+        self.assertIn("the link stays", proc.stderr)
+
+    def test_relink_with_ollama(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            script = 'source "%s"; llm_link() { return 0; }; llm_relink' % CLI
+            env = self.env(CYBERTRON_OLLAMA_URL="http://127.0.0.1:%d" % server.server_address[1])
+            proc = subprocess.run([SYSTEM_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=60)
+        finally:
+            server.shutdown()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("local model linked (cybertron-qwen3-4b)", proc.stdout)
+        self.assertEqual(proc.stderr, "")
+
+    def test_relink_failure_never_fails_start(self):
+        proc = self.relink(link_ok=False)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("its local model is not reachable", proc.stderr)
+
+    def status(self, ss="", curl=""):
+        proc = subprocess.run([SYSTEM_BASH, str(CLI), "status"], env=self.env(STUB_STATE="Running", STUB_SS=ss, STUB_CURL=curl),
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        js = subprocess.run([SYSTEM_BASH, str(CLI), "status", "--json"],
+                            env=self.env(STUB_STATE="Running", STUB_SS=ss, STUB_CURL=curl),
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        return proc.stdout, json.loads(js.stdout)
+
+    def test_status_wording(self):
+        sshd = 'LISTEN 0 128 127.0.0.1:11434 0.0.0.0:* users:(("sshd",pid=900,fd=9))'
+        text, js = self.status(ss=sshd, curl='{"version":"0.9.1"}')
+        self.assertIn("cybertron-qwen3-4b, linked (the VM reaches Ollama 0.9.1)", text)
+        self.assertEqual((js["local_llm_link"], js["local_llm_ollama"]), (True, True))
+        text, js = self.status(ss=sshd)
+        self.assertIn("cybertron-qwen3-4b, linked, Ollama is not running on this Mac", text)
+        self.assertEqual((js["local_llm_link"], js["local_llm_ollama"]), (True, False))
+        text, js = self.status(ss='LISTEN 0 5 127.0.0.1:11434 0.0.0.0:* users:(("python3",pid=77,fd=3))',
+                               curl='{"version":"fake"}')
+        self.assertIn('NOT linked: inside the VM "python3" holds 127.0.0.1:11434', text)
+        self.assertEqual((js["local_llm_link"], js["local_llm_ollama"]), (False, None))
+        text, js = self.status()
+        self.assertIn("cybertron-qwen3-4b, NOT linked (make the link again with:", text)
+        self.assertEqual((js["local_llm_link"], js["local_llm_ollama"]), (False, None))
+
+
 class TestRegisterProvider(unittest.IsolatedAsyncioTestCase):
     """mac/register-provider.py against the real control server (fake runtime)."""
 
@@ -346,12 +443,53 @@ class TestRegisterProvider(unittest.IsolatedAsyncioTestCase):
             rc, out, err = await self.run_script(port, "test", "--id", str(pid))
             self.assertIn("OK", out, err)
             self.assertIn("TOOLS_OK", out)
+            # without the remembered id nothing is deleted (nothing is guessed)
             rc, out, err = await self.run_script(port, "delete", "--base-url", "http://127.0.0.1:11434/v1", "--id", "0")
-            self.assertEqual((rc, out["ACTION"]), (0, "deleted"), err)
+            self.assertEqual((rc, out["ACTION"]), (0, "none"), err)
+            self.assertEqual(len((await h.call("GET", "/api/providers"))["providers"]), 2)
+            rc, out, err = await self.run_script(port, "delete", "--base-url", "http://127.0.0.1:11434/v1",
+                                                 "--id", str(pid))
+            self.assertEqual((rc, out["ACTION"], out["PROVIDER_NAME"]), (0, "deleted", "Local (Ollama on this Mac)"), err)
             names = [x["name"] for x in (await h.call("GET", "/api/providers"))["providers"]]
             self.assertEqual(names, ["Cloud"])
-            rc, out, err = await self.run_script(port, "delete", "--base-url", "http://127.0.0.1:11434/v1")
+            rc, out, err = await self.run_script(port, "delete", "--base-url", "http://127.0.0.1:11434/v1",
+                                                 "--id", str(pid))
             self.assertEqual((rc, out["ACTION"]), (0, "none"), err)
+        finally:
+            await h.close()
+
+    async def test_a_users_own_provider_is_never_taken_over(self):
+        h = await Harness.start(auth_mode="none")
+        try:
+            port = h.client.port
+            mine = (await h.call("POST", "/api/providers", {"name": "My Ollama", "base_url": "http://127.0.0.1:11434/v1",
+                                                            "model": "llama3", "protocol": "openai"}, expect=201))
+            mine_id = mine.get("provider", mine)["id"]
+            rc, out, err = await self.run_script(port, *self.register_args())
+            self.assertEqual((rc, out["ACTION"], out["PROVIDER_NAME"]), (0, "created", "Local (Ollama on this Mac)"), err)
+            pid = int(out["PROVIDER_ID"])
+            self.assertNotEqual(pid, mine_id)
+            providers = {x["id"]: x for x in (await h.call("GET", "/api/providers"))["providers"]}
+            self.assertEqual(providers[mine_id]["model"], "llama3")
+            # the user renames ours: still ours by its id, and the real name is printed
+            await h.call("PUT", "/api/providers/%d" % pid, {"name": "Mac model"})
+            rc, out, err = await self.run_script(port, *self.register_args(model="cybertron-c", pid=pid))
+            self.assertEqual((rc, out["ACTION"], int(out["PROVIDER_ID"]), out["PROVIDER_NAME"]),
+                             (0, "updated", pid, "Mac model"), err)
+            # ... but without the id a renamed one is not found again: a new one is made
+            rc, out, err = await self.run_script(port, *self.register_args(model="cybertron-d", pid=0))
+            self.assertEqual(out["ACTION"], "created", err)
+            third = int(out["PROVIDER_ID"])
+            # the remembered provider now points elsewhere: neither updated nor deleted
+            await h.call("PUT", "/api/providers/%d" % third, {"base_url": "https://llm.example/v1"})
+            rc, out, err = await self.run_script(port, "delete", "--base-url", "http://127.0.0.1:11434/v1",
+                                                 "--id", str(third))
+            self.assertEqual((rc, out["ACTION"]), (0, "none"), err)
+            rc, out, err = await self.run_script(port, *self.register_args(model="cybertron-e", pid=third))
+            self.assertEqual(out["ACTION"], "created", err)
+            after = {x["id"]: x for x in (await h.call("GET", "/api/providers"))["providers"]}
+            self.assertEqual(after[third]["base_url"], "https://llm.example/v1")
+            self.assertEqual(after[mine_id]["model"], "llama3")
         finally:
             await h.close()
 

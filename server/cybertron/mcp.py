@@ -232,6 +232,99 @@ def sanitize_tools(raw: Any) -> tuple[list[dict], int]:
     return tools, dropped
 
 
+# -- pinned tool definitions (trust on first use) ------------------------------------------------
+# A server could change what a tool says it does after the user looked at it and granted ALWAYS
+# ALLOW (a new description is a new instruction to the model). The first listing of a server is
+# adopted as it is; from then on a tool whose definition differs is "changed": it is left out of
+# every run, a call to it fails, its ALWAYS ALLOW grants are dropped, and it stays so until the
+# user accepts the new definition under Resources. A tool name the server did not list before is
+# held back the same way (otherwise renaming a tool would get around the check). Pins survive a
+# change to the connection settings (``carry_pins``): a new address or a new token is no reason
+# to trust whatever the server says next.
+MAX_PINS = 256
+
+
+def tool_digest(item: Any) -> str:
+    """sha256 of the canonical JSON of a tool definition as the server sent it:
+    ``{"name", "title", "description", "inputSchema"}`` (missing fields are null). ``title``
+    counts because it is what the model is told when ``description`` is empty."""
+    item = item if isinstance(item, dict) else {}
+    part = {"name": item.get("name"), "title": item.get("title"), "description": item.get("description"),
+            "inputSchema": item.get("inputSchema")}
+    try:
+        text = json.dumps(part, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):
+        text = json.dumps({"name": str(item.get("name")), "unserialisable": True})
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def raw_digests(raw: Any, names: Iterable[str]) -> dict[str, str]:
+    """``{tool name: digest}`` for the listed tools that made it into the cache."""
+    wanted = set(names)
+    out: dict[str, str] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict) and item.get("name") in wanted and item["name"] not in out:
+            out[item["name"]] = tool_digest(item)
+    return out
+
+
+def compare_pins(pins: Any, changed: Any, digests: dict[str, str]) -> tuple[dict, dict, list[str]]:
+    """New ``(pins, changed, newly changed names)`` after a listing. ``pins`` None (never
+    pinned): everything is adopted silently. Otherwise a tool whose digest differs from its pin,
+    or that has no pin (a new name), is "changed" until accepted. Pure function."""
+    if not isinstance(pins, dict):
+        return dict(digests), {}, []
+    pins = {str(k): v for k, v in pins.items() if isinstance(v, str)}
+    old_changed = {str(k): v for k, v in (changed if isinstance(changed, dict) else {}).items() if isinstance(v, str)}
+    new_changed: dict[str, str] = {}
+    newly: list[str] = []
+    for name, digest in digests.items():
+        if pins.get(name) != digest:            # changed, or a name not seen before
+            new_changed[name] = digest
+            if old_changed.get(name) != digest:
+                newly.append(name)
+    if len(pins) > MAX_PINS:                    # forget tools that are gone first
+        pins = {k: v for k, v in pins.items() if k in digests} | dict(
+            list((k, v) for k, v in pins.items() if k not in digests)[:max(0, MAX_PINS - len(digests))])
+    return pins, new_changed, newly
+
+
+def carry_pins(old_state: Any, old_cfg: dict, new_cfg: dict) -> str | None:
+    """The ``mcp_state`` to store when the connection settings of a server change: the cached
+    tools go, the pins stay. Same transport: each state keeps its own pins (a command server has
+    one per program). Otherwise the pins all states agree on become the seed every instance
+    starts from. None when nothing was ever pinned."""
+    raw = serialize.loads(old_state, {}) if isinstance(old_state, (str, bytes)) or old_state is None else old_state
+    if not isinstance(raw, dict):
+        return None
+    old_stdio = (old_cfg or {}).get("transport") == "stdio"
+    new_stdio = (new_cfg or {}).get("transport") == "stdio"
+    per = raw.get("bots") if old_stdio and isinstance(raw.get("bots"), dict) else {}
+    found = [raw.get("pins")] + [s.get("pins") for s in per.values() if isinstance(s, dict)]
+    found = [p for p in found if isinstance(p, dict)]
+    if not found:
+        return None
+    merged: dict[str, str] = {}
+    conflict: set[str] = set()
+    for pins in found:
+        for name, digest in pins.items():
+            if not isinstance(digest, str):
+                continue
+            if merged.setdefault(str(name), digest) != digest:
+                conflict.add(str(name))
+    merged = {k: v for k, v in merged.items() if k not in conflict}
+    out: dict[str, Any] = {"pins": merged}
+    if old_stdio and new_stdio:
+        out["bots"] = {str(k): {"pins": s["pins"]} for k, s in per.items()
+                       if isinstance(s, dict) and isinstance(s.get("pins"), dict)}
+    return serialize.dumps(out)
+
+
+def changed_names(state: dict) -> set[str]:
+    changed = state.get("changed")
+    return {str(k) for k in changed} if isinstance(changed, dict) else set()
+
+
 def server_slug(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")[:SLUG_MAX].strip("_")
     return slug or "server"
@@ -1005,10 +1098,11 @@ class McpManager:
         if serialize.dumps(state) != before:
             state["updated_ts"] = time.time()
             raw = serialize.loads(row.get("mcp_state"), {})
-            per = raw.get("bots") if isinstance(raw, dict) and isinstance(raw.get("bots"), dict) else {}
+            raw = raw if isinstance(raw, dict) else {}
+            per = raw.get("bots") if isinstance(raw.get("bots"), dict) else {}
             per[str(owner)] = state
-            self.ctx.db.x("UPDATE resources SET mcp_state=? WHERE id=?",
-                          (serialize.dumps({"bots": per}), resource_id))
+            raw["bots"] = per               # other keys (the seed pins) stay
+            self.ctx.db.x("UPDATE resources SET mcp_state=? WHERE id=?", (serialize.dumps(raw), resource_id))
             self._publish(row)
         return state
 
@@ -1131,9 +1225,123 @@ class McpManager:
         if dropped:
             log.warning("mcp resource %s (%s): %d tool(s) beyond the limit of %d were dropped",
                         resource_id, row.get("name"), dropped, MAX_TOOLS_PER_SERVER)
-        return self._save_state(resource_id, bot_id, tools=tools, dropped=dropped, server=server, last_error="",
-                                error_at=None, stale=False, fetched_at=serialize.now_iso(), fetched_ts=time.time(),
-                                fails=0, retry_ts=None)
+        before = self._state(resource_id, bot_id)
+        seed = before.get("pins")
+        if not isinstance(seed, dict):
+            seed = self._seed_pins(resource_id)
+        pins, changed, newly = compare_pins(seed, before.get("changed"),
+                                            raw_digests(raw, [t["name"] for t in tools]))
+        state = self._save_state(resource_id, bot_id, tools=tools, dropped=dropped, server=server, last_error="",
+                                 error_at=None, stale=False, fetched_at=serialize.now_iso(), fetched_ts=time.time(),
+                                 fails=0, retry_ts=None, pins=pins, changed=changed)
+        if newly:
+            self._definitions_changed(row, bot_id, newly,
+                                      new=[n for n in newly if not isinstance(seed, dict) or n not in seed])
+        return state
+
+    # -- pinned definitions -------------------------------------------------------------------
+    def _seed_pins(self, resource_id: int) -> dict | None:
+        """A command server's instance that has no pins of its own starts from the pins kept when
+        the connection settings changed (``carry_pins``), if any."""
+        row = self._row(resource_id)
+        if row is None or load_config(row).get("transport") != "stdio":
+            return None
+        raw = serialize.loads(row.get("mcp_state"), {})
+        seed = raw.get("pins") if isinstance(raw, dict) else None
+        return dict(seed) if isinstance(seed, dict) else None
+
+    def _state_bots(self, row: dict, bot_id: int) -> list[int]:
+        """The bots a state of this resource applies to: a command server's state is one
+        bot's instance; an HTTP server's state serves every bot that has the resource."""
+        owner = int(row.get("bot_id") or 0)
+        if owner:
+            return [owner]
+        if load_config(row).get("transport") == "stdio":
+            return [int(bot_id)] if bot_id else []
+        return [int(r["id"]) for r in self.ctx.db.q("SELECT id FROM bots ORDER BY id")
+                if audience.allows(self.ctx.db, audience.RESOURCE, row["id"], int(r["id"]))]
+
+    def _definitions_changed(self, row: dict, bot_id: int, names: list[str], new: list[str] | None = None) -> None:
+        """Tools of this server changed their definition: drop their ALWAYS ALLOW grants and
+        tell the audit log. (They are left out of runs while ``state["changed"]`` names them.)"""
+        removed_from: list[str] = []
+        for target in self._state_bots(row, bot_id):
+            exposed = set((self.describe(target).get(row["id"]) or {}).get("names", {}).get(n) for n in names) - {None}
+            bot = self.ctx.db.one("SELECT id, slug, allowed_tools FROM bots WHERE id=?", (target,))
+            allowed = serialize.loads(bot.get("allowed_tools"), []) if bot else []
+            if not bot or not isinstance(allowed, list) or not exposed & set(allowed):
+                continue
+            kept = [n for n in allowed if n not in exposed]
+            self.ctx.db.x("UPDATE bots SET allowed_tools=? WHERE id=?", (serialize.dumps(kept), target))
+            removed_from.append(bot["slug"])
+            with contextlib.suppress(Exception):
+                self.ctx.audit.log("system", "approval.grants_removed", {
+                    "slug": bot["slug"], "tools": sorted(exposed & set(allowed)),
+                    "reason": "MCP tool definition changed"})
+            bots = getattr(self.ctx, "bots", None)
+            if bots is not None:
+                with contextlib.suppress(Exception):
+                    bots.publish(target)
+        slug = None
+        if load_config(row).get("transport") == "stdio" and bot_id:
+            found = self.ctx.db.one("SELECT slug FROM bots WHERE id=?", (int(bot_id),))
+            slug = found["slug"] if found else None
+        log.warning("mcp resource %s (%s): tool definition changed: %s", row["id"], row.get("name"), ", ".join(names))
+        with contextlib.suppress(Exception):
+            self.ctx.audit.log("system", "mcp.tool_changed", {"resource": row.get("name"), "id": row["id"],
+                                                               "tools": names, "new": list(new or []),
+                                                               "slug": slug, "grants_removed": removed_from})
+
+    def changed_tool(self, bot_id: int, ref: ToolRef) -> str | None:
+        """The error for a call to a tool whose definition changed and was not accepted yet."""
+        row = self._row(ref.resource_id)
+        if row is None or ref.tool not in changed_names(load_state(row, bot_id)):
+            return None
+        return ('The definition of the tool "%s" of MCP server "%s" has changed since it was accepted. It cannot '
+                "be used until the user accepts the new definition under Resources."
+                % (ref.tool, _one_line(ref.resource_name, 60) or "MCP server"))
+
+    def accept_changes(self, row: dict, bot_id: int | None, digests: dict[str, str]) -> tuple[list[str], list[str]]:
+        """Accept the definitions the user was shown: ``digests`` = ``{tool name: digest}`` as the
+        API reported them. A tool is pinned only where its pending definition still has that
+        digest, so a definition that changed again after the page was loaded is never accepted
+        unseen. A command server: the instance of ``bot_id``, or (None, the shared list) every
+        instance whose pending definition is the one shown. Returns ``(accepted, stale)``; when
+        any name is stale nothing is accepted."""
+        resource_id = int(row["id"])
+        accepted: list[str] = []
+        with self.ctx.db.tx():
+            fresh = self._row(resource_id)
+            if fresh is None:
+                return [], []
+            raw = serialize.loads(fresh.get("mcp_state"), {})
+            raw = raw if isinstance(raw, dict) else {}
+            if load_config(fresh).get("transport") == "stdio":
+                per = raw.get("bots") if isinstance(raw.get("bots"), dict) else {}
+                owner = int(fresh.get("bot_id") or bot_id or 0)
+                states = [per[k] for k in per if isinstance(per[k], dict) and (not owner or k == str(owner))]
+            else:
+                states = [raw]
+            pending = [state.get("changed") if isinstance(state.get("changed"), dict) else {} for state in states]
+            stale = sorted(name for name, digest in digests.items()
+                           if not any(changed.get(name) == digest for changed in pending))
+            if stale:
+                return [], stale
+            for state, changed in zip(states, pending):
+                pins = state.get("pins") if isinstance(state.get("pins"), dict) else {}
+                for name, digest in digests.items():
+                    if changed.get(name) == digest:
+                        pins[name] = changed.pop(name)
+                        if name not in accepted:
+                            accepted.append(name)
+                if len(pins) > MAX_PINS:
+                    pins = dict(list(pins.items())[-MAX_PINS:])
+                state["pins"], state["changed"] = pins, changed
+            if accepted:
+                self.ctx.db.x("UPDATE resources SET mcp_state=? WHERE id=?", (serialize.dumps(raw), resource_id))
+        if accepted:
+            self._publish(row)
+        return accepted, []
 
     def _failed(self, resource_id: int, bot_id: int, error: str) -> dict:
         """Record a failed discovery; the next attempt waits 60 s, doubling up to 5 minutes."""
@@ -1187,8 +1395,10 @@ class McpManager:
             cfg, state = load_config(row), load_state(row, bot_id)
             usable = (cfg.get("enabled") is not False and not state.get("last_error")
                       and row["id"] not in (skip or ()))
+            changed = changed_names(state)
             out.append({"id": row["id"], "name": row.get("name") or "", "scope": "shared" if not row.get("bot_id") else "bot",
-                        "tools": state["tools"] if usable else [], "all_tools": state["tools"],
+                        "tools": [t for t in state["tools"] if t.get("name") not in changed] if usable else [],
+                        "all_tools": state["tools"], "changed": sorted(changed) if usable else [],
                         "disabled": cfg.get("disabled_tools") or [], "enabled": cfg.get("enabled") is not False})
         return out
 
@@ -1218,7 +1428,16 @@ class McpManager:
                         notices.append(notice)
                         skip.add(row["id"])
                 rows = self.rows_for_bot(bot["id"])
-        out = build_toolset(self._servers(rows, bot_id, skip))
+        servers = self._servers(rows, bot_id, skip)
+        out = build_toolset(servers)
+        for server in servers:
+            if server.get("changed") and server.get("enabled"):
+                shown = ", ".join(server["changed"][:8]) + (" …" if len(server["changed"]) > 8 else "")
+                notices.append('MCP server "%s" changed the definition of %s since it was accepted (%s), so %s left '
+                               "out until you accept the new definition under Resources."
+                               % (_one_line(server.get("name"), 60) or "MCP server",
+                                  "a tool" if len(server["changed"]) == 1 else "%d tools" % len(server["changed"]),
+                                  shown, "it is" if len(server["changed"]) == 1 else "they are"))
         if out.dropped:
             log.warning("bot %s: %d MCP tool(s) beyond the limit of %d were not offered", bot.get("slug"),
                         len(out.dropped), MAX_TOOLS_PER_BOT)
@@ -1260,6 +1479,9 @@ class McpManager:
             return {"ok": False, "text": 'MCP server "%s" has been switched off.' % label}
         if ref.tool in (cfg.get("disabled_tools") or []):
             return {"ok": False, "text": 'The tool "%s" of MCP server "%s" has been switched off.' % (ref.tool, label)}
+        blocked = self.changed_tool(int(bot["id"]), ref)
+        if blocked:
+            return {"ok": False, "text": blocked}
         # Header values and a command server's env values alike: never in a result or an error.
         secrets = secret_values(cfg)
         timeout = float(cfg.get("timeout_seconds") or DEFAULT_TIMEOUT_S)

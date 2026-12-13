@@ -1,8 +1,10 @@
 # EXAMPLE of what `gridctl firewall-sync` loads (it generates the real thing
 # from /etc/cybertron/bots/*.conf and pipes it to `nft -f -`; this file is never
-# loaded). Two bots: scout (uid 1001, display 10, internet on) and
-# vault (uid 1002, display 11, INTERNET=off). Server port 7717, CYBERTRON_AUTH=none,
-# CYBERTRON_BIND=0.0.0.0, CYBERTRON_ALLOW_FROM=192.168.64.1 (the Windows host).
+# loaded). Two bots: scout (uid 1001, display 10, internet on, local network
+# access LOCALNET=192.168.1.20:631,10.8.0.0/16) and vault (uid 1002, display 11,
+# INTERNET=off). Server port 7717, CYBERTRON_AUTH=none, CYBERTRON_BIND=0.0.0.0,
+# CYBERTRON_ALLOW_FROM=192.168.64.1 (the Windows host). /etc/resolv.conf names
+# 10.255.255.254 (WSL's DNS proxy).
 #
 # Inspect the live table with:   sudo nft list table inet cybertron
 #
@@ -20,6 +22,13 @@
 #   (e) no bot can connect to TCP 11434 anywhere: Ollama on the host has no
 #       login (windows/Setup-LocalLLM.ps1: reachable from WSL; macOS
 #       `cybertron local-llm`: forwarded to the VM's own 127.0.0.1:11434)
+#   (f) no bot reaches the home/office network: private, CGNAT, link-local and
+#       multicast destinations (IPv4 and IPv6) are rejected - except the VM's
+#       own addresses, port 53 of the DNS servers the VM itself uses, and each
+#       bot's own allow-list (Resources > Local network access, `gridctl
+#       bot-localnet`). The chain comes last, so (a)-(e) apply whatever the
+#       list says. Its last comment is a digest of the DNS servers and the
+#       lists: `gridctl firewall-check` reloads the table when it changes.
 #   (+) no TCP VNC/X11 for bots or from outside, whatever Xtigervnc does
 #   (d) the UI has no login: its port only answers this machine (loopback) and
 #       the sources in CYBERTRON_ALLOW_FROM; everything else is dropped. The
@@ -46,6 +55,17 @@ table inet cybertron {
         meta skuid { 1002 } tcp dport { 53, 853, 5355 } reject with tcp reset
         meta skuid { 1002 } oifname != "lo" meta l4proto tcp reject with tcp reset
         meta skuid { 1002 } oifname != "lo" reject
+        meta skuid { 1001, 1002 } jump bot_lan
+    }
+    chain bot_lan {
+        fib daddr type local return
+        ip daddr { 10.255.255.254 } meta l4proto { tcp, udp } th dport 53 return
+        meta skuid 1001 ip daddr 192.168.1.20 meta l4proto { tcp, udp } th dport 631 return comment "lan scout"
+        meta skuid 1001 ip daddr 10.8.0.0/16 return comment "lan scout"
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } meta l4proto tcp reject with tcp reset
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } reject
+        ip6 daddr { fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/100, 64:ff9b::f000:0/100, 64:ff9b:1::/48 } meta l4proto tcp reject with tcp reset
+        ip6 daddr { fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/104, 64:ff9b::a00:0/104, 64:ff9b::6440:0/106, 64:ff9b::7f00:0/104, 64:ff9b::a9fe:0/112, 64:ff9b::ac10:0/108, 64:ff9b::c0a8:0/112, 64:ff9b::e000:0/100, 64:ff9b::f000:0/100, 64:ff9b:1::/48 } reject comment "lan fad8102af7d7"
     }
     chain input {
         type filter hook input priority 0; policy accept;

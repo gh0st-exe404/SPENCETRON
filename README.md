@@ -92,7 +92,7 @@ only in how the Ubuntu VM is made and how the UI window is opened.
 
 ### macOS (Apple silicon)
 
-Requirements: macOS 13 or newer (tested on macOS 26), an Apple silicon Mac, about 8 GB of free
+Requirements: macOS 13 or newer (tested on macOS 26 with Lima 2.3.0), an Apple silicon Mac, about 8 GB of free
 disk, 16 GB of memory or more for more than one or two programs at a time, and
 [Lima](https://lima-vm.io) 2.3 or newer (`brew install lima`; without it the installer downloads
 the pinned Lima release and checks its checksum - it never runs Homebrew for you). Intel Macs are
@@ -113,7 +113,9 @@ best effort and untested.
 3. The UI opens at `http://127.0.0.1:7717/`, straight into the grid. Afterwards, open the app, or
    use `~/.cybertron/bin/cybertron start | stop | status | resources | local-llm | help`.
 
-Closing the window does not stop the programs; `cybertron stop` does. Everything about the Mac
+Closing the window does not stop the programs; `cybertron stop` does. `install --browser-profile
+own` opens the UI in a browser profile of its own, which your extensions never see (it runs as a
+second copy of the browser); the default is your normal profile. Everything about the Mac
 launcher - what it changes on the Mac, its security model, resizing the VM, a local model with
 Ollama, uninstalling - is in [`mac/README.md`](mac/README.md).
 
@@ -267,8 +269,11 @@ creates and tests the provider "Local (Ollama on this Mac)" through the grid (ne
 Ollama keeps listening on the Mac's `127.0.0.1` only; nothing about it is changed and nothing is
 opened to your network. The VM reaches exactly that one port through a forward on Lima's own ssh
 connection (VM `127.0.0.1:11434` to Mac `127.0.0.1:11434`), and the VM's firewall keeps the
-programs' accounts away from it. `cybertron start` re-makes the link and `cybertron status`
-reports it. `cybertron local-llm --remove` undoes it (Ollama and downloaded models stay). Details:
+programs' accounts away from it. `cybertron start` re-makes the link, also while Ollama is not
+running, so that inside the VM the port always belongs to the link and never to a program;
+`cybertron status` says "linked" or "linked, Ollama is not running". While Ollama is closed, a
+program's model request fails with "Cannot reach the model endpoint … Server disconnected": start
+the Ollama app. `cybertron local-llm --remove` undoes it (Ollama and downloaded models stay). Details:
 [`mac/README.md`](mac/README.md#a-local-model-ollama-on-the-mac).
 
 Set the provider's **context size** honestly: Cybertron compacts old conversation turns when the
@@ -312,7 +317,10 @@ allocates a display, `gridctl` creates the Linux user `bot-<slug>` and starts it
 live view appears on the right after a few seconds. Then just type in the chat.
 
 - **Approval mode** `auto` lets the bot act freely; `ask` makes every state-changing tool call
-  (shell, file writes, clicks, typing) wait for APPROVE / DENY / ALWAYS ALLOW.
+  (shell, file writes, changes to its own memory, clicks, typing) wait for APPROVE / DENY /
+  ALWAYS ALLOW.
+- **Internet access** (on by default) can be switched off in the wizard already, so the program's
+  desktop never starts with a way out. It can be changed later on the program's **RESOURCES** tab.
 - Sending a message while the bot is working **steers** it at its next step. **STOP** cancels the
   current run, **PAUSE** holds the bot, **KILL** (top right) stops every bot and refuses new runs.
 - The window titled **BOT TERMINAL** on each desktop is a live transcript of every shell command
@@ -375,6 +383,17 @@ the bot passes to it, so add only servers you trust. In approval mode `ask` ever
 waits for approval (ALWAYS ALLOW is per tool of one server: it ends when that resource is
 renamed or removed, or when another server takes over its name). KILL, STOP and PAUSE cancel
 running MCP calls and stop command servers.
+
+- **Tool definitions are pinned.** The first time a server's tools are listed, Cybertron remembers
+  each tool's name, title, description and argument schema. If the server later describes a tool
+  differently, that tool is marked **Definition changed** on the Resources tab, its ALWAYS ALLOW
+  is removed from every program, and no program gets it until you read the new description and
+  argument schema and click **ACCEPT** (both are in the audit log). A tool the server did not list
+  before is marked **New tool** and waits for you the same way, so renaming a tool does not get
+  around the check. If the definition changes again while you are reading it, ACCEPT is refused
+  and you are shown the newer one. Changing the server's address, headers, command or variables
+  keeps what you accepted: whatever the server lists next is compared with it. This stops a
+  server you approved from quietly turning a harmless tool into a different one.
 
 - **A local HTTP server must hold its port.** The control server sends the configured headers
   to whoever answers at the URL. On the VM any bot can listen on a free port of 1024 or above
@@ -504,7 +523,27 @@ What Cybertron enforces:
 - **Firewall** (`nft list table inet cybertron`): bots cannot connect to the control server port
   (on any address of the VM, nor to that port number anywhere else),
   a browser DevTools port is reachable only by its own bot, and bots with internet access switched
-  off can only reach loopback. For those bots DNS is closed too, including the system resolver's
+  off can only reach loopback.
+- **Programs cannot reach your home or office network.** Every private, link-local, shared
+  (CGNAT) and multicast address range (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`,
+  `169.254/16`, `224/4`, `240/4`, `fc00::/7`, `fe80::/10`, `ff00::/8`, and NAT64 addresses that
+  lead to them) is refused to bot accounts (chain `bot_lan`), and so is every network the VM is
+  attached to directly. That last part matters where the VM shares your home network's IPv6
+  (WSL mirrored networking, a bridged VM): there the router and the NAS have public IPv6
+  addresses. So a program cannot probe your router, printer, NAS or the cloud metadata
+  address. The internet, the VM's own addresses and the DNS server the VM uses stay reachable.
+  To let one program reach one device, add it on that program's **RESOURCES** tab under
+  **Local network access**: an address, a network or `address:port` (`192.168.1.20:631` allows
+  only that port), at most 16 entries. Entries must be private, link-local or similar addresses;
+  a device on a directly attached public IPv6 network is reached through its private IPv4 address
+  instead. Each change is audited. The control server itself is not
+  limited, so model servers and HTTP MCP servers on your network keep working.
+- **The local model port is checked before use.** Before every request to a model server on
+  the VM's loopback (`127.0.0.1:11434` and any other port), the server looks up who is
+  listening there and refuses to send anything if it is a program account. (systemd's
+  `SocketBindDeny=` would do nothing here: Ubuntu 24.04's systemd is built without BPF support.)
+  Bot accounts cannot log in over
+  ssh (`DenyGroups ngbots`). For those bots DNS is closed too, including the system resolver's
   own API (systemd-resolved over D-Bus and its varlink socket), which would otherwise look names
   up on the bot's behalf.
 - **Fail closed.** A desktop does not start unless that bot's rules are present in the live
@@ -574,6 +613,9 @@ What it does **not** protect against - read this before giving a bot real creden
   (Hyper-V/VMware/VirtualBox) isolates better.
 - **Loopback services of other bots.** The firewall cannot tell who owns a listening socket: if
   bot A starts a web server on `127.0.0.1:3000`, bot B can connect to it.
+- **An allowed local address is open to that program on every protocol you allowed.** An entry
+  without a port opens every port of that device (or network); one with a port opens it for both
+  TCP and UDP. A program with `allow sudo` can rewrite the firewall and reach the whole LAN.
 - **Internet "off" does not cover HTTP MCP servers.** They are reached through the control
   server (see MCP servers above), so a bot with Internet off can still use them.
 - **Internet "off" is network-level only.** It blocks sockets, not ideas: such a bot still talks
@@ -599,17 +641,33 @@ What the Mac launcher adds (details in [`mac/README.md`](mac/README.md#security-
   you switch on yourself: after `cybertron local-llm`, Ollama's port. Programs are kept from that
   port by the VM's firewall; a program with `allow sudo` is root in the VM and can reach Ollama
   (and pull or delete models), not anything else on the Mac's loopback.
-- **Like any VM behind NAT**, the VM can reach your LAN, including services on the Mac that
-  listen on all addresses (file sharing, AirPlay receiver, an Ollama you set to `0.0.0.0`).
+- **Programs cannot reach your LAN** (see the firewall above), including services on the Mac
+  that listen on all addresses (file sharing, AirPlay receiver, an Ollama you set to `0.0.0.0`),
+  unless you allow an address under **Local network access**. The VM itself (the control server,
+  and a program with `allow sudo`) can still reach them, like any VM behind NAT.
 - **Every local process and every user account on the Mac** can open `http://127.0.0.1:7717/`
   and so has full control of the grid while there is no login. On a Mac with more than one user
   account the installer says so; `bash mac/cybertron install --auth password` turns the login on.
 - **Port squatting.** The UI forward and the local-model link exist only while the server and the
   link hold their ports inside the VM. If the server is down, a program could listen on its port
-  and be shown on the Mac as a fake UI; if the local-model link is down (Ollama not running, the
-  VM just started), a program could listen on `127.0.0.1:11434` inside the VM and receive what the
-  server sends to the local model. `cybertron start` refuses to link when anyone but the link
-  holds that port and `cybertron status` names who does; WSL has the same exposure for the UI.
+  and be shown on the Mac as a fake UI; WSL has the same exposure for the UI. The local-model
+  link is made at every `cybertron start`, whether Ollama runs or not, so it holds
+  `127.0.0.1:11434` inside the VM from a few seconds after the start on. A program that takes the
+  port before that is named by `cybertron status`, the link is refused, and the control server
+  does not send model requests to a loopback port that a program's account listens on.
+
+## Upgrade notes
+
+- **Home network block (this release).** After the upgrade, programs can no longer reach
+  addresses on your home or office network (printers, NAS, a router's page, another PC, a model
+  server on the LAN that a program used from its own shell). If one of your programs needs such a
+  device, add its address under **RESOURCES › Local network access** of that program. The
+  control server's own connections (model providers and HTTP MCP servers on the LAN) are not
+  affected. Running desktops get the new rules at once; nothing needs restarting.
+- **Ask mode now asks before a program changes its memory** (`memory_write`). Use ALWAYS ALLOW
+  on the first request to keep the old behaviour for a program.
+- **MCP tool definitions are pinned** from the first listing after the upgrade; nothing changes
+  until a server changes a tool or lists a new one, which then waits for you under Resources.
 
 ## Upgrading from NeonGrid
 
@@ -711,7 +769,8 @@ work), `upgrade` (from the updated Cybertron folder), `uninstall`. See
 On Windows: `Start-Cybertron.ps1 -Stop` shuts the WSL distribution down. `Install-Cybertron.ps1
 -AllowFrom auto` (ssh mode) lets this PC in again after its address changed.
 
-Development without a VM (macOS/Linux): `make test` runs the unit tests, `make run-fake` starts
+Development without a VM (macOS/Linux): `make test` runs the unit tests (`make test-mac-live`,
+opt-in, installs and removes a real throw-away grid on an Apple silicon Mac), `make run-fake` starts
 the server with simulated desktops against the mock LLM (no login; `make run-fake AUTH=password`
 for the password mode). `scripts/dev-parallels.sh user@vm`
 syncs the repository to a VM over ssh and re-provisions it.
@@ -789,8 +848,9 @@ shows the numbers and changes the ceiling. Settings > About in the UI shows memo
 disk inside the VM.
 
 **Mac: the local model stops answering after the Mac slept, or Ollama was quit.**
-`~/.cybertron/bin/cybertron status` says whether the VM reaches Ollama; `cybertron start` starts
-Ollama if needed and makes the link again. `cybertron logs --server` shows the provider errors.
+`~/.cybertron/bin/cybertron status` says whether the VM reaches Ollama ("linked, Ollama is not
+running": start the Ollama app); `cybertron start` starts Ollama if needed and makes the link
+again. `cybertron logs --server` shows the provider errors.
 
 **Something is stuck after an experiment.**
 Deleting a bot in the UI removes its Linux user, home, desktop and firewall rules. Removing

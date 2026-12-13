@@ -280,6 +280,7 @@ API_ROUTES = [
     r"/api/bots/{}/brain/(import|review)", r"/api/brain/shared/import",
     r"/api/bots/{}/resources", r"/api/resources/shared",
     r"/api/bots/{}/resources/{}/mcp/test", r"/api/resources/shared/{}/mcp/test(\?bot={})?",
+    r"/api/bots/{}/resources/{}/mcp/accept", r"/api/resources/shared/{}/mcp/accept",
     r"/api/resources/shared/{}/audience", r"/api/brain/shared/{}/audience",
     r"/api/bots/{}/routines", r"/api/routines/{}", r"/api/routines/{}/run",
     r"/api/bots/{}/files", r"/api/bots/{}/file", r"/api/host",

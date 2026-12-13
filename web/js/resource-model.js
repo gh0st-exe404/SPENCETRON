@@ -35,6 +35,8 @@ export function mcpState(mcp) {
     fetchedAt: m.fetched_at || null,
     server: m.server && typeof m.server === 'object' ? m.server : null,
     tools: Array.isArray(m.tools) ? m.tools.filter((t) => t && typeof t.name === 'string') : [],
+    // Tools whose definition differs from the accepted one (not offered until accepted).
+    changed: Array.isArray(m.changed_tools) ? m.changed_tools.filter((n) => typeof n === 'string') : [],
     dropped: Number(m.dropped_tools) || 0,
     slug: m.slug || '',
     // Command servers run once per program: the program whose instance this state describes.

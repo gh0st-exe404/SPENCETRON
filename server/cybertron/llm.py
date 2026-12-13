@@ -37,6 +37,8 @@ from typing import Any, Callable, Optional
 
 import aiohttp
 
+from . import portguard
+
 log = logging.getLogger("cybertron.llm")
 
 CONNECT_TIMEOUT_S = 20
@@ -757,6 +759,9 @@ class LLMClient:
         else:
             url = self.cfg.base_url + "/chat/completions"
             new_acc = _Accumulator
+        squatter = portguard.squatter_error(url)
+        if squatter:
+            raise LLMError(squatter)
         session, own = self._open_session()
         try:
             last: LLMError | None = None
@@ -907,6 +912,10 @@ class LLMClient:
         """``GET {base_url}/models`` → model ids; ``[]`` on any failure. (Anthropic protocol:
         ``GET {root}/v1/models``, following its pagination.)"""
         if not self.cfg.base_url:
+            return []
+        squatter = portguard.squatter_error(self.cfg.base_url)
+        if squatter:
+            log.warning("not listing models: %s", squatter)
             return []
         session, own = self._open_session()
         try:

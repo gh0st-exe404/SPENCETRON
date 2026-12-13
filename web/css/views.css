@@ -84,6 +84,21 @@
 .tool-text { display: grid; gap: 2px; min-width: 0; }
 .tool-id { color: var(--text); font-size: 12.5px; overflow-wrap: anywhere; }
 .tool-row:has(input:not(:checked)) .tool-id { color: var(--muted); text-decoration: line-through; }
+.tool-changed { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin-top: 2px; }
+.badge-changed { color: var(--orange); border-color: rgba(255, 138, 0, 0.55); }
+.tool-schema { flex-basis: 100%; }
+.tool-schema summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.tool-schema pre { margin: var(--s1) 0 0; padding: var(--s2); max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.shared-changed { margin-top: var(--s2); }
+/* Access card: the local network allow-list. */
+.lan-block { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px dashed var(--line-soft); }
+.lan-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); }
+.lan-row { display: flex; align-items: center; gap: var(--s2); }
+.lan-row > .icon { color: var(--cyan); }
+.lan-entry { overflow-wrap: anywhere; }
+.lan-add { display: flex; gap: var(--s2); align-items: center; max-width: 460px; }
+.lan-add input { flex: 1; min-width: 0; }
+.lan-off { color: var(--yellow); }
 .tool-desc { color: var(--muted); font-size: 11.5px; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The read-only shared resources of a program. */
 .shared-group { display: grid; gap: var(--s4); }

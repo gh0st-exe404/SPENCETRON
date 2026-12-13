@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY, name TEXT, base_url
 CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, role TEXT, color TEXT,
      provider_id INTEGER, model TEXT, approval_mode TEXT, allowed_tools TEXT, allow_sudo INTEGER,
      allow_internet INTEGER, max_steps INTEGER, display INTEGER UNIQUE, paused INTEGER, created_at TEXT,
-     last_activity_at TEXT, brain_review TEXT DEFAULT 'off', position INTEGER, avatar_version TEXT);
+     last_activity_at TEXT, brain_review TEXT DEFAULT 'off', position INTEGER, avatar_version TEXT,
+     local_network TEXT);
 CREATE TABLE IF NOT EXISTS bot_avatars(bot_id INTEGER PRIMARY KEY, mime TEXT, data BLOB, version TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, role TEXT, kind TEXT,
          content TEXT, reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);
@@ -134,6 +135,12 @@ class Database:
             # shows the initials. A copy kept on the bot row so the Bot JSON needs no join.
             self._conn.execute("ALTER TABLE bots ADD COLUMN avatar_version TEXT")
         self._reconcile_avatars()
+        if "local_network" not in columns:
+            # The program's "Local network access" list (JSON list of entries such as
+            # "192.168.1.20:8080", cybertron_common.localnet); NULL = none. Mirrors LOCALNET= in
+            # gridctl's <slug>.conf. Every bot of an older database starts with none: the home
+            # network is closed to programs from this version on.
+            self._conn.execute("ALTER TABLE bots ADD COLUMN local_network TEXT")
         columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(resources)").fetchall()}
         # MCP servers (kind 'mcp'): ``mcp`` = configuration incl. secret headers/env (JSON),
         # ``mcp_state`` = cached tool list, server info and last error (JSON). NULL for every

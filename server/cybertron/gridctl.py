@@ -2,6 +2,7 @@
 
     await gridctl.run("bot-create", slug, str(display)) -> dict
     await gridctl.run("bot-env", slug, stdin="KEY=value\\n") -> dict
+    await gridctl.run("bot-localnet", slug, stdin="192.168.1.20:8080\\n") -> dict
 
 The real backend runs ``sudo -n /opt/cybertron/vm/gridctl <cmd> ...``. With ``CYBERTRON_FAKE=1``
 an in-memory fake stands in so the server runs on a development machine.
@@ -35,7 +36,7 @@ _DEFAULT_TIMEOUT = 120.0
 
 COMMANDS = frozenset({
     "bot-create", "bot-delete", "desktop-start", "desktop-stop", "desktop-restart", "bot-status",
-    "bot-env", "bot-sudo", "bot-internet", "firewall-sync", "list",
+    "bot-env", "bot-sudo", "bot-internet", "bot-localnet", "firewall-sync", "list",
 })
 
 
@@ -133,7 +134,7 @@ class FakeBackend:
                 raise GridctlError(f"gridctl: unknown bot {slug}")
             bot = self.bots[slug] = {
                 "display": 0, "desktop": "active", "botd": "active", "sudo": False,
-                "internet": True, "env": "",
+                "internet": True, "env": "", "localnet": [],
             }
         return bot
 
@@ -153,11 +154,16 @@ class FakeBackend:
             raise GridctlError(f"gridctl {cmd} failed: invalid slug")
         slug = args[0]
         if cmd == "bot-create":
-            if len(args) != 2 or not args[1].isdigit():
+            if len(args) not in (2, 3) or not args[1].isdigit() or args[2:] not in ((), ("on",), ("off",)):
                 raise GridctlError("gridctl bot-create failed: invalid display number")
             bot = self._bot(slug, create=True)
             bot.update(display=int(args[1]), desktop="active", botd="active")
-            return {"ok": True, "slug": slug, "display": bot["display"]}
+            if len(args) == 3:
+                bot["internet"] = args[2] == "on"
+            out = {"ok": True, "slug": slug, "display": bot["display"]}
+            if len(args) == 3:
+                out["internet"] = args[2]
+            return out
         if cmd == "bot-delete":
             self.bots.pop(slug, None)
             return {"ok": True}
@@ -177,6 +183,14 @@ class FakeBackend:
                 if line and not _ENV_LINE_RE.match(line):
                     raise GridctlError("gridctl bot-env failed: invalid env line")
             bot["env"] = text
+        elif cmd == "bot-localnet":
+            from cybertron_common import localnet
+
+            try:
+                bot["localnet"] = localnet.clean_list(stdin or "")
+            except localnet.LocalNetError as exc:
+                raise GridctlError(f"gridctl bot-localnet failed: {exc}")
+            return {"ok": True, "slug": slug, "localnet": list(bot["localnet"])}
         elif cmd in ("bot-sudo", "bot-internet"):
             if len(args) != 2 or args[1] not in ("on", "off"):
                 raise GridctlError(f"gridctl {cmd} failed: expected on|off")

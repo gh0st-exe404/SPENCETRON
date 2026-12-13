@@ -47,7 +47,7 @@ export function mountBotSettings(container, botId, ctx) {
   model.setProvider(provider.value);
   const approval = segmented('Approval mode', [
     ['auto', 'Auto', 'The program acts without asking'],
-    ['ask', 'Ask first', 'You confirm commands, file writes and screen actions'],
+    ['ask', 'Ask first', 'You confirm commands, file writes, memory changes and screen actions'],
   ], bot?.approval_mode === 'ask' ? 'ask' : 'auto', () => {
     mark();
     renderAllowed();
@@ -165,7 +165,7 @@ export function mountBotSettings(container, botId, ctx) {
       field('Model override', model.node, { hint: 'Leave empty to use the provider\'s default model.' })),
     h('h2', { text: 'Autonomy' }),
     h('div', { class: 'field' }, h('span', { class: 'label', text: 'Approval mode' }), approval.node,
-      h('p', { class: 'hint', text: 'Ask first: shell commands, file writes and clicks wait for your approval. Reading the screen and files never needs approval.' })),
+      h('p', { class: 'hint', text: 'Ask first: shell commands, file writes, memory changes and clicks wait for your approval. Reading the screen and files never needs approval.' })),
     allowedBox,
     field('Max steps per run', maxSteps, { hint: 'The run stops with a notice after this many model calls.', cls: 'narrow' }),
     h('div', { class: 'form-actions' }, saveBtn));

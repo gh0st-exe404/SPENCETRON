@@ -4,6 +4,8 @@
 #   make lint        byte-compile all Python, syntax-check all shell scripts
 #   make run-fake    mock LLM + control server with CYBERTRON_FAKE=1 on http://127.0.0.1:7717
 #   make smoke-fake  same stack, then scripts/e2e_smoke.py --lenient against it, then stop
+#   make test-mac-live  opt-in: a real throw-away grid VM on this Mac (Apple silicon, limactl):
+#                    install, status, isolation checks, stop, start, uninstall (about 3-10 min)
 #
 # The fake grid has no login, like a real install (CYBERTRON_AUTH=none). To exercise the
 # opt-in password login instead:  make run-fake AUTH=password   /   make smoke-fake AUTH=password
@@ -24,10 +26,13 @@ FAKE_PASSWORD ?= cybertron-dev
 PY_DIRS := common server botd scripts tests
 SH_DIRS := vm scripts windows mac
 
-.PHONY: test lint run-fake smoke-fake clean
+.PHONY: test test-mac-live lint run-fake smoke-fake clean
 
 test:
 	PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd:$$PWD/scripts" $(PY) -m pytest
+
+test-mac-live:
+	CYBERTRON_LIVE_MAC=1 PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd:$$PWD/scripts" $(PY) -m pytest -o addopts="-q -p no:cacheprovider" -s tests/test_mac_live.py
 
 lint:
 	@dirs=""; for d in $(PY_DIRS); do if [ -d "$$d" ]; then dirs="$$dirs $$d"; fi; done; \

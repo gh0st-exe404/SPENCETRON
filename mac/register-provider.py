@@ -8,6 +8,9 @@ Python), so it talks to the control server on the VM's own loopback. Standard li
     python3 - test     --port P --id ID
     python3 - delete   --port P --base-url URL [--id REMEMBERED]
 
+register updates the remembered provider (while it still has URL), else one with URL and NAME,
+else creates one. delete removes only the remembered provider, and only while it has URL.
+
 Output: KEY=value lines on stdout. Exit codes: 0 ok, 1 error, 3 the grid needs a login (password
 mode: nothing can be done from here; the launcher prints the values to paste instead).
 """
@@ -55,18 +58,28 @@ def same_url(a, b):
     return (a or "").rstrip("/").lower() == (b or "").rstrip("/").lower()
 
 
-def find_own(providers, remembered, base_url):
-    """The provider made earlier: the remembered id when it still has our URL, else the first
-    one with exactly our URL (never a second one)."""
-    by_url = None
+def remembered_own(providers, remembered, base_url):
+    """The provider this launcher made, by the id it remembered, and only while that provider
+    still has our URL (the user may have pointed it somewhere else since)."""
+    if not remembered:
+        return None
     for provider in providers:
-        if not same_url(provider.get("base_url"), base_url):
-            continue
-        if remembered and provider.get("id") == remembered:
+        if provider.get("id") == remembered:
+            return provider if same_url(provider.get("base_url"), base_url) else None
+    return None
+
+
+def find_own(providers, remembered, base_url, name):
+    """The provider made earlier: the remembered id when it still has our URL, else (the id was
+    lost, e.g. after an uninstall that kept the VM) the first one with exactly our URL *and* our
+    name. A provider the user made for the same URL under another name is never taken over."""
+    own = remembered_own(providers, remembered, base_url)
+    if own is not None:
+        return own
+    for provider in providers:
+        if same_url(provider.get("base_url"), base_url) and provider.get("name") == name:
             return provider
-        if by_url is None:
-            by_url = provider
-    return by_url
+    return None
 
 
 def list_providers(port):
@@ -75,7 +88,7 @@ def list_providers(port):
 
 
 def register(args):
-    own = find_own(list_providers(args.port), args.id, args.base_url)
+    own = find_own(list_providers(args.port), args.id, args.base_url, args.name)
     values = {
         "base_url": args.base_url,
         "model": args.model,
@@ -94,7 +107,7 @@ def register(args):
     provider = data.get("provider", data) if isinstance(data, dict) else {}
     print("ACTION=created")
     print("PROVIDER_ID=%d" % int(provider.get("id") or 0))
-    print("PROVIDER_NAME=%s" % args.name)
+    print("PROVIDER_NAME=%s" % (provider.get("name") or args.name))
     return 0
 
 
@@ -109,13 +122,15 @@ def test(args):
 
 
 def delete(args):
-    own = find_own(list_providers(args.port), args.id, args.base_url)
+    # only the remembered id, and only while it still has our URL: nothing is guessed here
+    own = remembered_own(list_providers(args.port), args.id, args.base_url)
     if own is None:
         print("ACTION=none")
         return 0
     call(args.port, "DELETE", "/api/providers/%d" % own["id"])
     print("ACTION=deleted")
     print("PROVIDER_ID=%d" % own["id"])
+    print("PROVIDER_NAME=%s" % own.get("name", ""))
     return 0
 
 

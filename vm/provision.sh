@@ -340,6 +340,7 @@ except OSError: pass' "$link" >/dev/null 2>&1 || true
     fi
     rm -f /etc/sudoers.d/cybertron /etc/sudoers.d/cybertron-bot-* /etc/tmpfiles.d/cybertron.conf \
         /etc/polkit-1/rules.d/49-cybertron.rules /etc/dbus-1/system.d/cybertron-offline.conf \
+        /etc/ssh/sshd_config.d/50-cybertron.conf \
         /etc/opt/chrome/policies/managed/cybertron.json /etc/chromium/policies/managed/cybertron.json
     for link in /etc/cron.deny /etc/at.deny; do
         if [ -f "$link" ]; then
@@ -589,10 +590,12 @@ install_chrome_amd64() {
     [ -x /usr/bin/google-chrome-stable ]
 }
 
+CHROMIUM_PPA_NOTE="Chromium comes from the third-party ppa:xtradeb/apps (only chromium is taken from it; --browser none skips it)"
+
 install_chromium_ppa() {
     # A real .deb build of Chromium (Ubuntu's own "chromium-browser" is a snap
     # shim, which does not work for per-user desktops or on WSL).
-    log "installing Chromium from ppa:xtradeb/apps (pinned: only chromium comes from this PPA)"
+    log "installing Chromium. $CHROMIUM_PPA_NOTE"
     cat > /etc/apt/preferences.d/cybertron-xtradeb <<'PIN'
 Explanation: Cybertron: take only Chromium from ppa:xtradeb/apps.
 Explanation: Priority 1 = never upgrade anything else to a PPA version, but
@@ -610,6 +613,35 @@ PIN
     apt_update || return 1
     apt_install chromium || return 1
     [ -x /usr/bin/chromium ]
+}
+
+# chromium_ppa_source -> the apt source file of ppa:xtradeb/apps, or nothing.
+chromium_ppa_source() {
+    local file
+    for file in /etc/apt/sources.list.d/xtradeb-ubuntu-apps-*.sources /etc/apt/sources.list.d/xtradeb-ubuntu-apps-*.list; do
+        if [ -f "$file" ]; then printf '%s\n' "$file"; return 0; fi
+    done
+    return 1
+}
+
+# Re-provisioning (every upgrade): browser security fixes. The PPA is not
+# part of unattended-upgrades, so without this the bots' Chromium would stay
+# at the version of the first install. Never fatal: no network, a slow mirror
+# or a broken PPA only cost a warning.
+upgrade_chromium_ppa() {
+    local source
+    source="$(chromium_ppa_source)" || return 0
+    dpkg-query -W -f='${Status}' chromium 2>/dev/null | grep -q 'install ok installed' || return 0
+    log "updating Chromium. $CHROMIUM_PPA_NOTE"
+    if ! timeout 120 apt-get -o DPkg::Lock::Timeout=120 -o Dir::Etc::sourcelist="$source" \
+            -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update >/dev/null 2>&1; then
+        warn "could not refresh ppa:xtradeb/apps (no network?); Chromium was not updated"
+        return 0
+    fi
+    if ! timeout 600 apt-get "${APT_OPTS[@]}" install --only-upgrade --no-install-recommends chromium; then
+        warn "updating Chromium failed; the installed version is kept"
+    fi
+    return 0
 }
 
 write_browser_policy() {
@@ -664,8 +696,11 @@ if [ "$OPT_SKIP_PACKAGES" -eq 0 ]; then
             detect_browser /usr/bin/google-chrome-stable || install_chrome_amd64 \
                 || warn "Google Chrome installation failed" ;;
         chromium)
-            detect_browser /usr/bin/chromium || install_chromium_ppa \
-                || warn "Chromium installation failed" ;;
+            if detect_browser /usr/bin/chromium; then
+                upgrade_chromium_ppa
+            else
+                install_chromium_ppa || warn "Chromium installation failed"
+            fi ;;
         none) log "skipping browser installation (--browser none)" ;;
     esac
     write_browser_policy
@@ -1099,6 +1134,24 @@ polkit.addRule(function(action, subject) {
 POLKIT
     chown root:root /etc/polkit-1/rules.d/49-cybertron.rules
     chmod 0644 /etc/polkit-1/rules.d/49-cybertron.rules
+fi
+
+# No ssh logins for bot accounts. A bot could put a key into its own
+# ~/.ssh/authorized_keys and log in over loopback: that session would run
+# outside its units (their cgroup, ProtectProc=, private /tmp). Only when
+# this machine runs an OpenSSH server with a drop-in directory (Lima does).
+if [ -d /etc/ssh/sshd_config.d ]; then
+    cat > /etc/ssh/sshd_config.d/50-cybertron.conf <<'SSHD'
+# Cybertron: bot accounts (group ngbots) never log in over ssh.
+DenyGroups ngbots
+SSHD
+    chmod 0644 /etc/ssh/sshd_config.d/50-cybertron.conf
+    if command -v sshd >/dev/null 2>&1 && ! sshd -t >/dev/null 2>&1; then
+        warn "sshd rejects its configuration with /etc/ssh/sshd_config.d/50-cybertron.conf; removing it"
+        rm -f /etc/ssh/sshd_config.d/50-cybertron.conf
+    elif [ "$OPT_NO_START" -eq 0 ]; then
+        systemctl reload ssh.service >/dev/null 2>&1 || systemctl reload sshd.service >/dev/null 2>&1 || true
+    fi
 fi
 
 # A restarted systemd-resolved has a fresh API socket: close it again for

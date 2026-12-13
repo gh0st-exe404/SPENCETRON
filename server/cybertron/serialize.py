@@ -68,6 +68,12 @@ def provider(row: dict) -> dict:
     }
 
 
+def local_network(row: dict) -> list[str]:
+    """The bot's "Local network access" entries (stored by BotService, already validated)."""
+    value = loads(row.get("local_network"), [])
+    return [str(e) for e in value if isinstance(e, str)] if isinstance(value, list) else []
+
+
 def bot_static(row: dict) -> dict:
     """The stored part of a Bot. BotService adds status/desktop/control/last_message."""
     return {
@@ -82,6 +88,7 @@ def bot_static(row: dict) -> dict:
         "allowed_tools": loads(row.get("allowed_tools"), []),
         "allow_sudo": bool(row.get("allow_sudo")),
         "allow_internet": bool(row.get("allow_internet")),
+        "local_network": local_network(row),
         "max_steps": int(row.get("max_steps") or 80),
         "display": row.get("display"),
         "position": row.get("position"),
@@ -212,6 +219,8 @@ def mcp_public(row: dict, info: dict | None = None, bot_id: int | None = None) -
     transport = cfg.get("transport") if cfg.get("transport") in MCP_TRANSPORTS else "http"
     disabled = [str(n) for n in cfg.get("disabled_tools") or [] if isinstance(n, str)]
     names = (info or {}).get("names") or {}
+    changed = state.get("changed") if isinstance(state.get("changed"), dict) else {}
+    pins = state.get("pins") if isinstance(state.get("pins"), dict) else {}
     tools = []
     for tool in state.get("tools") if isinstance(state.get("tools"), list) else []:
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
@@ -220,6 +229,15 @@ def mcp_public(row: dict, info: dict | None = None, bot_id: int | None = None) -
                  "enabled": tool["name"] not in disabled, "exposed_as": names.get(tool["name"])}
         if tool.get("note"):
             entry["note"] = str(tool["note"])
+        if tool["name"] in changed:
+            # Its definition differs from the accepted one, or it is a tool not seen before: not
+            # offered until accepted (mcp.py). The client sends ``digest`` back to accept exactly
+            # this definition, so it is shown in full: description and input schema.
+            entry["changed"] = True
+            entry["new"] = tool["name"] not in pins
+            entry["digest"] = str(changed[tool["name"]])
+            if isinstance(tool.get("input_schema"), dict):
+                entry["input_schema"] = tool["input_schema"]
         tools.append(entry)
     error = str(state.get("last_error") or "")
     out: dict = {
@@ -234,6 +252,7 @@ def mcp_public(row: dict, info: dict | None = None, bot_id: int | None = None) -
         "server": state.get("server") if isinstance(state.get("server"), dict) and state.get("server") else None,
         "tools": tools,
         "tool_count": len(tools),
+        "changed_tools": sorted(t["name"] for t in tools if t.get("changed")),
         "dropped_tools": int(state.get("dropped") or 0),
         "slug": (info or {}).get("slug"),
     }

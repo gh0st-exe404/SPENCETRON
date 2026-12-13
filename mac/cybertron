@@ -7,9 +7,13 @@
 # Commands
 #   install    [--port N] [--cpus N] [--memory GB] [--disk GB] [--with-node]
 #              [--auth none|password] [--browser auto|chrome|chromium|none]
-#              [--private-lima] [--local-llm] [--no-open] [--verbose] [--yes]
+#              [--browser-profile own|shared] [--private-lima] [--local-llm]
+#              [--no-open] [--verbose] [--yes]
 #              Create (or repair) the grid VM, copy this checkout into it,
 #              provision it and add Cybertron.app. Safe to re-run.
+#              --browser-profile own: the UI gets a browser profile of its own
+#              (Chrome, Edge, Brave, Chromium): your extensions never see it, but
+#              it runs as a second copy of the browser. shared (default): yours.
 #   start      [--no-open] [--quiet]   Start the VM if needed and open the UI.
 #   stop       [--force]               Stop the VM (all programs stop).
 #   restart                            Stop, then start (hands memory back to macOS).
@@ -435,11 +439,16 @@ preflight() {
     fi
 }
 
-# pid of our Lima host agent, if it runs.
+# pid of our Lima host agent, if it runs (a stale pid file whose number now belongs to another
+# program does not count).
 hostagent_pid() {
     local pid
     pid="$(cat "$INSTANCE_DIR/ha.pid" 2>/dev/null || true)"
-    is_uint "$pid" && kill -0 "$pid" 2>/dev/null && printf '%s' "$pid"
+    is_uint "$pid" && kill -0 "$pid" 2>/dev/null || return 0
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+        *hostagent*) printf '%s' "$pid" ;;
+    esac
+    return 0
 }
 
 # check_port PORT: exit 4 if anything but our own host agent listens on it.
@@ -627,6 +636,9 @@ copy_code() {
     [ $rc -eq 0 ] || die 1 "copying the code into the VM failed (exit $rc)."
 }
 
+# sed expression that hides the value on provision.sh's "Setup token:" line.
+TOKEN_MASK='s/\([Ss]etup token:[[:space:]]*\)[A-Za-z0-9_-]\{8,\}/\1(hidden; it is in \/etc\/cybertron\/setup-token inside the VM)/'
+
 # provision ARGS...: run vm/provision.sh in the guest; exit 5 on failure.
 provision() {
     local log="$LOG_DIR/install.log" rc esc
@@ -640,8 +652,10 @@ provision() {
     { printf '=== %s provision.sh --bind 127.0.0.1 --port %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(port)" "$*"; } > "$log"
     esc="$(printf '\033')"
     # The UI is bound to the guest's loopback: Lima's forward is the only way in.
+    # The setup token (password login) never reaches the log or the screen: the summary says
+    # how to read it in the VM.
     guest sudo bash "$GUEST_SRC/vm/provision.sh" --bind 127.0.0.1 --port "$(port)" "$@" 2>&1 |
-        sed -u "s/${esc}\[[0-9;]*m//g" | tee -a "$log" |
+        sed -u -e "s/${esc}\[[0-9;]*m//g" -e "$TOKEN_MASK" | tee -a "$log" |
         while IFS= read -r line; do
             if [ "$OPT_VERBOSE" -eq 1 ]; then
                 printf '    %s\n' "$line"
@@ -815,6 +829,10 @@ agent_loaded() { launchctl print "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1; }
 # ---------------------------------------------------------------------------
 # Browser
 # ---------------------------------------------------------------------------
+# The UI's own browser profile (install --browser-profile own); only Chromium-family browsers.
+BROWSER_PROFILE_DIR="$CT_HOME/browser-profile"
+browser_profile() { [ "$(cfg_get BROWSER_PROFILE)" = own ] && printf 'own' || printf 'shared'; }
+
 # Prints the command `open` runs, one argument per line.
 open_command() {
     local url="$1" name dir
@@ -822,6 +840,9 @@ open_command() {
         for dir in /Applications "$HOME/Applications"; do
             if [ -d "$dir/$name.app" ]; then
                 printf '%s\n' open -na "$dir/$name.app" --args "--app=$url"
+                if [ "$(browser_profile)" = own ]; then
+                    printf '%s\n' "--user-data-dir=$BROWSER_PROFILE_DIR" --no-first-run --no-default-browser-check
+                fi
                 return 0
             fi
         done
@@ -842,7 +863,9 @@ open_ui() {
 # -> Mac 127.0.0.1:11434); host loopback stays closed for everything else.
 # ---------------------------------------------------------------------------
 OLLAMA_PORT=11434
-OLLAMA_URL="${CYBERTRON_OLLAMA_URL:-http://127.0.0.1:$OLLAMA_PORT}"   # the Mac side only
+# CYBERTRON_OLLAMA_URL is a test hook: it only moves the Mac-side checks (version, model list,
+# capabilities) to another address. The link always targets the Mac's 127.0.0.1:11434.
+OLLAMA_URL="${CYBERTRON_OLLAMA_URL:-http://127.0.0.1:$OLLAMA_PORT}"
 OLLAMA_FALLBACKS="${CYBERTRON_OLLAMA_FALLBACKS-/opt/homebrew/bin/ollama /usr/local/bin/ollama /Applications/Ollama.app/Contents/Resources/ollama}"
 LLM_PROVIDER_NAME="Local (Ollama on this Mac)"
 LLM_ALIAS_PREFIX="cybertron-"
@@ -966,6 +989,8 @@ ollama_version() {
 ollama_wake() {
     local waited=0
     [ -n "$(ollama_version)" ] && return 0
+    # The app serves only the default address: with the test hook set, starting it cannot help.
+    [ "$OLLAMA_URL" = "http://127.0.0.1:$OLLAMA_PORT" ] || return 1
     [ -d /Applications/Ollama.app ] || return 1
     open -ga Ollama >/dev/null 2>&1 || return 1
     while [ "$waited" -lt 30 ]; do
@@ -1030,16 +1055,19 @@ llm_guest_version() {
 }
 
 # Re-applied by start (the link ends with the VM). Never fails start.
+# The link is made first and whether Ollama answers does not matter for it: the forward needs no
+# Ollama, and while it exists sshd holds the VM's 127.0.0.1:11434, so no program can take that
+# port and pose as the local model while Ollama is not running.
 llm_relink() {
     [ -f "$LLM_STATE" ] || return 0
-    if ! ollama_wake; then
-        warn "Ollama does not answer on this Mac, so the grid's local model ($(llm_get ALIAS)) will not work. Start Ollama, then: $(cli_hint) start"
+    if ! llm_link; then
+        warn "the grid runs, but its local model is not reachable. Try: $(cli_hint) local-llm"
         return 0
     fi
-    if llm_link; then
+    if ollama_wake; then
         info "local model linked ($(llm_get ALIAS))"
     else
-        warn "the grid runs, but its local model is not reachable. Try: $(cli_hint) local-llm"
+        warn "local model linked ($(llm_get ALIAS)), but Ollama does not answer on this Mac, so the model will not work until it runs. Start Ollama (the link stays)."
     fi
     return 0
 }
@@ -1066,7 +1094,7 @@ llm_print_values() {
 # Commands
 # ---------------------------------------------------------------------------
 cmd_install() {
-    local opt_port="" opt_cpus="" opt_mem="" opt_disk="" opt_node=0 opt_auth="" opt_browser="" opt_private=0 opt_open=1 opt_llm=0
+    local opt_port="" opt_cpus="" opt_mem="" opt_disk="" opt_node=0 opt_auth="" opt_browser="" opt_profile="" opt_private=0 opt_open=1 opt_llm=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --port) need_uint "$1" "${2:-}"; opt_port="$2"; shift 2 ;;
@@ -1076,6 +1104,7 @@ cmd_install() {
             --with-node) opt_node=1; shift ;;
             --auth) case "${2:-}" in none|password) opt_auth="$2" ;; *) die 2 "--auth is none or password" ;; esac; shift 2 ;;
             --browser) case "${2:-}" in auto|chrome|chromium|none) opt_browser="$2" ;; *) die 2 "--browser is auto, chrome, chromium or none" ;; esac; shift 2 ;;
+            --browser-profile) case "${2:-}" in own|shared) opt_profile="$2" ;; *) die 2 "--browser-profile is own or shared" ;; esac; shift 2 ;;
             --private-lima) opt_private=1; shift ;;
             --local-llm) opt_llm=1; shift ;;
             --no-open) opt_open=0; shift ;;
@@ -1095,6 +1124,11 @@ cmd_install() {
     fi
     mkdir -p "$CT_HOME" "$LOG_DIR" && chmod 700 "$CT_HOME" || die 1 "cannot create $CT_HOME"
     [ -f "$CT_HOME/$HOME_MARKER" ] || printf 'Cybertron home: "cybertron uninstall" deletes this folder.\n' > "$CT_HOME/$HOME_MARKER"
+    if [ -n "$opt_profile" ]; then
+        cfg_set BROWSER_PROFILE "$opt_profile"
+        # back to the shared profile: the UI's own one is of no further use
+        if [ "$opt_profile" = shared ] && [ -d "$BROWSER_PROFILE_DIR" ]; then rm -rf "$BROWSER_PROFILE_DIR"; fi
+    fi
     resolve_lima "$opt_private"
     info "macOS $(sw_vers -productVersion), $(host_arch), $HW_NCPU cores, $HW_RAM_GB GB memory, $(free_gb) GB free disk"
     info "Lima $(limactl_version_of "$LIMACTL") ($(tildify "$LIMACTL"))"
@@ -1327,7 +1361,7 @@ cmd_status() {
         esac
     done
     local installed=false state="Absent" cpus="" mem="" disk="" ui=false hostmem="" autostart=off lv="" p
-    local llm_alias="" llm_link=null llm_ver="" llm_who=""
+    local llm_alias="" llm_link=null llm_ollama=null llm_ver="" llm_who=""
     p="$(port)"
     if is_installed; then
         installed=true
@@ -1344,23 +1378,26 @@ cmd_status() {
             llm_alias="$(llm_get ALIAS)"
             if [ "$state" = "Running" ]; then
                 llm_who="$(llm_guest_listeners)"
-                if [ -n "$llm_who" ] && printf '%s\n' "$llm_who" | grep -qv '"sshd"'; then
+                if [ -z "$llm_who" ]; then
+                    llm_link=false     # nobody holds the port: the link is not there
+                elif printf '%s\n' "$llm_who" | grep -qv '"sshd"'; then
                     llm_link=false     # somebody else holds the port: never call that "linked"
                     llm_who="$(printf '%s\n' "$llm_who" | grep -v '"sshd"' | sed -n 's/.*users:((\("[^"]*"\).*/\1/p' | head -n 1)"
                 else
                     llm_who=""
+                    llm_link=true      # sshd holds it: the link is there, whether Ollama answers or not
                     llm_ver="$(llm_guest_version)"
-                    if [ -n "$llm_ver" ]; then llm_link=true; else llm_link=false; fi
+                    if [ -n "$llm_ver" ]; then llm_ollama=true; else llm_ollama=false; fi
                 fi
             fi
         fi
     fi
     if [ -f "$AGENT_PLIST" ]; then autostart=on; fi
     if [ "$as_json" -eq 1 ]; then
-        printf '{"installed": %s, "state": %s, "cpus": %s, "memory_gb": %s, "disk_gb": %s, "port": %s, "url": %s, "ui": %s, "host_memory_mb": %s, "autostart": %s, "local_llm": %s, "local_llm_link": %s, "version": %s, "lima_version": %s, "home": %s}\n' \
+        printf '{"installed": %s, "state": %s, "cpus": %s, "memory_gb": %s, "disk_gb": %s, "port": %s, "url": %s, "ui": %s, "host_memory_mb": %s, "autostart": %s, "local_llm": %s, "local_llm_link": %s, "local_llm_ollama": %s, "version": %s, "lima_version": %s, "home": %s}\n' \
             "$installed" "$(json_str "$state")" "$(json_num "$cpus")" "$(json_num "$mem")" "$(json_num "$disk")" \
             "$(json_num "$p")" "$(json_str "$(ui_url)")" "$ui" "$(json_num "$hostmem")" "$(json_str "$autostart")" \
-            "$( [ -n "$llm_alias" ] && json_str "$llm_alias" || printf null)" "$llm_link" \
+            "$( [ -n "$llm_alias" ] && json_str "$llm_alias" || printf null)" "$llm_link" "$llm_ollama" \
             "$(json_str "$(cfg_get VERSION)")" "$(json_str "$lv")" "$(json_str "$CT_HOME")"
         [ "$installed" = true ] || return 6
         return 0
@@ -1381,12 +1418,17 @@ cmd_status() {
     say "  Autostart:  $autostart"
     if [ -n "$llm_alias" ]; then
         case "$llm_link" in
-            true) say "  Local LLM:  $llm_alias, linked (the VM reaches Ollama $llm_ver)" ;;
+            true)
+                if [ "$llm_ollama" = true ]; then
+                    say "  Local LLM:  $llm_alias, linked (the VM reaches Ollama $llm_ver)"
+                else
+                    say "  Local LLM:  $llm_alias, linked, Ollama is not running on this Mac (start the Ollama app)"
+                fi ;;
             false)
                 if [ -n "$llm_who" ]; then
                     say "  Local LLM:  $llm_alias, NOT linked: inside the VM ${llm_who:-a program} holds 127.0.0.1:$OLLAMA_PORT"
                 else
-                    say "  Local LLM:  $llm_alias, NOT linked (start Ollama, then: $(cli_hint) start)"
+                    say "  Local LLM:  $llm_alias, NOT linked (make the link again with: $(cli_hint) start)"
                 fi ;;
             *) say "  Local LLM:  $llm_alias (linked when the grid starts)" ;;
         esac
@@ -1730,7 +1772,7 @@ cmd_local_llm() {
     fi
 
     step "Adding the provider to the grid"
-    local out pid action
+    local out pid action pname
     out="$(guest_provider register --port "$(port)" --base-url "$LLM_BASE_URL" --model "$alias" --context "$ctx" \
         --max-output "$M_OUT" --vision "$( [ "$M_VISION" = true ] && printf 1 || printf 0)" \
         --id "$(llm_provider_id)" --name "$LLM_PROVIDER_NAME")"; rc=$?
@@ -1745,10 +1787,13 @@ cmd_local_llm() {
     [ $rc -eq 0 ] || { printf '%s\n' "$out" | sed 's/^/    /' >&2; die 1 "the grid did not accept the provider."; }
     pid="$(printf '%s\n' "$out" | sed -n 's/^PROVIDER_ID=\([0-9]*\)$/\1/p')"
     action="$(printf '%s\n' "$out" | sed -n 's/^ACTION=//p')"
+    pname="$(printf '%s\n' "$out" | sed -n 's/^PROVIDER_NAME=//p' | head -n 1)"
+    [ -n "$pname" ] || pname="$LLM_PROVIDER_NAME"
     is_uint "$pid" && [ "$pid" -gt 0 ] || die 1 "the grid did not return a provider id."
     llm_set PROVIDER_ID "$pid"
-    if [ "$action" = updated ]; then info "updated the existing provider '$(printf '%s\n' "$out" | sed -n 's/^PROVIDER_NAME=//p')' (no second one was made)"
-    else info "created the provider '$LLM_PROVIDER_NAME'"; fi
+    llm_set PROVIDER_NAME "$pname"
+    if [ "$action" = updated ]; then info "updated the existing provider '$pname' (no second one was made)"
+    else info "created the provider '$pname'"; fi
 
     step "Testing it through the grid (a reply, then a tool call)"
     info "loading a model for the first time can take a few minutes"
@@ -1765,31 +1810,36 @@ cmd_local_llm() {
     rm -f "$LOG_DIR/ollama-ps.log"
     if [ "$okv" != 1 ]; then die 1 "the model did not answer through the grid. The provider stays; fix it and press TEST in Settings > LLM Providers."; fi
     [ "$toolsv" = 1 ] || warn "Cybertron bots work through tool calls; with this result they will not work reliably. Try another model: $(cli_hint) local-llm --model <tag>"
-    ok "Local model ready: '$LLM_PROVIDER_NAME' ($alias). Choose it for a program in the grid."
+    ok "Local model ready: '$pname' ($alias). Choose it for a program in the grid."
     say "  The link is re-made by '$(cli_hint) start'. Remove it all with: $(cli_hint) local-llm --remove"
     return 0
 }
 
 llm_remove() {
     if [ ! -f "$LLM_STATE" ]; then ok "No local model is set up; nothing to remove."; return 0; fi
-    local alias model pid state rc out
+    local alias model pid state rc out pname
     alias="$(llm_get ALIAS)"; model="$(llm_get MODEL)"; pid="$(llm_provider_id)"
-    say "This removes the provider '$LLM_PROVIDER_NAME' from the grid, the link to Ollama and"
+    pname="$(llm_get PROVIDER_NAME)"; [ -n "$pname" ] || pname="$LLM_PROVIDER_NAME"
+    say "This removes the provider '$pname' from the grid, the link to Ollama and"
     say "$(tildify "$LLM_STATE"). Programs that used it need another provider."
     confirm "Remove the local model from the grid?" "$(cli_hint) local-llm --remove --yes"
     state="$(vm_state)"
     if [ "$state" = "Running" ]; then
-        if ui_up "$(port)"; then
+        if [ "$pid" -eq 0 ]; then
+            say "  No provider id was remembered, so no provider was removed. If '$pname' is still in"
+            say "  Settings > LLM Providers, delete it there."
+        elif ui_up "$(port)"; then
             out="$(guest_provider delete --port "$(port)" --base-url "$LLM_BASE_URL" --id "$pid")"; rc=$?
             case "$rc" in
-                0) printf '%s\n' "$out" | grep -q '^ACTION=deleted' && info "provider removed" || info "the provider was already gone" ;;
-                3) say "  The grid has a password login: delete '$LLM_PROVIDER_NAME' yourself in Settings > LLM Providers." ;;
+                0) if printf '%s\n' "$out" | grep -q '^ACTION=deleted'; then info "provider '$pname' removed"
+                   else info "provider $pid is gone or no longer points at $LLM_BASE_URL; it was left alone"; fi ;;
+                3) say "  The grid has a password login: delete '$pname' yourself in Settings > LLM Providers." ;;
                 *) warn "could not remove the provider: $out" ;;
             esac
         fi
         llm_unlink && info "link removed"
     else
-        say "  The grid is stopped: the link is already gone. Delete '$LLM_PROVIDER_NAME' in Settings > LLM Providers after the next start."
+        say "  The grid is stopped: the link is already gone. Delete '$pname' in Settings > LLM Providers after the next start."
     fi
     rm -f "$LLM_STATE"
     if [ -n "$alias" ] && find_ollama && [ -n "$(ollama_version)" ] && ollama_has "$alias"; then
@@ -1867,14 +1917,13 @@ cmd_logs() {
             else guest sudo journalctl -u cybertron --no-pager -n 200; fi
             ;;
         vm)
-            local f files=""
+            local f files=()
             for f in "$INSTANCE_DIR/ha.stderr.log" "$INSTANCE_DIR"/serial*.log "$LOG_DIR/lima.log"; do
-                [ -f "$f" ] && files="$files $f"
+                [ -f "$f" ] && files+=("$f")
             done
-            [ -n "$files" ] || die 1 "no VM logs yet."
+            [ ${#files[@]} -gt 0 ] || die 1 "no VM logs yet."
             if [ "$follow" -eq 1 ]; then
-                # shellcheck disable=SC2086
-                tail -n 50 -f $files
+                tail -n 50 -f ${files[@]+"${files[@]}"}
             else
                 for f in "$INSTANCE_DIR/ha.stderr.log" "$INSTANCE_DIR"/serial*.log "$LOG_DIR/lima.log"; do
                     [ -f "$f" ] || continue
@@ -1938,8 +1987,19 @@ cmd_uninstall() {
     if [ -e "$CT_HOME" ] && ! safe_home; then
         die 1 "$CT_HOME does not look like a Cybertron folder; not deleting it."
     fi
-    local has_vm=0
+    local has_vm=0 lima_found=0
     [ -f "$INSTANCE_DIR/lima.yaml" ] && has_vm=1
+    if [ "$has_vm" -eq 1 ]; then
+        # Before anything is removed: without Lima the VM can be neither deleted nor stopped.
+        LIMACTL=""
+        find_usable_lima && lima_found=1
+        if [ "$lima_found" -eq 0 ]; then
+            [ "$keep_vm" -eq 1 ] || die 3 "Lima is needed to delete the VM but was not found. Install Lima, or delete $(tildify "$LIMA_HOME") yourself after making sure the VM is not running."
+            if [ -n "$(hostagent_pid)" ]; then
+                die 3 "the grid VM is still running (Lima host agent, pid $(hostagent_pid)), and Lima was not found, so it cannot be stopped. Nothing was removed. Install Lima again and run: $(cli_hint) stop, then the uninstall again."
+            fi
+        fi
+    fi
     say "This removes:"
     [ -e "$AGENT_PLIST" ] && say "  - autostart ($(tildify "$AGENT_PLIST"))"
     [ -e "$APP_PATH" ] && say "  - $(tildify "$APP_PATH")"
@@ -1965,10 +2025,7 @@ cmd_uninstall() {
         rm -f "$AGENT_PLIST"
     fi
     if [ "$has_vm" -eq 1 ]; then
-        LIMACTL=""
-        if ! find_usable_lima; then
-            [ "$keep_vm" -eq 1 ] || die 3 "Lima is needed to delete the VM but was not found. Install Lima, or delete $(tildify "$LIMA_HOME") yourself after making sure the VM is not running."
-        else
+        if [ "$lima_found" -eq 1 ]; then
             if [ "$keep_vm" -eq 1 ]; then
                 if [ "$(vm_state)" = "Running" ]; then
                     step "Stopping the grid VM (kept)"

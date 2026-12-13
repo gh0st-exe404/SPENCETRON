@@ -67,13 +67,14 @@ print one JSON object on stdout; non-zero and `{"error": "..."}` on failure.
 
 | Command | Effect |
 |---|---|
-| `bot-create <slug> <display_num>` | create user/group/home, `.conf`, empty `.env`, run dir, XFCE defaults (Tron wallpaper/theme, panel, desktop launchers for Chrome + Terminal), enable+start desktop and botd units, firewall-sync. Idempotent. |
+| `bot-create <slug> <display_num> [on\|off]` | the optional third argument sets `INTERNET=` before the desktop first starts (default: keep the conf's value, `on` for a new bot); create user/group/home, `.conf`, empty `.env`, run dir, XFCE defaults (Tron wallpaper/theme, panel, desktop launchers for Chrome + Terminal), enable+start desktop and botd units, firewall-sync. Idempotent. |
 | `bot-delete <slug>` | stop+disable units, kill the user's processes, `userdel -r`, remove conf/env/run dir, firewall-sync |
 | `desktop-start|desktop-stop|desktop-restart <slug>` | start/stop/restart both units (desktop then botd) |
 | `bot-status <slug>` | `{"desktop":"active|inactive|failed|activating","botd":"...","display":N}` |
 | `bot-env <slug>` | replace `<slug>.env` with stdin (validated `^[A-Z_][A-Z0-9_]*=.*$` lines), restart botd |
 | `bot-sudo <slug> on|off` | add/remove `/etc/sudoers.d/cybertron-bot-<slug>` (NOPASSWD ALL) |
 | `bot-internet <slug> on|off` | record in conf (`INTERNET=on|off`), firewall-sync |
+| `bot-localnet <slug>` | replace the bot's local network allow-list with stdin (one entry per line, at most 16; see Deviations "Local network"), record in conf (`LOCALNET=a,b`), firewall-sync; exit 2 on an invalid entry, nothing changed |
 | `firewall-sync` | rebuild nft table `inet cybertron` from all `.conf` files: (a) each `CDP_PORT` on loopback reachable only by that bot's uid; (b) bots with `INTERNET=off` may only reach loopback; (c) bot uids may not connect to other bots' anything on loopback except port 7717 is NOT needed by bots either — block it for `ngbots`; (d) the UI port restriction of §4.1 (chain `input`), from `cybertron.env`. |
 | `access` | read-only: `{"auth","bind","port","restricted":bool,"allow_from":[..],"invalid":[..],"summary":str}` — who may reach the UI port (§4.1) |
 | `allow-from-check <list>` | read-only: validate a `CYBERTRON_ALLOW_FROM` value strictly → `{"allow_from":"a,b","entries":[..]}`, exit 2 on an invalid entry |
@@ -252,6 +253,7 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
  "approval_mode":"auto|ask",                      // ask = confirm write/screen tools
  "allowed_tools":["shell_exec"],                  // "always allow" list used in ask mode
  "allow_sudo":false,"allow_internet":true,"max_steps":80,
+ "local_network":["192.168.1.20:631"],            // home/office addresses it may reach (Deviations "Local network")
  "status":"offline|starting|idle|working|waiting_user|waiting_approval|paused|error",
  "status_detail":"",                              // e.g. current tool, or error text
  "desktop":"running|stopped|starting|failed","display":10,
@@ -299,8 +301,9 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
  // read-only, ignored on PUT:
  "status":"ok|error|untested","last_error":"","fetched_at":"ISO|null",
  "server":{"name","version","protocol"}|null,
- "tools":[{"name","description","enabled":bool,"exposed_as":"mcp__<slug>__<tool>","note"?}],
+ "tools":[{"name","description","enabled":bool,"exposed_as":"mcp__<slug>__<tool>","note"?,"changed"?:true,"new"?:bool,"digest"?,"input_schema"?}],
  "tool_count":5,"dropped_tools":0,"slug":"server_slug",
+ "changed_tools":["name"],                               // definition differs from the accepted one (Deviations "MCP tool pins")
  "state_bot_id":1|null}                                  // stdio only: the bot whose instance the state above describes
 
 // Routine
@@ -334,7 +337,7 @@ GET/POST /api/bots                      POST body: {"name","role","color","provi
 PUT  /api/bots/order {"order":[id,..]}  → {"bots":[Bot] in the new order}; order = every bot id exactly once, saved
                                           atomically as positions 1..n. 400 = not a list of ids / an id twice,
                                           409 = not the current set of bots (one was added or removed meanwhile).
-GET/PUT/DELETE /api/bots/{id}           PUT accepts any of the editable Bot fields (incl. allow_sudo, allow_internet → gridctl)
+GET/PUT/DELETE /api/bots/{id}           PUT accepts any of the editable Bot fields (incl. allow_sudo, allow_internet, local_network → gridctl)
 GET/PUT/DELETE /api/bots/{id}/avatar   the program's picture, shown instead of the initials (never given to the model).
                                         PUT: raw body, PNG/JPEG/WebP by content (not GIF/SVG), ≤ 200 KB, ≤ 512×512 px
                                           → {"ok":true,"bot":Bot}; 400 = not acceptable, 413 = too large.
@@ -380,6 +383,9 @@ PUT  /api/resources/shared/{rid}/audience {"audience": null | [bot id]}   who it
 POST /api/bots/{id}/resources/{rid}/mcp/test            connect to an MCP server (own or shared with it) as that bot, list its tools, cache them (404 for a shared one not shared with it)
 POST /api/resources/shared/{rid}/mcp/test[?bot=<id>]    same for a shared one; ?bot is required for transport "stdio"; 403 when not shared with that bot
                                         → {"ok":bool,"server":{"name","version","protocol"}|null,"tools":[..],"error":str|null,"resource":Resource}
+POST /api/bots/{id}/resources/{rid}/mcp/accept          accept the changed definitions shown, body {"digests":{name: digest}}; 409 when one changed again
+POST /api/resources/shared/{rid}/mcp/accept             same for a shared one (a command server: each instance whose pending definition is the one shown)
+                                        → {"ok":true,"accepted":[name],"resource":Resource}
 GET/POST /api/bots/{id}/routines        PUT/DELETE /api/routines/{id}     POST /api/routines/{id}/run
 GET  /api/bots/{id}/files?path=         GET /api/bots/{id}/file?path=     PUT /api/bots/{id}/file?path= (upload, raw body, ≤ 200 MB)
 GET  /api/audit?limit=200               → {"entries":[{"id","at","actor":"user|bot:<slug>|system","action","detail"}]}
@@ -416,7 +422,7 @@ providers(id INTEGER PRIMARY KEY, name TEXT, base_url TEXT, api_key TEXT, model 
           verify_tls INTEGER, vision INTEGER, context_tokens INTEGER, max_output_tokens INTEGER,
           temperature REAL, extra_body TEXT, is_default INTEGER, protocol TEXT DEFAULT 'openai');
 bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, role TEXT, color TEXT, provider_id INTEGER,
-     model TEXT, approval_mode TEXT, allowed_tools TEXT, allow_sudo INTEGER, allow_internet INTEGER,
+     model TEXT, approval_mode TEXT, allowed_tools TEXT, allow_sudo INTEGER, allow_internet INTEGER, local_network TEXT,
      max_steps INTEGER, display INTEGER UNIQUE, paused INTEGER, created_at TEXT, last_activity_at TEXT,
      brain_review TEXT DEFAULT 'off',                       -- first-start brain review: off | pending | done
      position INTEGER,                                      -- place in the program list, ascending (ties: id)
@@ -523,6 +529,7 @@ for them. Foundation routes only call the methods above for anything run-related
   next screen tool result is prefixed with "Note: a human just used the desktop; re-inspect it".
 - Approvals (`approval_mode == "ask"`): tools with `TOOL_CLASS` `write` or `screen` (except
   `browser_snapshot`, `browser_wait`, `desktop_screenshot`, `browser_scroll`, `desktop_windows` list)
+  and the server tool `memory_write` (it changes what the program is told in every later run)
   need approval unless in `allowed_tools`; create Approval, status `waiting_approval`, wait (no
   timeout while the UI is the only client; expire after 24 h). `always:true` adds the tool to the
   bot's `allowed_tools`. Deny → tool result "Denied by the user." and the run continues.
@@ -662,10 +669,30 @@ Bot terminology in the UI: bots are "PROGRAMS", the user is "USER", the VM is "T
   with `vm/provision.sh --bind 127.0.0.1 --port <P>`, so the access model is the WSL one.
 - `local-llm`: Ollama stays on the Mac's `127.0.0.1:11434`; the guest gets
   `127.0.0.1:11434` through `ssh -O forward -R 127.0.0.1:11434:127.0.0.1:11434` on Lima's control
-  master, re-applied by `start` and checked by `status` (the guest listener must be `sshd`). The
-  provider (`base_url http://127.0.0.1:11434/v1`, model `cybertron-<tag>` = an Ollama alias with
-  `num_ctx`) is created or updated by `mac/register-provider.py` run with the guest's `python3`;
-  bots are kept off the port by the existing nft rule `meta skuid <bot> tcp dport 11434 reject`.
+  master, re-applied by `start` before (and regardless of) the Mac-side Ollama check, so sshd
+  holds the guest port whenever a local model is configured, and checked by `status` (the guest
+  listener must be `sshd`; `status --json` has `local_llm_link` = sshd holds it and
+  `local_llm_ollama` = Ollama answers through it). The provider (`base_url
+  http://127.0.0.1:11434/v1`, model `cybertron-<tag>` = an Ollama alias with `num_ctx`) is created
+  or updated by `mac/register-provider.py` run with the guest's `python3`: register updates the
+  remembered id while its URL matches, else a provider with that URL and the launcher's name, else
+  creates one; delete removes only the remembered id, and only while its URL matches. Id and real
+  name are kept in `$CYBERTRON_HOME/local-llm`. Bots cannot connect to the port (nft rule
+  `meta skuid <bot> tcp dport 11434 reject`). That rule does not stop a bot from binding the port
+  while the link is down; the server's `portguard` then refuses to send model requests to it.
+  `CYBERTRON_OLLAMA_URL` is a test hook for the Mac-side checks only (it never starts the Ollama
+  app and never changes the forward's target).
+- `install --browser-profile own|shared` (config `BROWSER_PROFILE`, default shared): with `own`,
+  `open` adds `--user-data-dir=$CYBERTRON_HOME/browser-profile --no-first-run
+  --no-default-browser-check` for Chrome/Edge/Brave/Chromium; the folder is removed by
+  `uninstall` (with or without `--keep-vm`) and by switching back to `shared`.
+- `install.log` gets provision.sh's output with the value on its `Setup token:` line replaced.
+  `uninstall --keep-vm` refuses (exit 3, nothing removed) when no usable Lima is found while the
+  instance's host agent (`ha.pid`, a live process named `hostagent`) still runs.
+- `make test-mac-live` (`tests/test_mac_live.py`, skipped unless `CYBERTRON_LIVE_MAC=1` on
+  Apple silicon with `limactl`): install in a throw-away `CYBERTRON_HOME`, status, UI, guest
+  isolation (no mounts, no route to the Mac's loopback via `192.168.5.2`, only the UI forwarded),
+  stop, start, uninstall in the cleanup.
 - Settings > About shows `GET /api/host` as "Grid resources" meters (`web/js/host-usage.js`),
   polled every 10 s while the tab is open, with a hint per `platform` under pressure.
 
@@ -875,3 +902,8 @@ schema (it stores no absolute paths).
   (4) **On a change**: env files of every bot whose text changed are rewritten at once (secrets leave the shell of a bot that lost the resource; failures → `warnings` + `resources.env_failed`, retried with the next change; the bots still to be written are kept in `settings.env_dirty` (JSON list of bot ids, `db.PersistedIdSet`), so the mark survives a restart, and on start the server rewrites their env files once (`api_resources.retry_dirty_env`)); MCP sessions and command-server processes a bot holds for a server no longer shared with it end (`McpManager.revoke_unshared`); for `PUT …/audience` on a command server, botd is also told directly to stop `r<rid>` under every bot that lost it, whether or not this process holds a session (a server started before an unclean restart of the control server), retried after 5 s, 30 s and 120 s, audit `mcp.revoke_failed` when it never succeeds; ALWAYS ALLOW grants whose slug no longer stands for the same resource are dropped (`approval.grants_removed`). The stdio limit (8 per bot) counts only shared command servers shared with that bot; an audience change that would break it is a 400. Deleting a bot removes its id from every audience in the delete transaction (ids can be reused); a deleted shared file or resource forgets its audience (a new file of that name is for every bot again). On start `db.py` drops ids of bots that no longer exist and rows of shared resources that are gone.
   (5) **Not revocable**: what a bot already received in a run (prompt text, tool results) stays in that conversation's history and may be summarised by compaction; a removal applies to the next prompt and the next tool call. Commands already running in a bot's shell keep the environment they started with; botd restarts with the new env file (as for every resource change). The prompt calls a restricted item "shared with selected bots" instead of "shared with every bot".
   (6) **UI**: Settings › Shared brain shows a chip per file (`All programs` / `N programs` / `No programs`; colour per case); Settings › Shared resources shows a "Shared with" row on each card. Both open the same dialog: an "All programs" checkbox, below it the programs (badge + name) as checkboxes (unticking "All programs" starts with every current program ticked; ids of programs deleted since the view loaded are dropped and the dialog says so, and a new shared resource's list save drops them too, since the server refuses unknown ids), a summary line, the hint *Programs created later receive "All programs" items only.*, Cancel / Save (Save only when something changed). A stored item is saved by the dialog's own request; a new shared resource keeps the choice until the list is saved and sends it in that PUT. "Test as program" offers only programs the server is shared with. A bot's Brain and Resources tabs list only the shared items shared with it.
+- **Local network (security review).** Bots may not reach the home or office network the VM sits in. Chain `bot_lan` of table `inet cybertron`, reached by `meta skuid { every bot } jump bot_lan` as the last rule of `output` (after the UI port, 11434, VNC/X11, CDP and `INTERNET=off` rules, which keep their order): `fib daddr type local return` (loopback and the VM's own addresses), the nameservers of `/etc/resolv.conf` and `/run/systemd/resolve/resolv.conf` that lie in a blocked range on port 53 TCP/UDP, the per-bot allow rules (`comment "lan <slug>"`), then reject (TCP reset, otherwise ICMP port-unreachable) for `0.0.0.0/8 10/8 100.64/10 169.254/16 172.16/12 192.168/16 224/4 240/4 fc00::/7 fe80::/10 ff00::/8`, the NAT64 forms of the blocked IPv4 ranges and of `127/8` inside `64:ff9b::/96`, `64:ff9b:1::/48`, and every directly attached network (`onlink_networks`: a route in the main table without a gateway, not on `lo`, unicast, at least /16 or /48, not already covered; this is how a home network's global IPv6 prefix is blocked under WSL mirrored networking or a bridged VM; Lima's guest has no global IPv6). The last rule carries `comment "lan <12 hex>"`, a digest of the nameservers, the attached networks, the fixed ranges and the bots' allow-lists (the per-minute `firewall-check` thus reloads the table when the network changes); `firewall-check` and `bot-status` treat a table without it (or without a bot's jump) as missing and reload it, so an existing install gains the block at its next provision, `firewall-sync` or the next timer run. Kernel traffic (IPv6 neighbour discovery, DHCP, systemd-resolved's upstream queries) has no bot uid and is not matched; the control server (user `cybertron`) is not matched either, so HTTP MCP servers and model servers on the LAN still work. **Allow-list**: Bot `local_network` (column `bots.local_network`, JSON list or NULL; conf `LOCALNET=`; `gridctl bot-localnet`): up to 16 entries `IP`, `CIDR`, `IP:port`, `CIDR:port` (IPv6 with a port in brackets: `[fd00::5]:8080`); a port allows TCP and UDP to it. Refused: entries outside the blocked ranges, `0.0.0.0/8`, networks wider than /8 (IPv4) or /32 (IPv6), loopback, the UI port and 11434. Checked by `cybertron_common/localnet.py` (server, 400 "Local network access: …") and by `gridctl` (exit 2); an invalid entry found in a conf is logged and ignored. A change is audited as `bot.local_network {slug, from, to}`. With `INTERNET=off` the list has no effect. The VM's own NAT gateway (`192.168.5.2` under Lima) is blocked like any other private address apart from DNS.
+- **Bots may not hold the local model port (security review).** The bot units do not carry `SocketBindDeny=`: Ubuntu 24.04's systemd is built without `BPF_FRAMEWORK`, so the lines are accepted and do nothing (checked on a live VM: a bot can bind 127.0.0.1:11434), and changing the unit files would make every upgrade ask for a desktop restart for nothing. The defence is in the server: `portguard.squatter_error(url)` looks up the owner of the listening socket of a model URL on this machine (any port; loopback, `0.0.0.0`, `::`, IPv4-mapped and short IPv4 forms such as `127.1`, a trailing dot, any address of the VM itself, its host name and names `/etc/hosts` maps to those) in `/proc/net/tcp{,6}` before every model request and model listing; a listener owned by a member of `ngbots` is refused with a plain error (`LLMError`; model listing returns `[]`). Not covered: a bot binding the port between the check and the connection, and bots with sudo. `provision.sh` also writes `/etc/ssh/sshd_config.d/50-cybertron.conf` (`DenyGroups ngbots`), so a bot cannot get a login session outside its units over ssh to loopback.
+- **MCP tool pins (security review).** The first listing of an MCP server records a sha256 per tool over the canonical JSON of `{name, title, description, inputSchema}` in `mcp_state.pins` (at most 256; `title` counts because it is what the model is told when `description` is empty). A later listing in which a tool's digest differs from its pin, or a tool name has no pin yet (a tool the server did not list before: otherwise renaming a tool would get around the check), puts the tool in `mcp_state.changed`: it is left out of every run's tool list (a notice tells the program), a call to it returns a tool error ("…has changed since it was accepted…"), its ALWAYS ALLOW grants are removed from every bot (`approval.grants_removed`, reason "MCP tool definition changed") and `mcp.tool_changed {resource, tools, new, grants_removed}` is audited once per new definition. Pins survive a change to the connection settings (URL, headers, command, env…): the cached tools are dropped, the pins are kept (a command server: each program's instance keeps its own; when the transport changes, the pins all instances agree on are the seed every instance starts from). Bot resources list it with `"changed": true`, `"new"` (no earlier definition), `"digest"` and `"input_schema"`, and `changed_tools`; the Resources view shows a "Definition changed" or "New tool" badge, the description and the input schema, and an "Accept" button: `POST …/mcp/accept {"digests": {tool: digest}}` with the digests shown (audited `mcp.tool_accepted`). A tool is accepted only where its pending definition still has that digest, so a definition that changed again after the page was loaded is refused with 409; from Settings > Shared resources a shared command server's instances are accepted only where their pending definition is the one shown. Accepting pins the new digest; grants are not given back. A tool that returns to its pinned definition is no longer changed. Only a server that was never listed (pins absent, also the first listing after the upgrade that introduced pins) is adopted silently.
+- **New program wizard**: an "Internet access" switch (default on) sends `allow_internet` with `POST /api/bots`; the bot is created with `gridctl bot-create <slug> <display> off`, so its desktop never starts with internet access.
+- **provision.sh, Chromium**: Chromium comes from the third-party `ppa:xtradeb/apps`, pinned so that only `chromium` is taken from it; `--browser none` skips it. On a re-provision where Chromium is already installed from it, `apt-get update` runs for that source only (120 s timeout) and then `apt-get install --only-upgrade chromium` (600 s); failures are warnings.

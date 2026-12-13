@@ -239,11 +239,11 @@ class GridctlAccessCommandTests(GridctlCase):
         self.assertEqual([m for m in [module.UI_MARK, "scout"] if m != module.UI_MARK], ["scout"])
         with unittest.mock.patch.object(module, "DRY", False), \
                 unittest.mock.patch.object(module, "firewall_bots", lambda: [bot("scout", 1001, 10)]), \
-                unittest.mock.patch.object(module, "firewall_missing", lambda bots, port: [module.UI_MARK]):
+                unittest.mock.patch.object(module, "firewall_missing", lambda bots, port, everyone=None: [module.UI_MARK]):
             self.assertEqual(module.firewall_state("scout"), "ok")
         with unittest.mock.patch.object(module, "DRY", False), \
                 unittest.mock.patch.object(module, "firewall_bots", lambda: [bot("scout", 1001, 10)]), \
-                unittest.mock.patch.object(module, "firewall_missing", lambda bots, port: [module.UI_MARK, "scout"]):
+                unittest.mock.patch.object(module, "firewall_missing", lambda bots, port, everyone=None: [module.UI_MARK, "scout"]):
             self.assertEqual(module.firewall_state("scout"), "missing")
 
 

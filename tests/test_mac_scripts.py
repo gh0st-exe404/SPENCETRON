@@ -295,7 +295,12 @@ STUB_LIMACTL = textwrap.dedent("""\
             esac
             exit 0 ;;
         start) [ -n "${STUB_FAIL_START:-}" ] && exit 1 ;;
-        shell) cat > /dev/null ;;
+        shell)
+            case "$*" in
+                *" ss "*) printf '%s\n' "${STUB_SS:-}" ;;
+                *" curl "*) printf '%s' "${STUB_CURL:-}" ;;
+                *) cat > /dev/null ;;
+            esac ;;
     esac
     exit 0
 """)
@@ -622,6 +627,135 @@ class TestCliDry(unittest.TestCase):
         self.assertEqual(proc.returncode, 4, proc.stderr)
         self.assertFalse([c for c in self.calls() if c.startswith(("stop", "edit", "start"))])
         self.assertIn("PORT=7727", (self.ct_home / "config").read_text())
+
+    def test_install_log_hides_the_setup_token(self):
+        """provision.sh prints the setup token in its summary; the log on the Mac never has it."""
+        self.ct_home.mkdir(parents=True)
+        script = ('source "%s"; OPT_QUIET=1; guest() { printf "%%s\\n" "[cybertron] done" '
+                  '"  Setup token:  Zq3-Ab_9xY12kLmN0pQrStUv" "                (asked once)"; }; provision --skip-packages'
+                  % CLI)
+        proc = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        log = (self.ct_home / "logs" / "install.log").read_text()
+        self.assertNotIn("Zq3-Ab_9xY12kLmN0pQrStUv", log + proc.stdout + proc.stderr)
+        self.assertIn("Setup token:  (hidden; it is in /etc/cybertron/setup-token inside the VM)", log)
+        self.assertIn("[cybertron] done", log)
+        self.assertIn('-e "$TOKEN_MASK" | tee -a "$log"', function_body(cli_text(), "provision"))
+
+    def test_vm_logs_follow_with_a_space_in_the_home(self):
+        self.ct_home = self.home / "Cybertron dev"
+        self.fake_install()
+        inst = self.ct_home / "lima" / "cybertron"
+        for name in ("ha.stderr.log", "serial.log", "serialv.log"):
+            (inst / name).write_text("x\n")
+        (self.ct_home / "logs").mkdir()
+        (self.ct_home / "logs" / "lima.log").write_text("x\n")
+        (self.bin / "tail").write_text('#!/bin/bash\nfor a in "$@"; do echo "ARG:$a"; done\n')
+        (self.bin / "tail").chmod(0o755)
+        proc = self.run_cli("logs", "--vm", "-f")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        args = [line[4:] for line in proc.stdout.splitlines() if line.startswith("ARG:")]
+        self.assertEqual(args, ["-n", "50", "-f", str(inst / "ha.stderr.log"), str(inst / "serial.log"),
+                                str(inst / "serialv.log"), str(self.ct_home / "logs" / "lima.log")])
+        # nothing there yet: a clear message, not a tail of nothing
+        for f in list(inst.glob("*.log")) + [self.ct_home / "logs" / "lima.log"]:
+            f.unlink()
+        proc = self.run_cli("logs", "--vm", "-f")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("no VM logs yet", proc.stderr)
+
+    def fake_hostagent(self):
+        """A process that looks like Lima's host agent, its pid in the instance's ha.pid."""
+        agent = subprocess.Popen(["limactl hostagent --pidfile ha.pid cybertron", "60"], executable="/bin/sleep")
+        self.addCleanup(agent.wait)
+        self.addCleanup(agent.kill)
+        (self.ct_home / "lima" / "cybertron" / "ha.pid").write_text("%d\n" % agent.pid)
+        return agent
+
+    def test_uninstall_keep_vm_without_lima_refuses_while_the_vm_runs(self):
+        self.fake_install()
+        (self.ct_home / "config").write_text("PORT=7717\nLIMACTL=%s\nINSTALLED_AT=x\n" % (self.bin / "gone"))
+        (self.bin / "limactl").unlink()           # Lima was uninstalled meanwhile
+        (self.ct_home / "bin").mkdir()
+        (self.ct_home / "bin" / "cybertron").write_text("#")
+        agent = self.fake_hostagent()
+        proc = self.run_cli("uninstall", "--keep-vm", "--yes")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("still running", proc.stderr)
+        self.assertIn("Nothing was removed", proc.stderr)
+        self.assertTrue((self.ct_home / "config").exists())
+        self.assertTrue((self.ct_home / "bin" / "cybertron").exists())
+        # without --keep-vm it is refused as before, also before anything is removed
+        proc = self.run_cli("uninstall", "--yes")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertTrue((self.ct_home / "config").exists())
+        # a pid file whose number now belongs to another program does not count
+        agent.kill()
+        agent.wait()
+        other = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        (self.ct_home / "lima" / "cybertron" / "ha.pid").write_text("%d\n" % other.pid)
+        proc = self.run_cli("uninstall", "--keep-vm", "--yes")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((self.ct_home / "lima" / "cybertron" / "lima.yaml").exists())
+        self.assertFalse((self.ct_home / "config").exists())
+
+    def test_uninstall_keep_vm_with_lima_stops_a_running_vm(self):
+        self.fake_install()
+        proc = self.run_cli("uninstall", "--keep-vm", "--yes", STUB_STATE="Running")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("stop cybertron", self.calls())
+
+    def test_open_print_with_the_browsers_own_profile(self):
+        (self.home / "Applications" / "Chromium.app").mkdir(parents=True)   # some Chromium browser is there
+        self.fake_install(port=7727)
+        proc = self.run_cli("open", "--print")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--args --app=http://127.0.0.1:7727/", proc.stdout)
+        self.assertNotIn("--user-data-dir", proc.stdout)
+        with open(self.ct_home / "config", "a") as f:
+            f.write("BROWSER_PROFILE=own\n")
+        proc = self.run_cli("open", "--print")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.rstrip().endswith(
+            "--app=http://127.0.0.1:7727/ --user-data-dir=%s/browser-profile --no-first-run --no-default-browser-check"
+            % self.ct_home), proc.stdout)
+        # one argument each, also with a space in the path
+        script = 'source "%s"; open_command http://127.0.0.1:7727/' % CLI
+        spaced = self.home / "Cybertron dev"
+        spaced.mkdir()
+        (spaced / "config").write_text("BROWSER_PROFILE=own\n")
+        out = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(CYBERTRON_HOME=str(spaced)),
+                             capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("--user-data-dir=%s/browser-profile" % spaced, out)
+        self.assertEqual(self.run_cli("install", "--browser-profile", "mine").returncode, 2)
+
+    def test_uninstall_removes_the_browser_profile(self):
+        for keep in (True, False):
+            self.fake_install()
+            (self.ct_home / "browser-profile" / "Default").mkdir(parents=True)
+            args = ("uninstall", "--keep-vm", "--yes") if keep else ("uninstall", "--yes")
+            proc = self.run_cli(*args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse((self.ct_home / "browser-profile").exists())
+            if keep:
+                shutil.rmtree(self.ct_home)
+
+    @unittest.skipUnless(IS_MAC, "install preflight reads macOS tools")
+    def test_install_remembers_the_browser_profile(self):
+        self.fake_install(port=7727)
+        (self.ct_home / "browser-profile").mkdir()
+        proc = self.run_cli("install", "--browser-profile", "own", "--no-open", "--yes", STUB_PORT="7727",
+                            STUB_FAIL_START="1")
+        self.assertIn("BROWSER_PROFILE=own", (self.ct_home / "config").read_text(), proc.stderr)
+        self.assertTrue((self.ct_home / "browser-profile").exists())
+        self.run_cli("install", "--no-open", "--yes", STUB_PORT="7727", STUB_FAIL_START="1")
+        self.assertIn("BROWSER_PROFILE=own", (self.ct_home / "config").read_text())
+        self.run_cli("install", "--browser-profile", "shared", "--no-open", "--yes", STUB_PORT="7727",
+                     STUB_FAIL_START="1")
+        self.assertIn("BROWSER_PROFILE=shared", (self.ct_home / "config").read_text())
+        self.assertFalse((self.ct_home / "browser-profile").exists())
 
     def test_relative_home_is_rejected(self):
         self.assertEqual(self.run_cli("status", CYBERTRON_HOME="relative/dir").returncode, 2)

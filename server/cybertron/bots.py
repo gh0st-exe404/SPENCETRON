@@ -15,11 +15,13 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import os
 import re
 import time
 import unicodedata
 
 from cybertron_common import images as imagelib
+from cybertron_common import localnet
 
 from . import audience, serialize
 from .api_util import ApiError, as_bool, as_int, as_str, runtime_call
@@ -77,6 +79,15 @@ class _Done:
 
 
 _DONE = _Done()
+
+
+def server_port() -> int:
+    """The control server's own port (CYBERTRON_PORT): never allowed in a local network list."""
+    try:
+        port = int(os.environ.get("CYBERTRON_PORT") or 7717)
+    except ValueError:
+        return 7717
+    return port if 1 <= port <= 65535 else 7717
 
 
 def slugify(name: str) -> str:
@@ -451,6 +462,8 @@ class BotService:
             raise ApiError(400, "identity is too long")
         max_steps = as_int(data, "max_steps", 80, 1, 1000)
         review = "pending" if as_bool(data, "brain_review") else "off"
+        # Decided before the desktop first starts: gridctl writes it with the account.
+        internet = as_bool(data, "allow_internet") if "allow_internet" in data else True
 
         async with self._create_lock:
             count = ctx.db.one("SELECT COUNT(*) AS n FROM bots")["n"]
@@ -466,13 +479,14 @@ class BotService:
                 "allow_sudo, allow_internet, max_steps, display, paused, created_at, last_activity_at, "
                 "brain_review, position) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position), 0) + 1 FROM bots))",
-                (slug, name, role, color, provider_id, model, mode, "[]", 0, 1, max_steps, display, 0, now, now,
-                 review),
+                (slug, name, role, color, provider_id, model, mode, "[]", 0, 1 if internet else 0, max_steps,
+                 display, 0, now, now, review),
             )
             self._desk[slug] = ("starting", time.monotonic())
             created: dict = {}
             try:
-                created = await ctx.gridctl.run("bot-create", slug, str(display)) or {}
+                extra = () if internet else ("off",)
+                created = await ctx.gridctl.run("bot-create", slug, str(display), *extra) or {}
             except BaseException as exc:
                 ctx.db.x("DELETE FROM bots WHERE id=?", (bot_id,))
                 self._desk.pop(slug, None)
@@ -493,7 +507,8 @@ class BotService:
             ctx.brain.seed_bot(bot_id, name, role, identity)
         except Exception:
             log.exception("could not seed brain for %s", slug)
-        ctx.audit.log("user", "bot.create", {"id": bot_id, "slug": slug, "name": name, "display": display})
+        ctx.audit.log("user", "bot.create", {"id": bot_id, "slug": slug, "name": name, "display": display,
+                                             "internet": "on" if internet else "off"})
         warning = str(created.get("warning") or "")[:400] if isinstance(created, dict) else ""
         if warning:
             # The bot exists and is isolated, but something cosmetic did not apply (gridctl
@@ -563,6 +578,14 @@ class BotService:
             changes["allow_sudo"] = 1 if as_bool(data, "allow_sudo") else 0
         if "allow_internet" in data:
             changes["allow_internet"] = 1 if as_bool(data, "allow_internet") else 0
+        network = None
+        if "local_network" in data:
+            try:
+                network = localnet.clean_list(data["local_network"], (server_port(),))
+            except localnet.LocalNetError as exc:
+                raise ApiError(400, f"Local network access: {exc}")
+            if network == serialize.local_network(row):
+                network = None
         changes = {k: v for k, v in changes.items() if row.get(k) != v}
 
         # Privilege changes go to gridctl first; the row only changes if they took effect.
@@ -575,6 +598,14 @@ class BotService:
                     raise ApiError(502, f"Could not change {key.replace('allow_', '')} access: {exc}")
                 ctx.db.x(f"UPDATE bots SET {key}=? WHERE id=?", (changes[key], bot_id))
                 ctx.audit.log("user", f"bot.{key}", {"slug": slug, "value": state})
+        if network is not None:
+            try:
+                await ctx.gridctl.run("bot-localnet", slug, stdin="".join(e + "\n" for e in network))
+            except GridctlError as exc:
+                raise ApiError(502, f"Could not change local network access: {exc}")
+            ctx.db.x("UPDATE bots SET local_network=? WHERE id=?", (serialize.dumps(network) if network else None, bot_id))
+            ctx.audit.log("user", "bot.local_network", {"slug": slug, "from": serialize.local_network(row),
+                                                         "to": network})
         rest = {k: v for k, v in changes.items() if k not in ("allow_sudo", "allow_internet")}
         if rest:
             assert all(k in EDITABLE for k in rest)

@@ -128,7 +128,7 @@ export function openWizard({ navigate, openSettings }) {
       button('Add a provider', { icon: 'plus', cls: 'small', onClick: () => openSettings('providers') })));
   const approval = segmented('Approval mode', [
     ['auto', 'Auto', 'The program acts without asking'],
-    ['ask', 'Ask first', 'You confirm commands, file writes and screen actions'],
+    ['ask', 'Ask first', 'You confirm commands, file writes, memory changes and screen actions'],
   ], 'auto');
   provider.node.addEventListener('change', () => model.setProvider(provider.value));
   function refreshProviders() {
@@ -137,12 +137,19 @@ export function openWizard({ navigate, openSettings }) {
     model.setProvider(provider.value);
   }
   const offProviders = on('providers', refreshProviders);
+  const internetBox = h('input', { type: 'checkbox', checked: true, 'aria-describedby': 'wizard-net-hint' });
+  const internetRow = h('label', { class: 'toggle-row' },
+    h('span', { class: 'switch' }, internetBox, h('span', { class: 'switch-track' })),
+    h('span', { class: 'toggle-text' },
+      h('span', { class: 'toggle-title', text: 'Internet access' }),
+      h('span', { class: 'hint', id: 'wizard-net-hint', text: 'Off: the firewall confines the program to its own machine from the start. You can change this later under Resources.' })));
   const stepMind = h('div', { class: 'wizard-step stack', hidden: true },
     noProvider,
     field('LLM provider', provider.node),
     field('Model override', model.node, { hint: 'Leave empty to use the provider\'s default model.' }),
     h('div', { class: 'field' }, h('span', { class: 'label', text: 'Approval mode' }), approval.node,
-      h('p', { class: 'hint', text: 'Auto is fastest. Ask first makes the program wait for you before it runs commands, writes files or clicks.' })));
+      h('p', { class: 'hint', text: 'Auto is fastest. Ask first makes the program wait for you before it runs commands, writes files, changes its memory or clicks.' })),
+    internetRow);
 
   // --- step 3: brain ---
   const identity = h('textarea', { rows: 10, class: 'mono', spellcheck: false, placeholder: 'Optional. Markdown that tells the program who it is and how to work. Saved as IDENTITY.md; you can edit it any time.' });
@@ -296,6 +303,7 @@ export function openWizard({ navigate, openSettings }) {
         provider_id: provider.value, model: model.value, approval_mode: approval.value,
         identity: identity.value.trim() ? identity.value : undefined,
         brain_review: reviewBox.checked,
+        allow_internet: internetBox.checked,
       });
       bot = unwrap(res, 'bot');
       if (!bot || bot.id == null) throw new Error('The grid did not return the new program.');
