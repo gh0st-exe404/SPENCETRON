@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SpencetronDesktop</RootNamespace>
+    <AssemblyName>SPENCETRON</AssemblyName>
+    <AssemblyTitle>SPENCETRON</AssemblyTitle>
+    <Product>SPENCETRON</Product>
+    <Company>SPENCETRON</Company>
+    <Description>SPENCETRON desktop - the SPENCETRON AI agent workspace in a native Windows window</Description>
+    <Copyright>© 2026 SPENCETRON. All rights reserved.</Copyright>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WebView2 hosts the complete SPENCETRON web application in a native window. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+</Project>

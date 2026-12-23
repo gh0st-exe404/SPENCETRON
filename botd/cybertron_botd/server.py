@@ -22,7 +22,7 @@ from .tools import ToolRunner
 
 log = logging.getLogger("botd.server")
 
-UPLOAD_MAX_BYTES = 200 * 1024 * 1024
+UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
 RUNNER_KEY: web.AppKey = web.AppKey("runner", ToolRunner)
 CONFIG_KEY: web.AppKey = web.AppKey("config", Config)
 MCP_KEY: web.AppKey = web.AppKey("mcp", McpSupervisor)
@@ -179,7 +179,7 @@ async def handle_file_put(request: web.Request) -> web.Response:
     if path.is_dir():
         return _err(400, "path is a directory")
     if request.content_length is not None and request.content_length > UPLOAD_MAX_BYTES:
-        return _err(413, "file too large (limit 200 MB)")
+        return _err(413, "file too large (limit 1 GB)")
     tmp = path.with_name(f".{path.name}.upload-{secrets.token_hex(4)}")
     total = 0
     try:
@@ -196,7 +196,7 @@ async def handle_file_put(request: web.Request) -> web.Response:
     except ValueError:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-        return _err(413, "file too large (limit 200 MB)")
+        return _err(413, "file too large (limit 1 GB)")
     except PathOutsideHome as exc:
         return _err(403, str(exc))
     except OSError as exc:

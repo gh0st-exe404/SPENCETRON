@@ -36,6 +36,8 @@ CREATE TABLE messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, ro
          reasoning TEXT, tool TEXT, source TEXT, image BLOB, created_at TEXT);
 CREATE TABLE message_images(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER, position INTEGER, mime TEXT,
          name TEXT, path TEXT, size INTEGER, width INTEGER, height INTEGER, data BLOB, created_at TEXT);
+CREATE TABLE message_files(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER, position INTEGER, mime TEXT,
+         name TEXT, path TEXT, size INTEGER, data BLOB, disk_name TEXT, created_at TEXT);
 CREATE TABLE history(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, msg TEXT, created_at TEXT);
 CREATE TABLE runs(id INTEGER PRIMARY KEY, bot_id INTEGER, source TEXT, status TEXT, steps INTEGER, started_at TEXT,
      ended_at TEXT, error TEXT, prompt_tokens INTEGER, completion_tokens INTEGER);

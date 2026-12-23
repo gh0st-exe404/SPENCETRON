@@ -2,7 +2,6 @@
 """Generates windows/cybertron.ico (the shortcut icon) with the standard library only.
 
     python3 windows/make-icon.py [output.ico]
-    python3 windows/make-icon.py --png SIZE output.png   (one square PNG; mac/make-icon.sh uses 1024)
 
 The icon is the Cybertron mark: a cyan diamond with an orange core on a dark
 tile. Each size is stored as a PNG entry (supported by Windows Vista and later).
@@ -115,12 +114,6 @@ def ico(images):
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--png":
-        size = int(sys.argv[2])
-        with open(sys.argv[3], "wb") as handle:
-            handle.write(png(size))
-        print("wrote %s (%d px)" % (sys.argv[3], size))
-        return
     target = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "cybertron.ico")
     images = [(size, png(size)) for size in SIZES]
     with open(target, "wb") as handle:

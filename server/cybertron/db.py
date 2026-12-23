@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, bot_id INTEGER, run_
 CREATE TABLE IF NOT EXISTS message_images(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER,
          position INTEGER, mime TEXT, name TEXT, path TEXT, size INTEGER, width INTEGER, height INTEGER,
          data BLOB, created_at TEXT);
+CREATE TABLE IF NOT EXISTS message_files(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER,
+         position INTEGER, mime TEXT, name TEXT, path TEXT, size INTEGER, data BLOB, disk_name TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, bot_id INTEGER, run_id INTEGER, msg TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, bot_id INTEGER, source TEXT, status TEXT, steps INTEGER,
      started_at TEXT, ended_at TEXT, error TEXT, prompt_tokens INTEGER, completion_tokens INTEGER);
@@ -60,6 +62,8 @@ CREATE TABLE IF NOT EXISTS shared_audience(kind TEXT, ref TEXT, bot_ids TEXT, PR
 CREATE INDEX IF NOT EXISTS idx_messages_bot ON messages(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_message_images_msg ON message_images(message_id, id);
 CREATE INDEX IF NOT EXISTS idx_message_images_bot ON message_images(bot_id, id);
+CREATE INDEX IF NOT EXISTS idx_message_files_msg ON message_files(message_id, id);
+CREATE INDEX IF NOT EXISTS idx_message_files_bot ON message_files(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_history_bot ON history(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_runs_bot ON runs(bot_id, id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, id);
@@ -109,7 +113,8 @@ class Database:
         EXISTS leaves an existing table as it is). New tables need nothing here: SCHEMA runs
         on every start, so a database from before ``message_images`` (the pictures a user
         attached to a chat message; ``messages.image`` stays the one screenshot of a tool
-        call) simply gains the empty table."""
+        call) or ``message_files`` (the Word documents a user attached) simply gains the
+        empty table."""
         columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(sessions)").fetchall()}
         if "key_hash" not in columns:
             # NULL = a cookie-only session issued before session keys existed (see auth.py).
@@ -141,6 +146,12 @@ class Database:
             # gridctl's <slug>.conf. Every bot of an older database starts with none: the home
             # network is closed to programs from this version on.
             self._conn.execute("ALTER TABLE bots ADD COLUMN local_network TEXT")
+        columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(message_files)").fetchall()}
+        if columns and "disk_name" not in columns:
+            # Attachments larger than attachments.FILE_STORE_THRESHOLD live in
+            # <data_dir>/attachments/<disk_name> instead of an SQLite BLOB (which tops out at
+            # 1,000,000,000 bytes); NULL here = the bytes are in ``data``.
+            self._conn.execute("ALTER TABLE message_files ADD COLUMN disk_name TEXT")
         columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(resources)").fetchall()}
         # MCP servers (kind 'mcp'): ``mcp`` = configuration incl. secret headers/env (JSON),
         # ``mcp_state`` = cached tool list, server info and last error (JSON). NULL for every

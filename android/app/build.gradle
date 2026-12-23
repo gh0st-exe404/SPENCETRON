@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing. The keystore in ../keystore is a self-signed, project-local key generated for
+// this app (documented in README.md). Override any value with environment variables to sign with
+// your own key.
+def signingStoreFile = System.getenv('CYBERTRON_KEYSTORE') ?: "${rootProject.projectDir}/keystore/cybertron-release.jks"
+def signingStorePassword = System.getenv('CYBERTRON_KEYSTORE_PASSWORD') ?: 'cybertron'
+def signingKeyAlias = System.getenv('CYBERTRON_KEY_ALIAS') ?: 'cybertron'
+def signingKeyPassword = System.getenv('CYBERTRON_KEY_PASSWORD') ?: 'cybertron'
+
+android {
+    namespace 'com.cybertron.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.cybertron.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 3
+        versionName '1.0.2'
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(signingStoreFile)
+            storePassword signingStorePassword
+            keyAlias signingKeyAlias
+            keyPassword signingKeyPassword
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError true
+        warningsAsErrors false
+        checkReleaseBuilds true
+        disable 'GoogleAppIndexingWarning', 'SetJavaScriptEnabled'
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

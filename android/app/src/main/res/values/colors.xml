@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#05070a</color>
+    <color name="panel">#08131a</color>
+    <color name="panel_stroke">#173a47</color>
+    <color name="cyan">#00e5ff</color>
+    <color name="cyan_pressed">#00b8cc</color>
+    <color name="cyan_dim">#0d2b36</color>
+    <color name="text">#d6e6ee</color>
+    <color name="text_secondary">#9fb4bf</color>
+    <color name="muted">#6c8794</color>
+    <color name="on_cyan">#031018</color>
+    <color name="fab">#cc0a1a22</color>
+    <color name="ic_launcher_background">#05070a</color>
+</resources>

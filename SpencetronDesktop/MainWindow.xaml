@@ -1,0 +1,77 @@
+<Window x:Class="SpencetronDesktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="SPENCETRON"
+        Height="960"
+        Width="1500"
+        MinHeight="640"
+        MinWidth="1024"
+        WindowStartupLocation="CenterScreen"
+        WindowState="Maximized"
+        Background="#131416">
+    <Window.Resources>
+        <!-- SPENCETRON mark, based on the Interspence Solutions logo: two arcs with an orange dot and bar. -->
+        <DrawingImage x:Key="SpencetronMark">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing>
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#d0d3d7" Thickness="5" StartLineCap="Round" EndLineCap="Round" />
+                        </GeometryDrawing.Pen>
+                        <GeometryDrawing.Geometry>
+                            <PathGeometry Figures="M 22.04,30.36 A 13,13 0 1 1 44.8,24.26" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing>
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#d0d3d7" Thickness="5" StartLineCap="Round" EndLineCap="Round" />
+                        </GeometryDrawing.Pen>
+                        <GeometryDrawing.Geometry>
+                            <PathGeometry Figures="M 41.96,33.64 A 13,13 0 1 1 19.2,39.74" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#ee9e20">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="32,21.5" RadiusX="5.6" RadiusY="5.6" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#ee9e20">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="29.2,30,5.6,20" RadiusX="2" RadiusY="2" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+    </Window.Resources>
+
+    <Grid>
+        <!-- The whole SPENCETRON application runs here: the same web UI as http://localhost:7717. -->
+        <wv2:WebView2 x:Name="Web" Visibility="Hidden" />
+
+        <!-- Shown while the WSL service is starting or when the server cannot be reached. -->
+        <Border x:Name="Splash" Background="#131416">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="600" Margin="24">
+                <Border Width="92" Height="92" CornerRadius="20" Background="#1b1d21" BorderBrush="#ee9e20" BorderThickness="1.5" HorizontalAlignment="Center" Margin="0,0,0,22">
+                    <Viewbox Width="60" Height="60">
+                        <Canvas Width="64" Height="64">
+                            <Path Data="M 22.04,30.36 A 13,13 0 1 1 44.8,24.26" Stroke="#d0d3d7" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Path Data="M 41.96,33.64 A 13,13 0 1 1 19.2,39.74" Stroke="#d0d3d7" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Ellipse Canvas.Left="26.4" Canvas.Top="15.9" Width="11.2" Height="11.2" Fill="#ee9e20" />
+                            <Rectangle Canvas.Left="29.2" Canvas.Top="30" Width="5.6" Height="20" RadiusX="2" RadiusY="2" Fill="#ee9e20" />
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+                <TextBlock FontFamily="Century Gothic, Segoe UI" FontSize="26" FontWeight="Bold" HorizontalAlignment="Center">
+                    <Run Text="SPENCE" Foreground="#ee9e20" /><Run Text="TRON" Foreground="#f0f1f3" />
+                </TextBlock>
+                <TextBlock x:Name="SplashText" Text="Connecting to SPENCETRON..." Foreground="#a4a8ae" FontSize="13"
+                           Margin="0,14,0,0" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
+                <Button x:Name="RetryButton" Content="Retry" Visibility="Collapsed" Click="Retry_Click"
+                        Margin="0,20,0,0" Padding="24,8" HorizontalAlignment="Center"
+                        Background="#1b1d21" Foreground="#ee9e20" BorderBrush="#ee9e20" BorderThickness="1" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

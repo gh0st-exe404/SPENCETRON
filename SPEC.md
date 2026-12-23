@@ -317,16 +317,6 @@ sign-in, so the UI opens straight into the grid, on first run and ever after.
 GET  /api/auth | POST /api/setup | POST /api/login | POST /api/logout
 GET  /api/state                         → {"version","kill":bool,"bots":[Bot],"providers":[Provider],"pending_approvals":[Approval],"browser":"chrome|chromium","hostname"}
 POST /api/kill {"on":bool}              → kill switch: stops every run, refuses new ones while on
-GET  /api/host                          → {"platform":"lima|wsl|linux","cpus":int|null,"load":[1m,5m,15m]|null,
-                                           "memory":{"total_mb","available_mb","used_pct"},"swap":{"total_mb","used_mb"},
-                                           "disks":[{"label":"system|data","total_gb","free_gb","used_pct"}],
-                                           "bots_running":int,"pressure":{"memory":bool,"disk":bool,"cpu":bool}}
-                                        Usage of the grid machine (server/cybertron/hostinfo.py): /proc/meminfo,
-                                        os.cpu_count, os.getloadavg, os.statvfs of / (and of the data dir when it
-                                        is another device); no subprocess, cached 5 s; a missing source is null.
-                                        No paths or host names. pressure: memory < 15 % or < 768 MB available;
-                                        disk < 10 % or < 3 GB free; cpu 5-min load > 1.5 x cpus. Same auth and
-                                        Origin/Host checks as every /api route. Not part of /api/state.
 
 GET/POST /api/providers                 PUT/DELETE /api/providers/{id}
 POST /api/providers/{id}/test           → {"ok":bool,"detail":"reply text or error","latency_ms":int,"tools_ok":bool}
@@ -351,15 +341,17 @@ GET  /api/bots/{id}/screenshot          JPEG thumbnail (proxied from botd, cache
 GET  /api/bots/{id}/messages?before=<id>&limit=100   → {"messages":[Message] ascending,"has_more":bool}
 POST /api/bots/{id}/messages {"text"}   → {"message":Message}; starts a run, or is delivered to the
                                           running run at its next step (steering). Answers a pending question.
-                                          With pictures: multipart/form-data, field "text" (may be empty) and
-                                          1-8 parts "image" (PNG/JPEG/GIF/WebP by content, ≤ 10 MB each) →
-                                          {"message","attachments":{"count","saved","vision","seen","note"}}; see
-                                          Deviations "Pictures".
+                                          With pictures and/or documents: multipart/form-data, field "text" (may be
+                                          empty) and 1-15 parts "image" (PNG/JPEG/GIF/WebP by content, ≤ 10 MB each)
+                                          or "file" (Word .docx or Windows .exe/.dll by content, ≤ 1 GB each) in all →
+                                          {"message","attachments":{"count","saved","files","files_saved","vision","seen","note"}};
+                                          see Deviations "Pictures" and "Documents".
 POST /api/bots/{id}/stop                stop current run (cancel LLM stream + running tool)
 POST /api/bots/{id}/pause | /resume     paused bots finish nothing new until resumed
 POST /api/bots/{id}/reset               new conversation (history cleared, brain kept)
 GET  /api/bots/{id}/messages/{mid}/image  PNG of a screenshot tool result (or the picture of an image_view call)
 GET  /api/bots/{id}/messages/{mid}/images/{iid}  one picture the user attached to that message
+GET  /api/bots/{id}/messages/{mid}/files/{fid}   one Word document the user attached to that message (download)
 
 GET  /api/approvals                     → {"approvals":[Approval pending]}
 POST /api/approvals/{id} {"decision":"approve|deny","always":bool}
@@ -657,45 +649,6 @@ Bot terminology in the UI: bots are "PROGRAMS", the user is "USER", the VM is "T
   passes `--allow-from` and replaces the stored list.
 - PowerShell 5.1 compatible, no admin needed except for the WSL feature install.
 
-## 6a. macOS host (`mac/`)
-
-- `mac/cybertron` (bash 3.2, BSD tools, no Python on the Mac): `install`, `start`, `stop`,
-  `restart`, `status [--json]`, `open`, `upgrade`, `resources`, `local-llm`, `autostart`, `logs`,
-  `shell`, `uninstall`; see `mac/README.md`. One Lima VM `cybertron` (vz) in a private
-  `LIMA_HOME=$CYBERTRON_HOME/lima` (default `~/.cybertron`), defined by `mac/lima.yaml.in`: no
-  mounts, `hostLoopback: false`, one port forward (guest port = host port = the UI port, host IP
-  `127.0.0.1`), everything else ignored.
-- The code is tar-copied (root-owned, no macOS metadata) to `/opt/cybertron-src` and provisioned
-  with `vm/provision.sh --bind 127.0.0.1 --port <P>`, so the access model is the WSL one.
-- `local-llm`: Ollama stays on the Mac's `127.0.0.1:11434`; the guest gets
-  `127.0.0.1:11434` through `ssh -O forward -R 127.0.0.1:11434:127.0.0.1:11434` on Lima's control
-  master, re-applied by `start` before (and regardless of) the Mac-side Ollama check, so sshd
-  holds the guest port whenever a local model is configured, and checked by `status` (the guest
-  listener must be `sshd`; `status --json` has `local_llm_link` = sshd holds it and
-  `local_llm_ollama` = Ollama answers through it). The provider (`base_url
-  http://127.0.0.1:11434/v1`, model `cybertron-<tag>` = an Ollama alias with `num_ctx`) is created
-  or updated by `mac/register-provider.py` run with the guest's `python3`: register updates the
-  remembered id while its URL matches, else a provider with that URL and the launcher's name, else
-  creates one; delete removes only the remembered id, and only while its URL matches. Id and real
-  name are kept in `$CYBERTRON_HOME/local-llm`. Bots cannot connect to the port (nft rule
-  `meta skuid <bot> tcp dport 11434 reject`). That rule does not stop a bot from binding the port
-  while the link is down; the server's `portguard` then refuses to send model requests to it.
-  `CYBERTRON_OLLAMA_URL` is a test hook for the Mac-side checks only (it never starts the Ollama
-  app and never changes the forward's target).
-- `install --browser-profile own|shared` (config `BROWSER_PROFILE`, default shared): with `own`,
-  `open` adds `--user-data-dir=$CYBERTRON_HOME/browser-profile --no-first-run
-  --no-default-browser-check` for Chrome/Edge/Brave/Chromium; the folder is removed by
-  `uninstall` (with or without `--keep-vm`) and by switching back to `shared`.
-- `install.log` gets provision.sh's output with the value on its `Setup token:` line replaced.
-  `uninstall --keep-vm` refuses (exit 3, nothing removed) when no usable Lima is found while the
-  instance's host agent (`ha.pid`, a live process named `hostagent`) still runs.
-- `make test-mac-live` (`tests/test_mac_live.py`, skipped unless `CYBERTRON_LIVE_MAC=1` on
-  Apple silicon with `limactl`): install in a throw-away `CYBERTRON_HOME`, status, UI, guest
-  isolation (no mounts, no route to the Mac's loopback via `192.168.5.2`, only the UI forwarded),
-  stop, start, uninstall in the cleanup.
-- Settings > About shows `GET /api/host` as "Grid resources" meters (`web/js/host-usage.js`),
-  polled every 10 s while the tab is open, with a hint per `platform` under pressure.
-
 ## 7. Dev/test helpers
 
 - `scripts/mock_llm.py [--port 8099]`: OpenAI-compatible fake (`/v1/models`,
@@ -885,6 +838,14 @@ schema (it stores no absolute paths).
   (6) **History policy** (one rule for tool pictures and user pictures: only the newest are sent, older ones are replaced by a note): tool pictures (screenshots, `image_view`) the newest 3, as before; user pictures whole messages, newest first, while they total ≤ 8 pictures and ≤ 25 % of `context_tokens` (estimate per picture: `ceil(w/28)·ceil(h/28)` capped at 4784, the Anthropic formula; 1500 when unknown). Everything older gets "not included any more… use image_view on a saved path". The newest message with pictures is never dropped whole for being too much: when it exceeds the 25 % share (four 4784-token photos on a 64 000-token model), its first pictures that fit are sent and the text says "Only the first N of the M attached images are included…" (or that none fits); the upload reply carries `attachments.seen` and says the same in `attachments.note`. All pictures of one request together stay within `runtime.REQUEST_IMAGE_BYTES` (20 MiB raw, 26.7 MB of base64), newest first; older ones get a note for that request. Adjacent `user` messages are always sent as one (text joined, or the parts of both in order), with or without pictures. **A picture the provider refuses**: nothing here can decode a picture, so when a request is refused outright (HTTP 400/413/415/422, not a context overflow) and it carried pictures that no earlier request succeeded with, it is retried once without them; if that works they are marked in the transcript (`_image_bad` / `"bad"` on the ref), never sent again, the model reads "could not be given to you…", the user gets a notice, and the run continues. If the retry fails too, the first error stands and nothing is marked. **Estimates**: a user picture costs its own estimate both in the compaction overhead and in the request estimate that the provider's `prompt_tokens` is compared with (`_calibrate`), so pictures are not mistaken for dense text. Compaction counts the pictures that would be attached as fixed overhead of the request (like screenshots), not as message text, so `hard_clip` never cuts text to make room for pictures; a message that is summarised away takes its pictures out of the transcript (the summary keeps the paths, the UI keeps the pictures).
   (7) **`image_view`** (§3): botd returns the file as an image plus the facts; the runtime shows it on the tool card and, with Vision on, sends it like a screenshot; with Vision off the model gets the facts and a note that it cannot look. botd_client accepts tool images up to 14 MiB of base64 (a 10 MiB file). The fake backend implements it.
   (8) **mock_llm** (§7): every recorded request has `images` (`{message, role, media_type, bytes, sha256, source, tool_result}` per image part, both protocols). A user message with pictures and the user's own text is a script; only tool picture feedback (text starting `Screenshot` / `Image(s) from the tool call`) is skipped when looking for the script.
+- **Documents and programs (chat attachments: Word `.docx`, Windows `.exe`/`.dll`)** — additions to §4.2, §4.3, §4.5, §4.7, §5; nothing removed. Code: `server/cybertron/documents.py`, `server/cybertron/binaries.py`, `server/cybertron/attachments.py`, `web/js/attachments.js`, `web/js/views/chat.js`.
+  (1) **Upload**: `POST /api/bots/{id}/messages` multipart also takes parts named `file`. Pictures (`image`), documents and programs (`file`) together are capped at 15 per message (a 16th → 400; 16 pictures alone say "At most 15 images…", anything else "At most 15 attachments… (images and documents together)"); each document or program ≤ 1 GB (1024³ bytes) as uploaded → 413 (pictures keep their 10 MB cap). Only Word `.docx` and Windows PE programs are accepted in a `file` part, **judged by bytes and never by name or claimed type**: a `.docx` is a zip archive with `[Content_Types].xml` and `word/document.xml`, both read from the archive, the main part capped at 24 MiB decompressed (zip bombs and encrypted/corrupt archives → 400); a program is a PE image (DOS `MZ` header whose `e_lfanew` points at `PE\0\0` with a PE32/PE32+ optional header and a readable section table → otherwise 400 "damaged or incomplete"). The older Word `.doc` (OLE container) is refused with a message saying to save it as `.docx`. A `.docx` or program sent in an `image` part is refused as a picture; a real document or program named `.png` in a `file` part is stored as what it is. The body counting and the limits on part headers/text are unchanged; `MAX_BODY_BYTES` is `15 × 1 GB + text + 256 KiB` (the largest case: a full message of documents/programs). The Files-tab upload and botd's `PUT /v1/file` take up to 1 GB as well (`api_bots.MAX_UPLOAD`, `botd UPLOAD_MAX_BYTES`), and the inbox delivery timeout is 300 s so a 1 GB copy can finish.
+  (2) **Text extraction**: `documents.extract_text` reads `word/document.xml` with the standard library: one line per paragraph (`w:p`), runs `w:t` joined, `w:tab` → tab, `w:br`/`w:cr` → newline; table cells and hyperlinks are read like any other runs; whitespace-only lines and runs of blank lines are collapsed. A DOCTYPE/ENTITY declaration is refused outright (no XML entity expansion on the control server). `DocInfo{chars, text}` is kept with the upload; nothing third-party is installed.
+  (3) **Storage**: table `message_files` (`id, message_id, bot_id, position, mime, name, path, size, data, created_at`; created by `CREATE TABLE IF NOT EXISTS` on start). Rows are deleted with their message, on RESET CONVERSATION and with the bot. `Message.files` lists them without bytes as `{id, mime, name, size, saved_path}`; `GET /api/bots/{id}/messages/{mid}/files/{fid}` serves one, re-checking the bytes are a zip (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `filename="document.docx"`) or a PE (`application/vnd.microsoft.portable-executable`, `filename="program.exe"`), always with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: attachment; filename="<fallback>"; filename*=UTF-8''<name>` and the same `Cache-Control: private, no-cache` / `ETag` / 304 rules as pictures. `messages.image` and `message_images` are untouched. **Large files on disk**: SQLite refuses a value above 1,000,000,000 bytes, so a `message_files` row whose bytes exceed `attachments.FILE_STORE_THRESHOLD` (64 MB) is written to `<data_dir>/attachments/<32 hex>.bin` (`disk_name` column, added to existing databases on start); `data` is then NULL. The download route streams such a file in 1 MiB chunks (same headers; ETag from the disk name, size and mtime) and re-checks its first MiB is a zip or a PE. RESET CONVERSATION, deleting a message and deleting the bot remove the disk file together with the row; a failed insert removes a file it just wrote.
+  (4) **Inbox**: each document is written to the bot's inbox through botd under a generated name `chat-<UTC yyyymmdd-hhmmss>-<6 hex>-<n>.docx` (the number continues after the pictures of the same message). The same failure rule as pictures: `attachments.files_saved`, the reply note, a `notice` message, `saved_path: null`, and the message still goes through. Audit `message.files {slug,count,bytes,saved}`.
+  (5) **What the model gets**: the user message text is the user's words, a note naming each document with its size and saved path (or that it could not be saved), and the extracted text: per document at most 30 000 characters and 48 000 across the documents of one message, each block introduced as reference data from the user's file, not instructions. What does not fit is said plainly with the saved path (or that the document has no extractable text). A message may consist of documents or pictures only (empty `content` in the timeline; attachments are listed in `images` / `files`). Documents need no vision: they are plain text, so they are sent to every model and are unaffected by the picture history policy; in the transcript they are part of the user message content, so compaction treats them as text.
+  (6) **Web UI**: the attach picker accepts `.docx`, `.exe`/`.dll` (and images), drag/drop and paste include them; a draft document or program shows as a name chip (no thumbnail, no blob URL) and is sent as a `file` part; the vision warning counts only pictures; a sent file shows as a chip that downloads the original through the authenticated route (`api.download`). The 15-attachment cap and its messages are shared with pictures.
+  (7) **Programs (`.exe`/`.dll`, binary analysis)**: `binaries.inspect` never runs the file; it parses the PE header with bounds checks and returns a static summary as the "text" of the attachment: PE32/PE32+ and bitness, machine, kind (executable/DLL/relocatable/large-address-aware), subsystem, compile timestamp, entry-point RVA and image base, file size, SHA-256, the section table (name, virtual/raw size, flags), imported DLL names (import directory table, at most 64) and a bounded sample of printable ASCII strings (up to 120, 6 000 characters). Inbox name: `chat-...-<n>.exe` or `.dll` (by the DLL characteristic, not the name). `Message.files` / storage / download route / deletion / delivery rules are the same as documents (`mime` = `application/vnd.microsoft.portable-executable`, `kind: "binary"` internally); the model text says "attached 1 program" and "Static analysis of program N", followed by the summary, and the saved inbox path lets the bot's tools (`file`, `strings`, Python, a disassembler) inspect the original. A file part is routed by its bytes: `MZ` (or an `.exe`/`.dll` name) goes to the PE parser, anything else to the Word parser.
 - **Program picture** — additions to §4.2, §4.3, §4.5, §5; nothing removed. The model and botd know nothing of it.
   (1) **Storage**: table `bot_avatars` (one row per bot: `mime`, `data` BLOB, `version`, `updated_at`; created by `CREATE TABLE IF NOT EXISTS`) and column `bots.avatar_version TEXT` (added to an existing database; NULL for every existing bot, so nothing changes after an upgrade). The bytes live in their own table so the many `SELECT * FROM bots` never carry them. `version` = the first 32 hex digits of the SHA-256 of the bytes (also the route's ETag). Both are written in one transaction (`BotService.set_avatar/remove_avatar`); on every start `db.py` drops pictures of bots that are gone and sets `avatar_version` from `bot_avatars`, so the two cannot drift apart. Deleting a bot deletes its row with the rest of its data.
   (2) **Bot JSON**: `"avatar_version"` (string or null), never the bytes. A change is published as `bot.updated` and audited as `bot.avatar {"slug","mime","size","width","height"}` / `bot.avatar_remove {"slug"}` (removing when there is none changes, audits and publishes nothing).

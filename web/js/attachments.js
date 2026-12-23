@@ -1,14 +1,17 @@
-// Pictures attached to a chat message (SPEC §5 "Chat"): the limits, the type check, the
-// request body. No DOM in here, so the rules can be tested on their own. The server checks
-// everything again (by content, never by the type a browser reports); these checks only give
-// the user the answer before megabytes are uploaded.
+// Pictures and Word documents attached to a chat message (SPEC §5 "Chat"): the limits, the
+// type check, the request body. No DOM in here, so the rules can be tested on their own. The
+// server checks everything again (by content, never by the type a browser reports); these
+// checks only give the user the answer before megabytes are uploaded.
 
-export const MAX_ATTACHMENTS = 8;
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-export const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
+export const MAX_ATTACHMENTS = 15;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;   // one picture
+export const MAX_DOCUMENT_BYTES = 1024 * 1024 * 1024;   // one Word document or Windows program: 1 GB
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const PE_MIME = 'application/vnd.microsoft.portable-executable';
+export const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.microsoft.portable-executable,application/x-msdownload,.exe,.dll';
 export const NO_VISION_WARNING = 'This program\'s model cannot see images; they will only be saved to its inbox.';
 
-const KINDS = 'PNG, JPEG, GIF or WebP';
+const KINDS = 'PNG, JPEG, GIF or WebP image, a Word (.docx) document or a Windows (.exe/.dll) program';
 
 /** Image type judged by the first bytes (Uint8Array): a mime string, or '' if it is none of the four. */
 export function sniffImage(bytes) {
@@ -21,22 +24,59 @@ export function sniffImage(bytes) {
   return '';
 }
 
+/** A .docx is a zip archive: the local-file header is the only signature it has up front.
+ * The server opens the archive and checks for word/document.xml before accepting it. */
+export function sniffDocument(bytes) {
+  const b = bytes || [];
+  return b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04 ? DOCX_MIME : '';
+}
+
+/** Is this file to go in the "file" part (a document) rather than the "image" part? */
+export function isDocument(file) {
+  const name = String((file && file.name) || '');
+  return /\.docx$/i.test(name) || Boolean(file && file.type === DOCX_MIME);
+}
+
+/** A Windows program (.exe/.dll) is a PE file: it starts with the DOS "MZ" signature. The server
+ * parses the PE header and refuses a file that only claims to be one. */
+export function sniffProgram(bytes) {
+  const b = bytes || [];
+  return b.length >= 2 && b[0] === 0x4d && b[1] === 0x5a ? PE_MIME : '';
+}
+
+/** Is this file a Windows program (for binary analysis) for the "file" part? */
+export function isProgram(file) {
+  const name = String((file && file.name) || '');
+  const type = String((file && file.type) || '');
+  return /\.(exe|dll)$/i.test(name) || type === PE_MIME || type === 'application/x-msdownload';
+}
+
 export function humanSize(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '')} GB`;
 }
 
 /** Why a file cannot be attached ('' = it can). `head` = its first bytes. */
 export function attachmentProblem(file, head) {
   const name = file && file.name ? `“${file.name}”` : 'The file';
   if (!file || !file.size) return `${name} is empty.`;
-  if (file.size > MAX_ATTACHMENT_BYTES) {
-    return `${name} is ${humanSize(file.size)}; images can be at most ${humanSize(MAX_ATTACHMENT_BYTES)}.`;
+  // Documents and programs get 1 GB, pictures keep their 10 MB cap (same numbers as the server).
+  const doc = Boolean(sniffDocument(head)) || isDocument(file);
+  const program = !doc && (Boolean(sniffProgram(head)) || isProgram(file));
+  const limit = doc || program ? MAX_DOCUMENT_BYTES : MAX_ATTACHMENT_BYTES;
+  if (file.size > limit) {
+    const what = doc ? 'documents' : program ? 'programs' : 'images';
+    return `${name} is ${humanSize(file.size)}; ${what} can be at most ${humanSize(limit)}.`;
   }
-  if (!sniffImage(head)) return `${name} is not a ${KINDS} image.`;
-  return '';
+  if (sniffImage(head) || sniffDocument(head) || sniffProgram(head)) return '';
+  const b = head || [];
+  if (b.length >= 4 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) {
+    return `${name} is an older Word (.doc) file, not .docx; save it as .docx and attach that.`;
+  }
+  return `${name} is not a ${KINDS}.`;
 }
 
 /**
@@ -66,7 +106,7 @@ export async function vetFiles(files, count = 0) {
     }
   }
   if (overflow) {
-    errors.push(`At most ${MAX_ATTACHMENTS} images per message; ${overflow} ${overflow === 1 ? 'was' : 'were'} left out.`);
+    errors.push(`At most ${MAX_ATTACHMENTS} attachments per message; ${overflow} ${overflow === 1 ? 'was' : 'were'} left out.`);
   }
   return { accepted, errors };
 }
@@ -129,7 +169,7 @@ export function fitToRoom(accepted, count) {
   if (over <= 0) return { accepted, error: '' };
   return {
     accepted: accepted.slice(0, room),
-    error: `At most ${MAX_ATTACHMENTS} images per message; ${over} ${over === 1 ? 'was' : 'were'} left out.`,
+    error: `At most ${MAX_ATTACHMENTS} attachments per message; ${over} ${over === 1 ? 'was' : 'were'} left out.`,
   };
 }
 
@@ -208,10 +248,16 @@ export function modelSeesImages(bot, providers) {
   return provider ? Boolean(provider.vision) : null;
 }
 
-/** The multipart body of POST /api/bots/{id}/messages: field "text", one "image" part per picture. */
+/** The multipart body of POST /api/bots/{id}/messages: field "text", one "image" part per
+ * picture and one "file" part per Word document or Windows program. */
 export function messageForm(text, files) {
   const form = new FormData();
   form.append('text', text || '');
-  for (const file of files) form.append('image', file, file.name || 'image');
+  for (const file of files) {
+    const program = isProgram(file) && !isDocument(file);
+    const doc = isDocument(file) || program;
+    const fallback = program ? 'program.exe' : 'document.docx';
+    form.append(doc ? 'file' : 'image', file, file.name || (doc ? fallback : 'image'));
+  }
   return form;
 }

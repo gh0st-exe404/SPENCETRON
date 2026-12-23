@@ -68,7 +68,7 @@ function unmount() {
 
 function showWelcome() {
   unmount();
-  document.title = 'CYBERTRON';
+  document.title = 'SPENCETRON';
   // A provider saved through LIST MODELS without a model is not a connected model yet.
   const anyProvider = state.providers.length > 0;
   const hasProvider = state.providers.some((p) => modelOf(p));

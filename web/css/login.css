@@ -2,16 +2,18 @@
 .login-page { display: grid; place-items: center; overflow: auto; padding: var(--s5); }
 .login { width: min(440px, 100%); text-align: center; padding: 36px 32px 30px; animation: derez 0.3s var(--ease) both; }
 .login-brand { display: grid; place-items: center; margin-bottom: var(--s5); }
+/* SPENCETRON mark, based on the Interspence Solutions logo (two arcs + orange dot and bar). */
 .login-brand .logo {
-  width: 30px; height: 30px; border: 2px solid var(--cyan); transform: rotate(45deg);
-  box-shadow: 0 0 10px var(--cyan), 0 0 30px rgba(0, 229, 255, 0.45), inset 0 0 10px rgba(0, 229, 255, 0.5);
+  width: 68px; height: 68px; background: url("/img/logo-mark.svg") center / contain no-repeat;
+  filter: drop-shadow(0 0 10px rgba(238, 158, 32, 0.35));
 }
-.login h1 { font-size: 24px; letter-spacing: 0.4em; margin-right: -0.4em; }
+.login h1 { font-size: 21px; letter-spacing: 0.26em; margin-right: -0.26em; line-height: 1.4; color: var(--text); text-shadow: none; }
+.login h1 .brand-accent { color: var(--cyan); text-shadow: 0 0 10px rgba(238, 158, 32, 0.55); }
 .login-tag { color: var(--muted); font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase; margin: var(--s2) 0 var(--s6); }
 .login-lead { color: var(--text); margin-bottom: var(--s2); }
 .login form { display: grid; gap: var(--s3); text-align: center; }
 .login label { font-size: 10.5px; color: var(--muted); letter-spacing: 0.14em; text-transform: uppercase; margin-top: var(--s2); }
-.login input { text-align: center; letter-spacing: 0.18em; box-shadow: inset 0 0 14px rgba(0, 229, 255, 0.1); padding: 11px 12px; }
+.login input { text-align: center; letter-spacing: 0.18em; box-shadow: inset 0 0 14px rgba(238, 158, 32, 0.1); padding: 11px 12px; }
 .login #setup-token { letter-spacing: 0.06em; }
 .login button { padding: 11px 14px; margin-top: var(--s2); }
 .login .hint { margin-top: -4px; }

@@ -23,7 +23,7 @@ import unicodedata
 from cybertron_common import images as imagelib
 from cybertron_common import localnet
 
-from . import audience, serialize
+from . import attachments, audience, serialize
 from .api_util import ApiError, as_bool, as_int, as_str, runtime_call
 from .botd_client import BotdError, image_mime
 from .gridctl import GridctlError
@@ -726,14 +726,20 @@ class BotService:
         watcher = self._watchers.pop(slug, None)       # a desktop action during the delete
         if watcher is not None:
             watcher.cancel()
+        # Spilled attachment files live outside the database: remember them for deletion below.
+        spilled = []
+        with contextlib.suppress(Exception):
+            spilled = [row["disk_name"] for row in ctx.db.q(
+                "SELECT disk_name FROM message_files WHERE bot_id=? AND disk_name IS NOT NULL", (bot_id,))]
         with ctx.db.tx():
-            for table in ("message_images", "messages", "history", "runs", "approvals", "resources", "routines",
-                          "bot_avatars"):
+            for table in ("message_images", "message_files", "messages", "history", "runs", "approvals", "resources",
+                          "routines", "bot_avatars"):
                 ctx.db.x(f"DELETE FROM {table} WHERE bot_id=?", (bot_id,))
             ctx.db.x("DELETE FROM bots WHERE id=?", (bot_id,))
             # Out of every "Shared with" list in the same transaction: the id may be given to
             # the next program created, which must not inherit this one's shared items.
             audience.remove_bot(ctx.db, bot_id)
+        attachments.remove_disk_files(ctx.data_dir, spilled)
         if review is not None:
             review.forget(bot_id)       # anything registered during the awaits above
             review.unforget(bot_id)     # the row is gone; the id may be reused by a new bot

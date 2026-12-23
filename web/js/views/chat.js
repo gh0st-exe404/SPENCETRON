@@ -7,10 +7,10 @@
 //  - the view only follows new output while the user is at the bottom ("stick"); otherwise a
 //    NEW ACTIVITY button appears instead of yanking the scroll position.
 
-import { api, errorText, imageUrl } from '../api.js';
+import { api, download, errorText, imageUrl } from '../api.js';
 import {
-  ACCEPT, MAX_ATTACHMENTS, NO_VISION_WARNING, createShotCache, filesOf, fitToRoom, humanSize, messageForm,
-  modelSeesImages, pastedImages, shotKey, unsentText, vetFiles,
+  ACCEPT, MAX_ATTACHMENTS, NO_VISION_WARNING, createShotCache, filesOf, fitToRoom, humanSize, isDocument, isProgram,
+  messageForm, modelSeesImages, pastedImages, shotKey, unsentText, vetFiles,
 } from '../attachments.js';
 import { add, h, button, icon, clear, replace, clockTime, fullTime, busy } from '../dom.js';
 import { avatar } from '../avatars.js';
@@ -33,7 +33,7 @@ const composers = new Map();
 /** Take pictures that have been sent out of a bot's draft (by identity: others may have been added since). */
 function dropDraftImages(botId, items) {
   const gone = new Set(items);
-  for (const item of gone) URL.revokeObjectURL(item.url);
+  for (const item of gone) if (item.url) URL.revokeObjectURL(item.url);
   const rest = (draftImages.get(botId) || []).filter((item) => !gone.has(item));
   if (rest.length) draftImages.set(botId, rest);
   else draftImages.delete(botId);
@@ -97,6 +97,17 @@ function attachedImage(message, picture, index) {
   img.addEventListener('error', failed);
   lazyShot(img, key, src, failed);
   return thumb;
+}
+
+/** One Word document of a user message: a chip that downloads the original file. */
+function attachedFile(message, file, index) {
+  const label = file.name || `Document ${index + 1}`;
+  const href = `/api/bots/${message.bot_id}/messages/${message.id}/files/${file.id}`;
+  return h('button', {
+    type: 'button', class: 'msg-file', title: `Download ${label} · ${humanSize(file.size)}`,
+    onClick: () => download(href, label).catch((err) => toastError(err, `Could not download ${label}`)),
+  }, icon('file'), h('span', { class: 'msg-file-name', text: label }),
+  h('span', { class: 'msg-file-size', text: humanSize(file.size) }));
 }
 
 function whoHeader(bot, message) {
@@ -192,10 +203,12 @@ function renderMessage(message, bot, prev = null) {
     setMarkdown(body, message.content || '');
     const source = message.source === 'routine' ? 'Routine' : message.source === 'system' ? 'System' : 'User';
     const pictures = Array.isArray(message.images) ? message.images : [];
+    const files = Array.isArray(message.files) ? message.files : [];
     el = h('article', { class: ['msg', 'msg-user', message.source === 'routine' ? 'from-routine' : ''] },
-      // A message may be pictures only: then there is no empty bubble.
-      (message.content || '').trim() || !pictures.length ? h('div', { class: 'bubble' }, body) : null,
+      // A message may be attachments only: then there is no empty bubble.
+      (message.content || '').trim() || (!pictures.length && !files.length) ? h('div', { class: 'bubble' }, body) : null,
       pictures.length ? h('div', { class: 'msg-images' }, pictures.map((picture, index) => attachedImage(message, picture, index))) : null,
+      files.length ? h('div', { class: 'msg-files' }, files.map((file, index) => attachedFile(message, file, index))) : null,
       h('div', { class: 'msg-meta' },
         message.source === 'routine' ? icon('clock') : null,
         h('span', { text: source }),
@@ -286,14 +299,14 @@ export function mountChat(container, botId) {
   });
   const sendBtn = button('Send', { icon: 'send', cls: 'primary', type: 'submit' });
   const picker = h('input', { type: 'file', class: 'attach-input', accept: ACCEPT, multiple: true, hidden: true, tabIndex: -1, 'aria-hidden': 'true' });
-  const attachBtn = button('Attach images', {
-    icon: 'image', cls: 'ghost', iconOnly: true, title: `Attach images (or paste or drop them here; up to ${MAX_ATTACHMENTS})`,
+  const attachBtn = button('Attach images or files', {
+    icon: 'image', cls: 'ghost', iconOnly: true, title: `Attach images, .docx documents or .exe programs (or paste or drop them here; up to ${MAX_ATTACHMENTS})`,
     onClick: () => picker.click(),
   });
-  const attachList = h('div', { class: 'attach-list', role: 'list', 'aria-label': 'Attached images' });
+  const attachList = h('div', { class: 'attach-list', role: 'list', 'aria-label': 'Attached files' });
   const attachWarning = h('p', { class: 'attach-warning', role: 'status', hidden: true }, icon('warn'), h('span', { text: NO_VISION_WARNING }));
   const attachTray = h('div', { class: 'attach-tray', hidden: true }, attachList, attachWarning);
-  const dropVeil = h('div', { class: 'chat-drop' }, icon('image', 'big'), h('p', { text: 'Drop images to attach them' }));
+  const dropVeil = h('div', { class: 'chat-drop' }, icon('image', 'big'), h('p', { text: 'Drop images, .docx documents or .exe programs to attach them' }));
   const stopBtn = button('Stop', { icon: 'stop', cls: 'danger', title: 'Stop the current run' });
   const pauseBtn = button('Pause', { icon: 'pause', cls: 'ghost' });
   const resetBtn = button('Reset conversation', { icon: 'reset', cls: 'ghost', iconOnly: true, title: 'Reset conversation (brain is kept)' });
@@ -301,7 +314,7 @@ export function mountChat(container, botId) {
     attachTray,
     h('div', { class: 'composer-box' }, attachBtn, input, sendBtn, picker),
     h('div', { class: 'composer-row' },
-      h('span', { class: 'hint composer-hint', text: 'Enter sends · Shift+Enter for a new line · paste or drop images to attach' }),
+      h('span', { class: 'hint composer-hint', text: 'Enter sends · Shift+Enter for a new line · paste or drop images, .docx or .exe files to attach' }),
       h('span', { class: 'spacer' }), stopBtn, pauseBtn, resetBtn));
   const root = h('section', { class: 'chat' },
     h('div', { class: 'timeline-wrap' }, scroller, overlay, jump), status, form, dropVeil);
@@ -618,26 +631,33 @@ export function mountChat(container, botId) {
     refreshVisionWarning();
   }
 
-  // --- attached pictures ---
+  // --- attached pictures and documents ---
   const attached = () => draftImages.get(id) || [];
 
-  /** Shown before sending, never blocking: the pictures still reach the program's inbox. */
+  /** Shown before sending, never blocking: the pictures still reach the program's inbox.
+   * Documents and programs are plain text for the model, so only pictures need vision. */
   function refreshVisionWarning() {
-    attachWarning.hidden = !attached().length || modelSeesImages(getBot(id), state.providers) !== false;
+    const isFile = (file) => isDocument(file) || isProgram(file);
+    const hasPicture = attached().some((item) => !isFile(item.file));
+    attachWarning.hidden = !hasPicture || modelSeesImages(getBot(id), state.providers) !== false;
   }
 
   function renderAttachments() {
     const list = attached();
     clear(attachList);
     list.forEach((item, index) => {
-      const label = item.file.name || `Image ${index + 1}`;
+      const doc = isDocument(item.file) || isProgram(item.file);
+      const label = item.file.name || (doc ? `File ${index + 1}` : `Image ${index + 1}`);
       const remove = button(`Remove ${label}`, { icon: 'close', cls: 'attach-remove', iconOnly: true, onClick: () => removeAttachment(item) });
       // A picture that is on its way cannot be taken back: say so instead of pretending.
       remove.disabled = Boolean(item.sending);
+      const preview = doc
+        ? h('div', { class: 'attach-doc' }, icon('file'), h('span', { class: 'attach-doc-name', text: label }))
+        : h('img', { class: 'attach-thumb', src: item.url, alt: label });
       add(attachList, h('div', {
-        class: ['attach-item', item.sending ? 'is-sending' : ''], role: 'listitem',
+        class: ['attach-item', doc ? 'is-doc' : '', item.sending ? 'is-sending' : ''], role: 'listitem',
         title: `${label} · ${humanSize(item.file.size)}${item.sending ? ' · sending…' : ''}`,
-      }, h('img', { class: 'attach-thumb', src: item.url, alt: label }), remove));
+      }, preview, remove));
     });
     attachTray.hidden = !list.length;
     attachBtn.disabled = list.length >= MAX_ATTACHMENTS;
@@ -660,8 +680,11 @@ export function mountChat(container, botId) {
     const { accepted, error } = fitToRoom(vetted.accepted, attached().length);
     const errors = error ? vetted.errors.concat(error) : vetted.errors;
     if (accepted.length) {
-      // A local blob: URL is all a thumbnail needs (the CSP allows blob: images).
-      draftImages.set(id, attached().concat(accepted.map((file) => ({ file, url: URL.createObjectURL(file), sending: false }))));
+      // A local blob: URL is all a thumbnail needs (the CSP allows blob: images); a document or
+      // program shows as a name chip instead and needs none.
+      draftImages.set(id, attached().concat(accepted.map((file) => ({
+        file, url: isDocument(file) || isProgram(file) ? '' : URL.createObjectURL(file), sending: false,
+      }))));
       renderAttachments();
     }
     for (const text of errors.slice(0, 3)) toast(text, { kind: 'error' });

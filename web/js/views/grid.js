@@ -20,7 +20,7 @@ export function mountGrid(container, ctx) {
       button('New program', { icon: 'plus', cls: 'primary', onClick: ctx.newProgram })),
     wrap);
   add(container, root);
-  document.title = 'Grid · CYBERTRON';
+  document.title = 'Grid · SPENCETRON';
 
   function makeTile(bot) {
     const img = h('img', { class: 'tile-img', alt: '', hidden: true });

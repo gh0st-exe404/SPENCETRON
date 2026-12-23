@@ -5,7 +5,7 @@ import { add, h, button, icon, clear, replace, bytes, relTime, fullTime, dropZon
 import { getBot } from '../store.js';
 import { toast, toastError } from '../modal.js';
 
-const MAX_UPLOAD = 200 * 1024 * 1024;
+const MAX_UPLOAD = 1024 * 1024 * 1024;
 
 const joinPath = (dir, name) => (dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`);
 const parentOf = (path) => {
@@ -176,7 +176,7 @@ export function mountFiles(container, botId) {
         continue;
       }
       if (file.size > MAX_UPLOAD) {
-        ui.state.textContent = 'Over 200 MB';
+        ui.state.textContent = 'Over 1 GB';
         ui.row.classList.add('is-error');
         ui.cancel.remove();
         continue;

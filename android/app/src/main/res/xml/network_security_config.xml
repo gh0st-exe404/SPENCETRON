@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CYBERTRON serves its UI without TLS on the local network (port 7717, see the upstream security
+  model: "the network is the lock"). Cleartext HTTP is therefore allowed here, and user-installed
+  CAs are trusted so a self-hosted HTTPS reverse proxy or corporate gateway in front of the grid
+  keeps working. Both choices are intentional; lint's generic release warnings are suppressed.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="AcceptsUserCertificates,InsecureBaseConfiguration">
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -251,5 +251,8 @@ def human_size(n: int) -> str:
         return "%d bytes" % n
     if n < 1024 * 1024:
         return "%.0f KB" % (n / 1024)
-    text = "%.1f" % (n / (1024 * 1024))
-    return (text[:-2] if text.endswith(".0") else text) + " MB"
+    if n < 1024 * 1024 * 1024:
+        text = "%.1f" % (n / (1024 * 1024))
+        return (text[:-2] if text.endswith(".0") else text) + " MB"
+    text = "%.1f" % (n / (1024 * 1024 * 1024))
+    return (text[:-2] if text.endswith(".0") else text) + " GB"

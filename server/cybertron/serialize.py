@@ -15,10 +15,13 @@ MCP_TRANSPORTS = ("http", "stdio")
 MESSAGE_COLUMNS = (
     "id, bot_id, run_id, role, kind, content, reasoning, tool, source, created_at, "
     "(image IS NOT NULL) AS has_image, "
-    "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count"
+    "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count, "
+    "(SELECT COUNT(*) FROM message_files WHERE message_files.message_id = messages.id) AS file_count"
 )
 # Columns of ``message_images`` without the blob; feeds message_image().
 MESSAGE_IMAGE_COLUMNS = "id, message_id, position, mime, name, path, size, width, height"
+# Columns of ``message_files`` without the blob; feeds message_file().
+MESSAGE_FILE_COLUMNS = "id, message_id, position, mime, name, path, size"
 
 
 def now_iso() -> str:
@@ -125,8 +128,10 @@ def message(row: dict) -> dict:
         "content": row.get("content") or "",
         "reasoning": row.get("reasoning") or "",
         "tool": tool,
-        # Pictures the user attached (SPEC 4.2); the callers fill it with attach_images().
+        # Pictures and documents the user attached (SPEC 4.2); the callers fill them with
+        # attach_images().
         "images": list(row.get("images") or []),
+        "files": list(row.get("files") or []),
         "source": row.get("source") or "user",
         "streaming": bool(row.get("streaming", False)),
         "created_at": row.get("created_at"),
@@ -146,21 +151,42 @@ def message_image(row: dict) -> dict:
     }
 
 
-def attach_images(db: Any, rows: list[dict]) -> list[dict]:
-    """Set ``row["images"]`` on the message rows that have attached pictures (one query for
-    all of them; rows selected with MESSAGE_COLUMNS say whether they have any)."""
-    ids = [row["id"] for row in rows if row.get("image_count")]
-    if not ids:
-        return rows
+def message_file(row: dict) -> dict:
+    """One attached document, without its bytes (GET .../messages/{mid}/files/{fid} serves it)."""
+    return {
+        "id": row["id"],
+        "mime": row.get("mime") or "",
+        "name": row.get("name") or "",
+        "size": int(row.get("size") or 0),
+        "saved_path": row.get("path") or None,
+    }
+
+
+def _attached_rows(db: Any, table: str, columns: str, ids: list[int]) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {}
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        for image in db.q("SELECT %s FROM message_images WHERE message_id IN (%s) ORDER BY message_id, position, id"
-                          % (MESSAGE_IMAGE_COLUMNS, ",".join("?" * len(chunk))), chunk):
-            found.setdefault(image["message_id"], []).append(message_image(image))
+        for row in db.q("SELECT %s FROM %s WHERE message_id IN (%s) ORDER BY message_id, position, id"
+                        % (columns, table, ",".join("?" * len(chunk))), chunk):
+            found.setdefault(row["message_id"], []).append(row)
+    return found
+
+
+def attach_images(db: Any, rows: list[dict]) -> list[dict]:
+    """Set ``row["images"]`` and ``row["files"]`` on the message rows that have attachments
+    (one query each for all of them; rows selected with MESSAGE_COLUMNS say whether they have
+    any)."""
+    image_ids = [row["id"] for row in rows if row.get("image_count")]
+    file_ids = [row["id"] for row in rows if row.get("file_count")]
+    if not image_ids and not file_ids:
+        return rows
+    images = _attached_rows(db, "message_images", MESSAGE_IMAGE_COLUMNS, image_ids) if image_ids else {}
+    files = _attached_rows(db, "message_files", MESSAGE_FILE_COLUMNS, file_ids) if file_ids else {}
     for row in rows:
-        if row["id"] in found:
-            row["images"] = found[row["id"]]
+        if row["id"] in images:
+            row["images"] = [message_image(item) for item in images[row["id"]]]
+        if row["id"] in files:
+            row["files"] = [message_file(item) for item in files[row["id"]]]
     return rows
 
 

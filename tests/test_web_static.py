@@ -274,6 +274,7 @@ API_ROUTES = [
     r"/api/bots", r"/api/bots/order", r"/api/bots/{}", r"/api/bots/{}/desktop", r"/api/bots/{}/control",
     r"/api/bots/{}/avatar(\?v={})?", r"/api/bots/{}/vnc", r"/api/bots/{}/screenshot(\?t={})?",
     r"/api/bots/{}/messages", r"/api/bots/{}/messages/{}/image", r"/api/bots/{}/messages/{}/images/{}",
+    r"/api/bots/{}/messages/{}/files/{}",
     r"/api/bots/{}/(stop|pause|resume|reset|{})",
     r"/api/approvals", r"/api/approvals/{}",
     r"/api/bots/{}/brain", r"/api/bots/{}/brain/{}", r"/api/brain/shared", r"/api/brain/shared/{}",
@@ -369,9 +370,9 @@ class ApiContractTests(unittest.TestCase):
 
 
 TOKENS = {
-    "--bg": "#05070a", "--cyan": "#00e5ff", "--orange": "#ff8a00", "--red": "#ff2a4d",
-    "--ok": "#7be36a", "--text": "#cfefff", "--muted": "#7896a8",
-    "--line": "rgba(0,229,255,0.35)", "--panel": "rgba(3,14,21,0.86)", "--grid": "rgba(0,229,255,0.08)",
+    "--bg": "#131416", "--cyan": "#ee9e20", "--orange": "#ff7a45", "--red": "#ff6161",
+    "--ok": "#6fcf97", "--text": "#f0f1f3", "--muted": "#a4a8ae",
+    "--line": "rgba(238,158,32,0.34)", "--panel": "rgba(24,26,30,0.90)", "--grid": "rgba(238,158,32,0.07)",
 }
 
 

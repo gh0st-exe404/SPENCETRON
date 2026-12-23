@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#05070a">
+  <meta name="robots" content="noindex">
+  <title>CYBERTRON</title>
+  <link rel="icon" href="/m/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/m/mobile.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="brandbar">
+      <a class="brandmark" href="#/programs" aria-label="CYBERTRON programs">
+        <span class="diamond" aria-hidden="true"></span><span>CYBERTRON</span>
+      </a>
+      <div class="conn" title="Local mode: runs on this PC">
+        <span id="conn-dot" class="dot" aria-hidden="true"></span>
+        <span id="conn-label" class="conn-label">Local PC</span>
+      </div>
+    </header>
+
+    <main id="view" class="view" tabindex="-1"></main>
+
+    <nav id="tabbar" class="tabbar" aria-label="Main">
+      <a id="tab-programs" class="tab is-on" href="#/programs">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="4.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
+        <span>Programs</span>
+      </a>
+      <a id="tab-settings" class="tab" href="#/settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg>
+        <span>Settings</span>
+      </a>
+    </nav>
+
+    <div id="sheet" class="sheet-backdrop" hidden>
+      <div id="sheet-panel" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+  <script src="/m/mobile.js"></script>
+</body>
+</html>

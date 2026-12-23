@@ -144,7 +144,8 @@ _REASONING_ORDER = ["all", "run", "none"]
 
 _MSG_COLUMNS = ("id, bot_id, run_id, role, kind, content, reasoning, tool, source, created_at, "
                 "(image IS NOT NULL) AS has_image, "
-                "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count")
+                "(SELECT COUNT(*) FROM message_images WHERE message_images.message_id = messages.id) AS image_count, "
+                "(SELECT COUNT(*) FROM message_files WHERE message_files.message_id = messages.id) AS file_count")
 
 
 class KillSwitchError(RuntimeError):
@@ -198,6 +199,7 @@ def serialize_message(row: dict) -> dict:
         "id": row["id"], "bot_id": row.get("bot_id"), "run_id": row.get("run_id"),
         "role": row.get("role") or "assistant", "kind": kind, "content": row.get("content") or "",
         "reasoning": row.get("reasoning") or "", "tool": tool, "images": list(row.get("images") or []),
+        "files": list(row.get("files") or []),
         "source": row.get("source") or "user",
         "streaming": bool(row.get("streaming", False)), "created_at": row.get("created_at"),
     }
@@ -699,30 +701,57 @@ class Runtime:
         if row is None:
             return None
         row["streaming"] = streaming
-        if row.get("image_count") and _serialize is not None:
+        if (row.get("image_count") or row.get("file_count")) and _serialize is not None:
             _serialize.attach_images(self.ctx.db, [row])
         out = serialize_message(row)
         out["streaming"] = streaming
         return out
 
+    def _drop_attachment_files(self, names: list[Any]) -> None:
+        """Remove spilled attachment files under <data_dir>/attachments (when there is one)."""
+        data_dir = getattr(self.ctx, "data_dir", None)
+        if data_dir is not None and names:
+            attachments.remove_disk_files(data_dir, names)
+
     def _add_message(self, bot_id: int, run_id: int | None, role: str, kind: str, content: str = "",
                      reasoning: str = "", tool: dict | None = None, source: str = "system",
-                     streaming: bool = False, images: list[dict] | None = None) -> dict:
+                     streaming: bool = False, images: list[dict] | None = None,
+                     files: list[dict] | None = None) -> dict:
         """``images``: pictures the user attached (``{data, mime, name, path, size, width,
-        height}``); they are stored with the message, before anyone is told about it."""
+        height}``); ``files``: Word documents or Windows programs (``{data, mime, name, path,
+        size, text, chars, ...}``). They are stored with the message, before anyone is told about
+        it; a file larger than ``attachments.FILE_STORE_THRESHOLD`` is written to disk instead
+        of an SQLite BLOB (``disk_name`` points at it, ``data`` is NULL)."""
         db = self.ctx.db
         stamp = now_iso()
-        with db.tx():
-            mid = db.x(
-                "INSERT INTO messages(bot_id, run_id, role, kind, content, reasoning, tool, source, image, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,NULL,?)",
-                (bot_id, run_id, role, kind, content, reasoning, _dumps(tool) if tool is not None else None,
-                 source, stamp))
-            for position, image in enumerate(images or []):
-                db.x("INSERT INTO message_images(message_id, bot_id, position, mime, name, path, size, width, "
-                     "height, data, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                     (mid, bot_id, position, image["mime"], image.get("name") or "", image.get("path"),
-                      len(image["data"]), image.get("width"), image.get("height"), image["data"], stamp))
+        data_dir = getattr(self.ctx, "data_dir", None)
+        spilled: list[str] = []
+        try:
+            with db.tx():
+                mid = db.x(
+                    "INSERT INTO messages(bot_id, run_id, role, kind, content, reasoning, tool, source, image, created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,NULL,?)",
+                    (bot_id, run_id, role, kind, content, reasoning, _dumps(tool) if tool is not None else None,
+                     source, stamp))
+                for position, image in enumerate(images or []):
+                    db.x("INSERT INTO message_images(message_id, bot_id, position, mime, name, path, size, width, "
+                         "height, data, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         (mid, bot_id, position, image["mime"], image.get("name") or "", image.get("path"),
+                          len(image["data"]), image.get("width"), image.get("height"), image["data"], stamp))
+                for position, item in enumerate(files or []):
+                    blob: bytes | None = item["data"]
+                    disk_name = None
+                    if data_dir is not None and len(blob) > attachments.FILE_STORE_THRESHOLD:
+                        disk_name = attachments.disk_name_for(data_dir, blob)
+                        spilled.append(disk_name)
+                        blob = None
+                    db.x("INSERT INTO message_files(message_id, bot_id, position, mime, name, path, size, data, "
+                         "disk_name, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                         (mid, bot_id, position, item["mime"], item.get("name") or "", item.get("path"),
+                          len(item["data"]), blob, disk_name, stamp))
+        except BaseException:
+            self._drop_attachment_files(spilled)
+            raise
         message = self._message(mid, streaming)
         self._publish("message.created", {"message": message})
         return message
@@ -750,9 +779,13 @@ class Runtime:
         return message
 
     def _delete_message(self, bot_id: int, mid: int) -> None:
+        spilled = [row["disk_name"] for row in self.ctx.db.q(
+            "SELECT disk_name FROM message_files WHERE message_id=? AND disk_name IS NOT NULL", (mid,))]
         with self.ctx.db.tx():
             self.ctx.db.x("DELETE FROM message_images WHERE message_id=?", (mid,))
+            self.ctx.db.x("DELETE FROM message_files WHERE message_id=?", (mid,))
             self.ctx.db.x("DELETE FROM messages WHERE id=?", (mid,))
+        self._drop_attachment_files(spilled)
         self._publish("message.deleted", {"bot_id": bot_id, "message_id": mid})
 
     def _sweep_tool_messages(self, bot_id: int, run_id: int | None, status: str = "cancelled") -> None:
@@ -888,33 +921,42 @@ class Runtime:
 
     async def submit(self, bot_id: int, text: str, source: str = "user", *, routine_id: int | None = None,
                      llm_text: str | None = None, images: list[dict] | None = None,
-                     delivery_error: str = "") -> dict:
+                     files: list[dict] | None = None, delivery_error: str = "") -> dict:
         """``images``: validated pictures attached by the user (attachments.check_image, with
-        ``path`` = where each was saved in the bot's inbox, or None); ``delivery_error`` says
-        why some were not saved. A message may consist of pictures only."""
+        ``path`` = where each was saved in the bot's inbox, or None); ``files``: validated Word
+        documents (attachments.check_document, same ``path``); ``delivery_error`` says why some
+        were not saved. A message may consist of attachments only."""
         if self.kill:
             raise KillSwitchError("The kill switch is on. Turn it off before giving programs new work.")
         images = list(images or [])
-        if not isinstance(text, str) or not (text.strip() or images):
+        files = list(files or [])
+        if not isinstance(text, str) or not (text.strip() or images or files):
             raise ValueError("Message text is empty.")
         self._require_bot(bot_id)
         text = text.strip()
         state = self._state(bot_id)
-        if images:
-            # What the model reads: the user's words plus how many pictures there are and where
-            # the files are. Whether it also gets to see them is decided per request
-            # (_build_messages), since Vision can be switched on or off between turns.
-            note = attachments.attachment_note(images, delivery_error)
+        if images or files:
+            # What the model reads: the user's words, how many pictures/documents there are and
+            # where the files are, plus the text pulled out of each document. Whether pictures
+            # are also shown to the model is decided per request (_build_messages), since
+            # Vision can be switched on or off between turns; documents are plain text.
+            note = attachments.attachments_note(images, files, delivery_error)
             llm_text = ((llm_text or text) + "\n\n" + note).strip()
         # A routine prompt never joins the run in progress (see _take_for_run); the run that
         # picks it up stamps the message.
         run_id = None if source == "routine" or routine_id is not None else state.run_id
         message = self._add_message(bot_id, run_id, "user", "text", content=text,
                                     source=source if source in ("user", "routine", "system") else "user",
-                                    images=images)
+                                    images=images, files=files)
         if any(not image.get("path") for image in images):
             self._add_message(bot_id, run_id, "system", "notice", source="system", content=IMAGES_NOT_SAVED % (
                 "image" if len(images) == 1 else "images", delivery_error or "unknown reason"))
+        if any(not item.get("path") for item in files):
+            docs_only = all(item.get("kind") != "binary" for item in files)
+            noun = ("document" if len(files) == 1 else "documents") if docs_only else (
+                "file" if len(files) == 1 else "files")
+            self._add_message(bot_id, run_id, "system", "notice", source="system", content=IMAGES_NOT_SAVED % (
+                noun, delivery_error or "unknown reason"))
         self._touch(bot_id)
         if state.waiter is not None and not state.waiter.done() and source == "user":
             # answers ask_user / request_human
@@ -1074,12 +1116,16 @@ class Runtime:
         self._dequeue(state)
         self._context_full.discard(bot_id)
         db = self.ctx.db
+        spilled = [row["disk_name"] for row in db.q(
+            "SELECT disk_name FROM message_files WHERE bot_id=? AND disk_name IS NOT NULL", (bot_id,))]
         with db.tx():
             db.x("DELETE FROM pending_inputs WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM history WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM message_images WHERE bot_id=?", (bot_id,))
+            db.x("DELETE FROM message_files WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM messages WHERE bot_id=?", (bot_id,))
             db.x("DELETE FROM approvals WHERE bot_id=?", (bot_id,))
+        self._drop_attachment_files(spilled)
         state.images_ok.clear()         # row ids start over: nothing known about the next pictures
         state.image_bytes = None
         state.phase, state.detail = "idle", ""
@@ -1127,9 +1173,13 @@ class Runtime:
             with contextlib.suppress(Exception):
                 manager.forget_bot(bot_id)
         db = self.ctx.db
+        spilled = [row["disk_name"] for row in db.q(
+            "SELECT disk_name FROM message_files WHERE bot_id=? AND disk_name IS NOT NULL", (bot_id,))]
         with db.tx():
-            for table in ("history", "message_images", "messages", "approvals", "runs", "pending_inputs"):
+            for table in ("history", "message_images", "message_files", "messages", "approvals", "runs",
+                          "pending_inputs"):
                 db.x("DELETE FROM %s WHERE bot_id=?" % table, (bot_id,))
+        self._drop_attachment_files(spilled)
 
     async def test_provider(self, provider_row: dict) -> dict:
         return await llm.test_provider(provider_row, session=self._http(), backoff_base=self.llm_backoff)

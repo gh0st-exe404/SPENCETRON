@@ -36,18 +36,50 @@ const JPEG = bytes(0xff, 0xd8, 0xff, 0xe0, 0, 16);
 const GIF = bytes(0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0);
 const WEBP = bytes(0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50);
 const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const ZIP = bytes(0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0);
+const OLE = bytes(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0);
+const PE_MIME = 'application/vnd.microsoft.portable-executable';
+const MZ = bytes(0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0, 0);
 const file = (data, name, type = 'image/png') => new File([data], name, { type });
 
-check('constants', a.MAX_ATTACHMENTS === 8 && a.MAX_ATTACHMENT_BYTES === 10 * 1024 * 1024
-  && a.ACCEPT === 'image/png,image/jpeg,image/gif,image/webp');
-results.constants_values = { max: a.MAX_ATTACHMENTS, bytes: a.MAX_ATTACHMENT_BYTES, accept: a.ACCEPT, warning: a.NO_VISION_WARNING };
+check('constants', a.MAX_ATTACHMENTS === 15 && a.MAX_ATTACHMENT_BYTES === 10 * 1024 * 1024
+  && a.ACCEPT === 'image/png,image/jpeg,image/gif,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.microsoft.portable-executable,application/x-msdownload,.exe,.dll');
+results.constants_values = { max: a.MAX_ATTACHMENTS, bytes: a.MAX_ATTACHMENT_BYTES, docBytes: a.MAX_DOCUMENT_BYTES, accept: a.ACCEPT, warning: a.NO_VISION_WARNING };
 check('sniff', a.sniffImage(PNG) === 'image/png' && a.sniffImage(JPEG) === 'image/jpeg'
   && a.sniffImage(GIF) === 'image/gif' && a.sniffImage(WEBP) === 'image/webp');
 check('sniff_refuses', a.sniffImage(SVG) === '' && a.sniffImage(bytes()) === '' && a.sniffImage(null) === ''
   && a.sniffImage(bytes(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45)) === ''
   && a.sniffImage(bytes(0x47, 0x49, 0x46, 0x38, 0x38, 0x61)) === '');
+check('sniff_document', a.sniffDocument(ZIP) === DOCX_MIME && a.sniffDocument(PNG) === ''
+  && a.sniffDocument(SVG) === '' && a.sniffDocument(bytes()) === '' && a.sniffDocument(OLE) === '');
+check('is_document', a.isDocument(file(ZIP, 'report.docx')) && a.isDocument(file(PNG, 'x.bin', DOCX_MIME))
+  && !a.isDocument(file(PNG, 'a.png')) && !a.isDocument(new Blob([PNG])));
+check('sniff_program', a.sniffProgram(MZ) === PE_MIME && a.sniffProgram(PNG) === '' && a.sniffProgram(ZIP) === ''
+  && a.sniffProgram(bytes()) === '' && a.sniffProgram(null) === '');
+check('is_program', a.isProgram(file(MZ, 'app.exe')) && a.isProgram(file(PNG, 'tool.dll'))
+  && a.isProgram(file(PNG, 'x.bin', PE_MIME)) && !a.isProgram(file(PNG, 'a.png')) && !a.isProgram(new Blob([PNG])));
+check('problem_exe_ok', a.attachmentProblem(file(MZ, 'sample.exe', 'application/x-msdownload'), MZ) === '');
+check('problem_exe_by_head', a.attachmentProblem(file(MZ, 'renamed.bin'), MZ) === '');
+check('problem_fake_exe', a.attachmentProblem(file(SVG, 'fake.exe', 'application/x-msdownload'), SVG)
+  .includes('not a PNG, JPEG, GIF or WebP image, a Word (.docx) document or a Windows (.exe/.dll) program'));
+check('problem_exe_40mb_ok', a.attachmentProblem({ name: 'big.exe', size: 40 * 1024 * 1024 }, MZ) === '');
+check('problem_huge_exe', a.attachmentProblem({ name: 'big.exe', size: 1024 * 1024 * 1024 + 1 }, MZ).includes('programs can be at most 1 GB'));
+check('problem_exe_900mb_ok', a.attachmentProblem({ name: 'big.exe', size: 900 * 1024 * 1024 }, MZ) === '');
+check('problem_docx_ok', a.attachmentProblem(file(ZIP, 'DNV (Safeti).docx', DOCX_MIME), ZIP) === '');
+check('problem_old_doc', a.attachmentProblem(file(OLE, 'old.doc', 'application/msword'), OLE).includes('older Word (.doc)'));
+check('problem_docx_that_is_not_a_zip', a.attachmentProblem(file(SVG, 'fake.docx', DOCX_MIME), SVG)
+  .includes('not a PNG, JPEG, GIF or WebP image, a Word (.docx) document or a Windows (.exe/.dll) program'));
+check('problem_huge_docx', a.attachmentProblem({ name: 'big.docx', size: 1024 * 1024 * 1024 + 1 }, ZIP).includes('documents can be at most 1 GB'));
+check('problem_docx_12mb_ok', a.attachmentProblem({ name: 'ok.docx', size: 12 * 1024 * 1024, type: DOCX_MIME }, ZIP) === '');
+check('problem_docx_40mb_ok', a.attachmentProblem({ name: 'big.docx', size: 40 * 1024 * 1024 }, ZIP) === '');
+check('problem_docx_900mb_ok', a.attachmentProblem({ name: 'huge.docx', size: 900 * 1024 * 1024 }, ZIP) === '');
+check('problem_docx_at_1gb_ok', a.attachmentProblem({ name: 'max.docx', size: 1024 * 1024 * 1024 }, ZIP) === '');
+check('problem_huge_image', a.attachmentProblem({ name: 'big.png', size: 10 * 1024 * 1024 + 1 }, PNG).includes('images can be at most 10 MB'));
+check('problem_image_12mb_refused', a.attachmentProblem({ name: 'pic.png', size: 12 * 1024 * 1024 }, PNG).includes('images can be at most 10 MB'));
 check('human_size', a.humanSize(512) === '512 B' && a.humanSize(2048) === '2 KB'
-  && a.humanSize(10 * 1024 * 1024) === '10 MB' && a.humanSize(1.5 * 1024 * 1024) === '1.5 MB');
+  && a.humanSize(10 * 1024 * 1024) === '10 MB' && a.humanSize(1.5 * 1024 * 1024) === '1.5 MB'
+  && a.humanSize(1024 * 1024 * 1024) === '1 GB' && a.humanSize(1.5 * 1024 * 1024 * 1024) === '1.5 GB');
 
 // the type a browser reports is never believed
 check('problem_svg_named_png', a.attachmentProblem(file(SVG, 'logo.png'), SVG.slice(0, 16)).includes('not a PNG, JPEG, GIF or WebP image'));
@@ -60,11 +92,13 @@ check('problem_at_limit_ok', a.attachmentProblem({ name: 'max.png', size: 10 * 1
 {
   const out = await a.vetFiles([file(PNG, 'a.png'), file(SVG, 'b.svg', 'image/svg+xml'), file(JPEG, 'c.jpg', 'image/jpeg'), file(SVG, 'd.png')]);
   check('vet_mixed', out.accepted.map((f) => f.name).join() === 'a.png,c.jpg' && out.errors.length === 2, JSON.stringify(out.errors));
-  const many = Array.from({ length: 10 }, (_, i) => file(PNG, `p${i}.png`));
+  const many = Array.from({ length: 17 }, (_, i) => file(PNG, `p${i}.png`));
   const full = await a.vetFiles(many);
-  check('vet_cap', full.accepted.length === 8 && full.errors.length === 1 && full.errors[0].includes('At most 8 images per message; 2 were left out'), JSON.stringify(full.errors));
-  const more = await a.vetFiles(many.slice(0, 3), 6);
-  check('vet_cap_counts_attached', more.accepted.length === 2 && more.errors[0].includes('1 was left out'), JSON.stringify(more.errors));
+  check('vet_cap', full.accepted.length === 15 && full.errors.length === 1 && full.errors[0].includes('At most 15 attachments per message; 2 were left out'), JSON.stringify(full.errors));
+  const more = await a.vetFiles(many.slice(0, 3), 14);
+  check('vet_cap_counts_attached', more.accepted.length === 1 && more.errors[0].includes('2 were left out'), JSON.stringify(more.errors));
+  const docs = await a.vetFiles([file(ZIP, 'a.docx', DOCX_MIME), file(OLE, 'b.doc', 'application/msword'), file(PNG, 'c.png'), file(SVG, 'd.docx', DOCX_MIME), file(MZ, 'e.exe', 'application/x-msdownload')]);
+  check('vet_docs_mixed', docs.accepted.map((f) => f.name).join() === 'a.docx,c.png,e.exe' && docs.errors.length === 2, JSON.stringify(docs.errors));
   const none = await a.vetFiles(null);
   check('vet_nothing', none.accepted.length === 0 && none.errors.length === 0);
   const broken = { name: 'gone.png', size: 5, slice: () => ({ arrayBuffer: () => Promise.reject(new Error('x')) }) };
@@ -100,17 +134,17 @@ check('problem_at_limit_ok', a.attachmentProblem({ name: 'max.png', size: 10 * 1
 // two attach operations that overlap: the count is taken again when the pictures are added
 {
   const two = [file(PNG, 'a.png'), file(PNG, 'b.png')];
-  const [first, second] = await Promise.all([a.vetFiles(two, 6), a.vetFiles(two, 6)]);
-  check('race_both_vetted_against_six', first.accepted.length === 2 && second.accepted.length === 2);
-  let attached = 6;
+  const [first, second] = await Promise.all([a.vetFiles(two, 13), a.vetFiles(two, 13)]);
+  check('race_both_vetted_against_thirteen', first.accepted.length === 2 && second.accepted.length === 2);
+  let attached = 13;
   const one = a.fitToRoom(first.accepted, attached);
   attached += one.accepted.length;
   const other = a.fitToRoom(second.accepted, attached);
   attached += other.accepted.length;
-  check('race_never_more_than_eight', attached === 8 && one.error === '' && other.accepted.length === 0
-    && other.error.includes('At most 8 images per message; 2 were left out'), other.error);
-  check('fit_partial', a.fitToRoom(two, 7).accepted.length === 1 && a.fitToRoom(two, 7).error.includes('1 was left out'));
-  check('fit_untouched', a.fitToRoom(two, 0).accepted === two && a.fitToRoom(two, 9).accepted.length === 0);
+  check('race_never_more_than_fifteen', attached === 15 && one.error === '' && other.accepted.length === 0
+    && other.error.includes('At most 15 attachments per message; 2 were left out'), other.error);
+  check('fit_partial', a.fitToRoom(two, 14).accepted.length === 1 && a.fitToRoom(two, 14).error.includes('1 was left out'));
+  check('fit_untouched', a.fitToRoom(two, 0).accepted === two && a.fitToRoom(two, 16).accepted.length === 0);
 }
 
 // what stays in the text box when a send finishes
@@ -166,6 +200,15 @@ check('problem_at_limit_ok', a.attachmentProblem({ name: 'max.png', size: 10 * 1
     && parts[1][1].name === 'a.png' && parts[2][1].name === 'b.jpg');
   check('form_empty_text', a.messageForm('', [file(PNG, 'a.png')]).get('text') === '');
   check('form_unnamed', a.messageForm('', [new Blob([PNG])]).get('image').name === 'image');
+  const mixed = Array.from(a.messageForm('hi', [file(ZIP, 'report.docx', DOCX_MIME), file(PNG, 'b.png')]).entries());
+  check('form_docx_part', mixed.map(([k]) => k).join() === 'text,file,image'
+    && mixed[1][1].name === 'report.docx' && mixed[2][1].name === 'b.png', JSON.stringify(mixed.map(([k, v]) => [k, v.name || typeof v])));
+  check('form_docx_by_type', Array.from(a.messageForm('', [file(PNG, 'noext', DOCX_MIME)]).entries())[1][0] === 'file');
+  const withExe = Array.from(a.messageForm('hi', [file(MZ, 'sample.exe', 'application/x-msdownload'), file(PNG, 'b.png')]).entries());
+  check('form_exe_part', withExe.map(([k]) => k).join() === 'text,file,image' && withExe[1][1].name === 'sample.exe',
+    JSON.stringify(withExe.map(([k, v]) => [k, v.name || typeof v])));
+  check('form_exe_by_type', Array.from(a.messageForm('', [file(MZ, 'noext', PE_MIME)]).entries())[1][0] === 'file');
+  check('form_exe_unnamed', a.messageForm('', [new File([MZ], '', { type: PE_MIME })]).get('file').name === 'program.exe');
 }
 
 // api.js sends a form without a JSON content type (the browser writes the boundary) and with the CSRF header
@@ -237,8 +280,14 @@ class AttachmentModelTests(unittest.TestCase):
     def test_client_limits_are_the_servers(self):
         values = self.results["constants_values"]
         self.assertEqual(values["max"], server_rules.MAX_IMAGES)
+        self.assertEqual(server_rules.MAX_IMAGES, 15)
         self.assertEqual(values["bytes"], server_rules.MAX_IMAGE_BYTES)
-        self.assertEqual(set(values["accept"].split(",")), set(imagelib.EXTENSIONS))
+        self.assertEqual(values["docBytes"], server_rules.MAX_DOC_BYTES)
+        self.assertEqual((server_rules.MAX_IMAGE_BYTES, server_rules.MAX_DOC_BYTES, server_rules.MAX_EXE_BYTES),
+                         (10 * 1024 * 1024, 1024 * 1024 * 1024, 1024 * 1024 * 1024))
+        self.assertEqual(set(values["accept"].split(",")),
+                         set(imagelib.EXTENSIONS) | {server_rules.documents.DOCX_MIME, "." + server_rules.documents.EXTENSION,
+                                                      server_rules.binaries.PE_MIME, "application/x-msdownload", ".exe", ".dll"})
         self.assertEqual(values["warning"],
                          "This program's model cannot see images; they will only be saved to its inbox.")
 
@@ -252,7 +301,11 @@ class StaticTests(unittest.TestCase):
         src = _read("js/attachments.js")
         self.assertIn("MAX_ATTACHMENTS = %d;" % server_rules.MAX_IMAGES, src)
         self.assertIn("MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;", src)
+        self.assertIn("MAX_DOCUMENT_BYTES = 1024 * 1024 * 1024;", src)
         self.assertEqual(server_rules.MAX_IMAGE_BYTES, 10 * 1024 * 1024)
+        self.assertEqual(server_rules.MAX_DOC_BYTES, 1024 * 1024 * 1024)
+        self.assertEqual(server_rules.MAX_EXE_BYTES, 1024 * 1024 * 1024)
+        self.assertEqual(server_rules.MAX_IMAGES, 15)
         self.assertNotIn("svg", re.search(r"ACCEPT = '([^']*)'", src).group(1))
 
     def test_composer_has_the_three_ways_in_and_the_warning(self):
@@ -324,8 +377,30 @@ class StaticTests(unittest.TestCase):
     def test_new_classes_are_styled(self):
         css = _read("css/chat.css")
         for cls in ("attach-tray", "attach-list", "attach-item", "attach-thumb", "attach-remove", "attach-warning",
-                    "chat-drop", "is-drag", "msg-images", "msg-image-btn", "msg-image"):
+                    "chat-drop", "is-drag", "msg-images", "msg-image-btn", "msg-image",
+                    "attach-doc", "attach-doc-name", "msg-files", "msg-file", "msg-file-name", "msg-file-size"):
             self.assertRegex(css, r"\.%s\b" % re.escape(cls), cls)
+        self.assertRegex(css, r"\.attach-item\.is-doc\b")
+        self.assertRegex(css, r"\.msg-file:hover")
+
+    def test_transcript_documents_use_the_authenticated_download(self):
+        chat = _read("js/views/chat.js")
+        self.assertIn("`/api/bots/${message.bot_id}/messages/${message.id}/files/${file.id}`", chat)
+        block = chat[chat.index("function attachedFile("):]
+        block = block[:block.index("\n}\n")]
+        self.assertIn("msg-file", block)
+        self.assertRegex(block, r"download\(href, label\)")
+        self.assertNotIn("innerHTML", chat)
+        self.assertIn("attach-item", chat)
+        self.assertRegex(chat[chat.index("async function attachFiles("):],
+                         r"isDocument\(file\) \|\| isProgram\(file\) \? '' : URL\.createObjectURL")
+
+    def test_vision_warning_only_counts_pictures(self):
+        chat = _read("js/views/chat.js")
+        block = chat[chat.index("function refreshVisionWarning("):]
+        block = block[:block.index("\n  }\n")]
+        self.assertIn("isDocument(file) || isProgram(file)", block)
+        self.assertIn("hasPicture", block)
 
     def test_tool_card_knows_image_view(self):
         tools = _read("js/tools.js")

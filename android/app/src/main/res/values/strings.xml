@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">Cybertron</string>
+    <string name="tagline">Self-hosted AI programs with their own desktops</string>
+
+    <string name="connect_prompt">Enter the address of the computer or VM running CYBERTRON to begin.</string>
+    <string name="connecting_to">Connecting to %1$s…</string>
+    <string name="connected_loading">Connected. Loading the grid…</string>
+    <string name="server_hint">http://192.168.1.20:7717</string>
+    <string name="connect">CONNECT</string>
+    <string name="cancel_return">Cancel and return to the grid</string>
+    <string name="invalid_address">Enter a valid address, for example http://192.168.1.20:7717</string>
+    <string name="address_help_short">Your CYBERTRON grid runs natively on this PC (port 7727). Over USB, start it with the Start-Cybertron-Android script in the android folder, then connect to http://127.0.0.1:7727</string>
+    <string name="how_to_connect">How to connect</string>
+    <string name="how_to_connect_body">1. On this PC, start the local grid with android\Start-Cybertron-Android.ps1. It runs directly on Windows (no VM) and serves the mobile UI at http://127.0.0.1:7727.\n\n2. USB phone: the script also sets up \"adb reverse tcp:7727 tcp:7727\", so connect to http://127.0.0.1:7727.\n\n3. Emulator on the same PC: connect to http://10.0.2.2:7727.\n\n4. Any other CYBERTRON server (a VM or a PC on your network): use Change server in the app menu and enter its address, for example http://192.168.1.20:7717. The grid uses plain HTTP and, by default, no password, so keep it on a network you trust or turn on password mode on that server.</string>
+    <string name="recent_servers">RECENT SERVERS</string>
+    <string name="footer">CYBERTRON Android 1.0.2 · connects to your own CYBERTRON grid</string>
+
+    <string name="menu">Menu</string>
+    <string name="menu_reload">Reload page</string>
+    <string name="menu_change_server">Change server…</string>
+    <string name="menu_open_browser">Open in browser</string>
+    <string name="menu_clear_data">Clear cookies &amp; site data</string>
+    <string name="menu_about">About Cybertron Android</string>
+    <string name="menu_exit">Exit</string>
+
+    <string name="clear_data_title">Clear cookies and site data?</string>
+    <string name="clear_data_message">This signs you out of a password-protected grid and removes local UI settings stored by the web page. Programs, chats and brain files on the server are not touched.</string>
+    <string name="clear">Clear</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="cleared_data">Cookies and site data cleared.</string>
+
+    <string name="about_title">About Cybertron Android</string>
+    <string name="about_message">Version %1$s\n\nAndroid shell for CYBERTRON, the self-hosted grid of AI programs that each own a live Linux desktop (github.com/MrLazerus/Cybertron).\n\nThe interface, agent loop and bot desktops all run on your own CYBERTRON control server (Ubuntu 24.04 VM, port 7717). This app shows that grid in a native WebView window, with file uploads, downloads, clipboard paste and live desktop control.</string>
+
+    <string name="choose_file">Choose file</string>
+    <string name="no_file_picker">No file picker is available on this device.</string>
+
+    <string name="download_starting">Downloading %1$s…</string>
+    <string name="download_complete">Download complete: %1$s</string>
+    <string name="download_failed">Download failed.</string>
+    <string name="download_unsupported">This kind of download is not supported here.</string>
+    <string name="download_permission_needed">Storage permission is needed to save downloads.</string>
+
+    <string name="lost_connection">Could not load CYBERTRON at %1$s\n\n%2$s</string>
+    <string name="http_error">CYBERTRON answered HTTP %1$d (%2$s).</string>
+    <string name="renderer_gone">The CYBERTRON page stopped responding. Reopening…</string>
+    <string name="press_back_again">Press back again to exit</string>
+    <string name="no_browser">No app is available to open this link.</string>
+    <string name="server_change_hint">Enter a server address, or connect to the same one again.</string>
+</resources>

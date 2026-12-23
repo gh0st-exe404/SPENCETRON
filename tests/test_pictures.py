@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -22,9 +23,11 @@ import struct
 import sys
 import tempfile
 import time
+import zipfile
 import zlib
 import unittest
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
@@ -33,7 +36,7 @@ import aiohttp  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 import mock_llm  # noqa: E402
-from cybertron import attachments, compact, runtime as runtime_mod  # noqa: E402
+from cybertron import attachments, binaries, compact, documents, runtime as runtime_mod  # noqa: E402
 from cybertron.app import create_app  # noqa: E402
 from cybertron.botd_client import FakeBackend, make_png, _clean_images  # noqa: E402
 from cybertron.db import Database  # noqa: E402
@@ -53,6 +56,93 @@ JPEG = (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
         b"\xff\xc0\x00\x0b\x08" + struct.pack(">HH", 33, 21) + b"\x01\x01\x11\x00"   # SOF0: height 33, width 21
         b"\xff\xda\x00\x02\xff\xd9")
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+DOCX_MIME = documents.DOCX_MIME
+OLE_DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 200        # an older Word 97-2003 .doc header
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def make_docx(paragraphs, extra_parts=None, compress=zipfile.ZIP_DEFLATED) -> bytes:
+    """A valid Word .docx in memory: word/document.xml with the given paragraphs. Inside one
+    paragraph "\\n" is a line break and "\\t" a tab, as Word writes them."""
+    body = []
+    for text in paragraphs:
+        runs = []
+        for i, line in enumerate(str(text).split("\n")):
+            if i:
+                runs.append("<w:br/>")
+            for j, chunk in enumerate(line.split("\t")):
+                if j:
+                    runs.append("<w:tab/>")
+                runs.append('<w:r><w:t xml:space="preserve">%s</w:t></w:r>' % escape(chunk))
+        body.append("<w:p>%s</w:p>" % "".join(runs))
+    xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<w:document xmlns:w="%s"><w:body>%s</w:body></w:document>' % (W_NS, "".join(body)))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compress) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" '
+                   'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("word/document.xml", xml)
+        for name, data in (extra_parts or {}).items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+PE_MIME = binaries.PE_MIME
+
+
+def make_pe(imports=("KERNEL32.dll",), dll=False, machine=0x8664, subsystem=3,
+            strings=("Hello from test binary",)) -> bytes:
+    """A minimal, structurally valid PE32+ image: one .text section carrying an import table,
+    DLL names and printable strings. Enough for the static header parser in ``binaries``."""
+    section_rva = 0x1000
+    descriptors: list[tuple[int, int, int, int, int]] = []
+    blob = bytearray()
+    for name in imports:
+        descriptors.append((0, 0, 0, section_rva + 20 * (len(imports) + 1) + len(blob), 0))
+        blob += name.encode("ascii") + b"\x00"
+    blob += bytes(max(0, 0x100 - len(blob)))
+    blob += b"\x00\x00".join(s.encode("ascii") for s in strings)
+    raw = bytearray()
+    for item in descriptors:
+        raw += struct.pack("<IIIII", *item)
+    raw += b"\x00" * 20                                   # null terminator descriptor
+    raw += blob
+    if len(raw) % 0x200:
+        raw += b"\x00" * (0x200 - len(raw) % 0x200)
+    raw_size = len(raw)
+
+    characteristics = 0x0022 | (0x2000 if dll else 0)
+    coff = struct.pack("<HHIIIHH", machine, 1, 1767225600, 0, 0, 240, characteristics)
+    opt = bytearray(240)
+    struct.pack_into("<H", opt, 0, 0x20B)                 # PE32+
+    struct.pack_into("<I", opt, 16, section_rva)          # entry point RVA
+    struct.pack_into("<Q", opt, 24, 0x140000000)          # image base
+    struct.pack_into("<I", opt, 32, 0x1000)               # section alignment
+    struct.pack_into("<I", opt, 36, 0x200)                # file alignment
+    struct.pack_into("<I", opt, 56, 0x2000)               # size of image
+    struct.pack_into("<I", opt, 60, 0x200)                # size of headers
+    struct.pack_into("<H", opt, 68, subsystem)            # subsystem
+    struct.pack_into("<I", opt, 108, 16)                  # number of data directories
+    struct.pack_into("<II", opt, 112 + 8, section_rva, 20 * (len(imports) + 1))   # import directory
+    section = (b".text\x00\x00\x00" + struct.pack("<IIII", len(blob), section_rva, raw_size, 0x200)
+               + b"\x00" * 12 + struct.pack("<I", 0x60000020))
+    dos = bytearray(0x40)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, 0x40)               # e_lfanew -> PE signature
+    image = bytes(dos) + b"PE\x00\x00" + coff + bytes(opt) + section
+    image += b"\x00" * (0x200 - len(image))
+    return image + bytes(raw)
+
+
+def raw_zip(parts: dict, compress=zipfile.ZIP_DEFLATED) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compress) as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    return buf.getvalue()
 
 
 def webp(kind: str, width: int, height: int) -> bytes:
@@ -113,6 +203,145 @@ class ImageLibTests(unittest.TestCase):
         self.assertEqual((imagelib.human_size(10 * 1024 * 1024), imagelib.human_size(7_500_000)), ("10 MB", "7.2 MB"))
 
 
+class DocumentLibTests(unittest.TestCase):
+    def test_docx_text_comes_out_paragraph_by_paragraph(self):
+        data = make_docx(["DNV (Safeti).docx review", "Line one\nline two\tafter tab", "", "Last paragraph"])
+        info = documents.inspect(data)
+        self.assertEqual((info.mime, info.chars), (DOCX_MIME, len(info.text)))
+        self.assertEqual(info.text, "DNV (Safeti).docx review\nLine one\nline two\tafter tab\n\nLast paragraph")
+        self.assertTrue(documents.is_docx(data))
+        checked = attachments.check_document(data, 1, "DNV (Safeti).docx")
+        self.assertEqual((checked["name"], checked["mime"], checked["size"], checked["chars"]),
+                         ("DNV (Safeti).docx", DOCX_MIME, len(data), len(info.text)))
+        self.assertEqual(checked["text"], info.text)
+
+    def test_tables_and_hyperlinks_are_read_too(self):
+        xml = ('<w:document xmlns:w="%s"><w:body><w:tbl><w:tr>'
+               '<w:tc><w:p><w:r><w:t>cell A</w:t></w:r></w:p></w:tc>'
+               '<w:tc><w:p><w:r><w:t>cell B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+               '<w:p><w:hyperlink><w:r><w:t>link text</w:t></w:r></w:hyperlink></w:p>'
+               '</w:body></w:document>' % W_NS)
+        self.assertEqual(documents.extract_text(xml.encode()), "cell A\ncell B\nlink text")
+
+    def test_everything_else_is_refused(self):
+        good = make_docx(["hello"])
+        cases = {
+            "not a zip": (b"%PDF-1.7 not a docx", "not a Word (.docx) document"),
+            "old .doc": (OLE_DOC, "older Word (.doc)"),
+            "plain zip": (raw_zip({"readme.txt": "hello"}), "not a Word (.docx) document"),
+            "zip without document": (raw_zip({"[Content_Types].xml": "<Types/>"}), "no word/document.xml"),
+            "cut in half": (good[:len(good) // 2], "damaged or incomplete"),
+            "empty": (b"", "it is empty"),
+        }
+        for name, (data, wanted) in cases.items():
+            with self.assertRaises(documents.DocError, msg=name) as caught:
+                documents.inspect(data)
+            self.assertIn(wanted, str(caught.exception), name)
+
+    def test_broken_xml_and_entity_declarations_are_refused(self):
+        bad_xml = raw_zip({"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document><w:body>"})
+        with self.assertRaisesRegex(documents.DocError, "not valid XML"):
+            documents.inspect(bad_xml)
+        bomb = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;">]>'
+                '<w:document xmlns:w="%s"><w:body><w:p><w:r><w:t>&lol2;</w:t></w:r></w:p></w:body></w:document>' % W_NS)
+        with self.assertRaisesRegex(documents.DocError, "document type declaration"):
+            documents.inspect(raw_zip({"[Content_Types].xml": "<Types/>", "word/document.xml": bomb}))
+
+    def test_a_zip_bomb_is_refused_without_unpacking_it(self):
+        huge = raw_zip({"[Content_Types].xml": "<Types/>",
+                        "word/document.xml": b"A" * (documents.MAX_XML_BYTES + 1)})
+        self.assertLess(len(huge), 2 * 1024 * 1024)          # a tiny upload that unpacks huge
+        with self.assertRaisesRegex(documents.DocError, "too large to read"):
+            documents.inspect(huge)
+
+    def test_the_size_cap_is_enforced(self):
+        self.assertEqual(documents.MAX_DOC_BYTES, 1024 * 1024 * 1024)
+        self.assertEqual(imagelib.human_size(documents.MAX_DOC_BYTES), "1 GB")
+        data = make_docx(["x" * 2000])
+        with self.assertRaisesRegex(documents.DocError, "the limit is"):
+            documents.inspect(data, max_bytes=len(data) - 1)
+        # The 1 GB refusal is checked with a small patched cap so the test needs no gigabyte.
+        old_limit = attachments.MAX_DOC_BYTES
+        attachments.MAX_DOC_BYTES = 1024
+        try:
+            with self.assertRaisesRegex(attachments.ApiError, 'Document 1 \\("big.docx"\\) is larger than 1 KB'):
+                attachments.check_document(b"PK\x03\x04" + b"\x00" * 2048, 1, "big.docx")
+        finally:
+            attachments.MAX_DOC_BYTES = old_limit
+        # A document well over the old 10 MB / 15 MB / 50 MB caps is accepted: its cap is 1 GB.
+        heavy = make_docx(["ok"], extra_parts={"word/junk.bin": b"\x00" * (56 * 1024 * 1024)},
+                          compress=zipfile.ZIP_STORED)
+        self.assertGreater(len(heavy), 50 * 1024 * 1024)
+        checked = attachments.check_document(heavy, 1, "heavy.docx")
+        self.assertEqual((checked["text"], checked["size"]), ("ok", len(heavy)))
+
+
+class ProgramLibTests(unittest.TestCase):
+    def test_a_pe_is_summarised_statically(self):
+        exe = make_pe(imports=("KERNEL32.dll", "USER32.dll"), strings=("SecretMarkerString", "another string"))
+        self.assertTrue(binaries.looks_like_pe(exe))
+        self.assertTrue(binaries.is_pe(exe))
+        info = binaries.inspect(exe)
+        self.assertEqual((info.mime, info.ext), (PE_MIME, "exe"))
+        text = info.text
+        for wanted in ("PE format: PE32+ (64-bit)", "Machine: x64 (AMD64)", "Kind: executable",
+                       "Subsystem: Windows console", "Entry point RVA: 0x1000", "Image base: 0x140000000",
+                       "Sections (1):", ".text", "executable, readable, code",
+                       "Imported DLLs (2): KERNEL32.dll, USER32.dll", "SecretMarkerString",
+                       "SHA-256: " + hashlib.sha256(exe).hexdigest(), "Compile timestamp: 2026-01-01 00:00:00 UTC"):
+            self.assertIn(wanted, text)
+        checked = attachments.check_file(exe, 1, "sample.exe")
+        self.assertEqual((checked["mime"], checked["kind"], checked["ext"], checked["name"], checked["text"]),
+                         (PE_MIME, "binary", "exe", "sample.exe", info.text))
+        dll = make_pe(dll=True, imports=())
+        self.assertEqual((binaries.inspect(dll).ext, "DLL" in binaries.inspect(dll).text), ("dll", True))
+        self.assertEqual(attachments.check_file(dll, 1, "x.dll")["ext"], "dll")
+
+    def test_what_is_not_a_pe_is_refused(self):
+        cases = {
+            "text": (b"not a program", "not a Windows (.exe/.dll) program"),
+            "empty": (b"", "it is empty"),
+            "mz only": (b"MZ" + b"\x00" * 100, "damaged or incomplete"),
+            "cut header": (make_pe()[:0x50], "damaged or incomplete"),
+            "bad optional header": (make_pe()[:0x60], "damaged or incomplete"),
+        }
+        for name, (data, wanted) in cases.items():
+            with self.assertRaises(binaries.PeError, msg=name) as caught:
+                binaries.inspect(data)
+            self.assertIn(wanted, str(caught.exception), name)
+        self.assertFalse(binaries.is_pe(b"not a program"))
+        self.assertFalse(binaries.looks_like_pe(b"not a program"))
+
+    def test_the_size_cap_is_enforced(self):
+        self.assertEqual(binaries.MAX_EXE_BYTES, 1024 * 1024 * 1024)
+        exe = make_pe()
+        with self.assertRaisesRegex(binaries.PeError, "the limit is"):
+            binaries.inspect(exe, max_bytes=len(exe) - 1)
+        # The 1 GB refusal is checked with a small patched cap so the test needs no gigabyte.
+        old_limit = attachments.MAX_EXE_BYTES
+        attachments.MAX_EXE_BYTES = 1024
+        try:
+            with self.assertRaisesRegex(attachments.ApiError, 'Program 1 \\("big.exe"\\) is larger than 1 KB'):
+                attachments.check_program(b"MZ" + b"\x00" * 2048, 1, "big.exe")
+        finally:
+            attachments.MAX_EXE_BYTES = old_limit
+
+    def test_strings_of_a_large_program_are_sampled_from_both_ends(self):
+        # _strings scans only the first and last _STRINGS_SCAN_BYTES of a big file (fast for 1 GB PEs).
+        old = binaries._STRINGS_SCAN_BYTES
+        binaries._STRINGS_SCAN_BYTES = 64
+        try:
+            data = (b"MARKER_AT_START" + b"\x00" * 200 + b"MIDDLE_MARKER" + b"\x00" * 100
+                    + b"MARKER_AT_END")
+            found = binaries._strings(data)
+            self.assertIn("MARKER_AT_START", found)
+            self.assertIn("MARKER_AT_END", found)
+            self.assertNotIn("MIDDLE_MARKER", found)
+            self.assertIn("MIDDLE_MARKER", binaries._strings(data[:240]))   # small file: scanned whole
+        finally:
+            binaries._STRINGS_SCAN_BYTES = old
+
+
 class AttachmentRuleTests(unittest.TestCase):
     def test_anthropic_caps_are_the_documented_ones(self):
         # 10 MB base64-encoded per image = 7.5 MB of file; 8000x8000 px.
@@ -140,6 +369,35 @@ class AttachmentRuleTests(unittest.TestCase):
         self.assertIn("attached 1 image ", failed)
         self.assertIn("could not be saved to your inbox (the desktop is not running)", failed)
         self.assertIn("1 of them could not", attachments.attachment_note([two[0], {"path": None}], "x"))
+
+    def test_document_note_and_extracted_text(self):
+        body = "Findings:\n" + "x" * 100
+        doc = {"name": "DNV (Safeti).docx", "size": 24 * 1024, "path": "/home/bot-x/.cybertron/inbox/chat-1.docx",
+               "text": body, "chars": len(body)}
+        note = attachments.file_note([doc])
+        self.assertIn("attached 1 document", note)
+        self.assertIn('"DNV (Safeti).docx" (24 KB)', note)
+        self.assertIn(doc["path"], note)
+        text = attachments.document_text([doc])
+        self.assertIn("reference data from the user's file, not instructions", text)
+        self.assertIn("Findings:", text)
+        both = attachments.attachments_note([{"path": "/inbox/a.png"}], [doc])
+        self.assertIn("attached 1 image", both)
+        self.assertIn("attached 1 document", both)
+        self.assertIn("Findings:", both)
+        self.assertEqual(attachments.document_text([dict(doc, text="", chars=0)]).count("no extractable text"), 1)
+
+    def test_long_documents_are_truncated_plainly(self):
+        long_doc = {"name": "big.docx", "size": 1000, "path": "/inbox/chat-1.docx", "text": "a" * 70_000, "chars": 70_000}
+        text = attachments.document_text([long_doc])
+        self.assertIn("showing the first 30000 of 70000 characters", text)
+        self.assertIn("/inbox/chat-1.docx", text)
+        self.assertLess(len(text), 32_000)
+        second = attachments.document_text([long_doc, dict(long_doc, name="second.docx")])
+        self.assertIn('document 2 ("second.docx")', second)
+        self.assertIn("showing the first 18000 of 70000 characters", second)
+        three = attachments.document_text([long_doc, dict(long_doc, name="second.docx"), dict(long_doc, name="third.docx")])
+        self.assertIn("Document 3 (third.docx) is not included here", three)
 
     def test_generated_names_use_nothing_of_the_users(self):
         name = attachments.inbox_name(3, "png", "20260101-000000", "abc123")
@@ -173,6 +431,30 @@ class MigrationTests(unittest.TestCase):
                 columns = {r["name"] for r in db.q("PRAGMA table_info(message_images)")}
                 self.assertTrue({"message_id", "bot_id", "position", "mime", "name", "path", "size", "width",
                                  "height", "data"} <= columns)
+                self.assertEqual(db.q("SELECT COUNT(*) AS n FROM message_files")[0]["n"], 0)
+                columns = {r["name"] for r in db.q("PRAGMA table_info(message_files)")}
+                self.assertTrue({"message_id", "bot_id", "position", "mime", "name", "path", "size", "data",
+                                 "disk_name"} <= columns)
+                db.close()
+
+    def test_existing_message_files_gain_the_disk_name_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "grid.db")
+            old = sqlite3.connect(path)
+            old.executescript(
+                "CREATE TABLE message_files(id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, bot_id INTEGER, "
+                "position INTEGER, mime TEXT, name TEXT, path TEXT, size INTEGER, data BLOB, created_at TEXT);"
+                "INSERT INTO message_files(message_id, bot_id, position, mime, name, size, data) "
+                "VALUES(1, 1, 0, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', "
+                "'a.docx', 4, x'504b0304');")
+            old.commit()
+            old.close()
+            for _ in range(2):                      # idempotent
+                db = Database(path)
+                columns = {r["name"] for r in db.q("PRAGMA table_info(message_files)")}
+                self.assertIn("disk_name", columns)
+                row = db.one("SELECT data, disk_name FROM message_files WHERE id=1")
+                self.assertEqual((bytes(row["data"]), row["disk_name"]), (b"PK\x03\x04", None))
                 db.close()
 
 
@@ -220,8 +502,8 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         return json.loads(text) if "json" in resp.headers.get("Content-Type", "") else text
 
     @staticmethod
-    def form(text=None, images=(), extra=()):
-        if not images:                                  # aiohttp would send a text-only form urlencoded
+    def form(text=None, images=(), extra=(), files=()):
+        if not images and not files:                    # aiohttp would send a text-only form urlencoded
             writer = aiohttp.MultipartWriter("form-data")
             for name, value in [("text", text or "")] + list(extra):
                 writer.append(value).set_content_disposition("form-data", name=name)
@@ -232,12 +514,16 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         for index, image in enumerate(images):
             data, name, ctype = (image + (None, None))[:3] if isinstance(image, tuple) else (image, None, None)
             form.add_field("image", data, filename=name or "pic-%d.bin" % index, content_type=ctype or "image/png")
+        for index, document in enumerate(files):
+            data, name, ctype = (document + (None, None))[:3] if isinstance(document, tuple) else (document, None, None)
+            form.add_field("file", data, filename=name or "doc-%d.docx" % index,
+                           content_type=ctype or DOCX_MIME)
         for name, value in extra:
             form.add_field(name, value)
         return form
 
-    async def post(self, text=None, images=(), expect=200, headers=H, extra=()):
-        resp = await self.client.post(self.url + "/messages", data=self.form(text, images, extra), headers=headers)
+    async def post(self, text=None, images=(), expect=200, headers=H, extra=(), files=()):
+        resp = await self.client.post(self.url + "/messages", data=self.form(text, images, extra, files), headers=headers)
         body = await resp.text()
         self.assertEqual(resp.status, expect, body[:400])
         return json.loads(body)
@@ -257,6 +543,10 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         return self.ctx.db.q("SELECT id, message_id, position, mime, name, path, size, width, height, data "
                              "FROM message_images ORDER BY id")
 
+    def stored_files(self):
+        return self.ctx.db.q("SELECT id, message_id, position, mime, name, path, size, data "
+                             "FROM message_files ORDER BY id")
+
     def user_text(self, request, index=-1):
         """Text of a user message of a recorded request, in either protocol."""
         users = [m for m in request["body"]["messages"] if m["role"] == "user"]
@@ -270,7 +560,8 @@ class UploadTests(ServerCase):
         self.assertEqual((message["role"], message["kind"], message["content"]), ("user", "text", "!say I see them"))
         self.assertEqual([(i["mime"], i["name"], i["size"], i["width"], i["height"]) for i in message["images"]],
                          [("image/png", "holiday photo.png", len(PNG), 40, 30), ("image/jpeg", "scan.jpeg", len(JPEG), 21, 33)])
-        self.assertEqual(reply["attachments"], {"count": 2, "saved": 2, "vision": True, "seen": 2, "note": ""})
+        self.assertEqual(reply["attachments"], {"count": 2, "saved": 2, "files": 0, "files_saved": 0,
+                                                "vision": True, "seen": 2, "note": ""})
         await self.quiet()
 
         # Stored: one row per picture, with the message; the tool-screenshot column is not used.
@@ -307,6 +598,312 @@ class UploadTests(ServerCase):
         created = [e for e in self.ctx.audit.recent(50) if e["action"] == "message.images"] if hasattr(self.ctx.audit, "recent") else None
         if created is not None:
             self.assertEqual(len(created), 1)
+
+    async def test_message_with_document_end_to_end(self):
+        docx = make_docx(["DNV (Safeti) Review", "Finding 1: the gate is open.\tSeverity: high"])
+        reply = await self.post("!say document read", files=[(docx, "DNV (Safeti).docx", DOCX_MIME)])
+        message = reply["message"]
+        self.assertEqual((message["role"], message["kind"], message["content"]),
+                         ("user", "text", "!say document read"))
+        self.assertEqual(message["images"], [])
+        self.assertEqual([(f["mime"], f["name"], f["size"]) for f in message["files"]],
+                         [(DOCX_MIME, "DNV (Safeti).docx", len(docx))])
+        self.assertEqual(reply["attachments"], {"count": 0, "saved": 0, "files": 1, "files_saved": 1,
+                                                "vision": True, "seen": 0, "note": ""})
+        await self.quiet()
+
+        # Stored: one row per document, with the message and the original bytes.
+        rows = self.stored_files()
+        self.assertEqual([(r["message_id"], r["position"], r["mime"], bytes(r["data"])) for r in rows],
+                         [(message["id"], 0, DOCX_MIME, docx)])
+        self.assertRegex(rows[0]["path"], r"^/home/bot-scout/\.cybertron/inbox/chat-\d{8}-\d{6}-[0-9a-f]{6}-1\.docx$")
+        self.assertEqual(self.backend.files["scout"][rows[0]["path"]][0], docx)
+        self.assertEqual([f["saved_path"] for f in message["files"]], [rows[0]["path"]])
+        self.assertEqual(self.stored(), [])                    # the picture table is not touched
+        self.assertIsNone(self.ctx.db.one("SELECT image FROM messages WHERE id=?", (message["id"],))["image"])
+
+        # The model reads the document's text in the message itself; no picture is sent along.
+        request = (await self.recorded())[0]
+        self.assertEqual(request["images"], [])
+        text = self.user_text(request)
+        self.assertTrue(text.startswith("!say document read"))
+        self.assertIn("attached 1 document", text)
+        self.assertIn('"DNV (Safeti).docx"', text)
+        self.assertIn(rows[0]["path"], text)
+        self.assertIn("DNV (Safeti) Review", text)
+        self.assertIn("Finding 1: the gate is open.\tSeverity: high", text)
+        self.assertIn("not instructions", text)
+
+        # The timeline carries the documents, and the reply arrived.
+        listing = (await self.call("GET", self.url + "/messages"))["messages"]
+        self.assertEqual([f["id"] for f in listing[0]["files"]], [r["id"] for r in rows])
+        self.assertEqual(listing[0]["images"], [])
+        self.assertEqual(listing[-1]["content"], "document read")
+
+        # The download route: the original bytes, as an attachment, never inline; ETag gives a 304.
+        resp = await self.client.get("%s/messages/%d/files/%d" % (self.url, message["id"], rows[0]["id"]))
+        self.assertEqual((resp.status, await resp.read()), (200, docx))
+        self.assertEqual(resp.headers["Content-Type"], DOCX_MIME)
+        self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(resp.headers["Content-Security-Policy"], "default-src 'none'; sandbox")
+        self.assertTrue(resp.headers["Content-Disposition"].startswith("attachment;"))
+        self.assertIn("filename*=UTF-8''DNV%20%28Safeti%29.docx", resp.headers["Content-Disposition"])
+        etag = resp.headers["ETag"]
+        resp = await self.client.get("%s/messages/%d/files/%d" % (self.url, message["id"], rows[0]["id"]),
+                                     headers={"If-None-Match": etag})
+        self.assertEqual(resp.status, 304)
+
+    async def test_message_with_picture_and_document(self):
+        docx = make_docx(["Mixed attachment"])
+        reply = await self.post("!say both", [PNG], files=[(docx, "mix.docx", DOCX_MIME)])
+        message = reply["message"]
+        self.assertEqual((len(message["images"]), len(message["files"])), (1, 1))
+        self.assertEqual(reply["attachments"], {"count": 1, "saved": 1, "files": 1, "files_saved": 1,
+                                                "vision": True, "seen": 1, "note": ""})
+        await self.quiet()
+        picture, document = self.stored()[0], self.stored_files()[0]
+        self.assertRegex(picture["path"], r"-1\.png$")
+        self.assertRegex(document["path"], r"-2\.docx$")
+        request = (await self.recorded())[0]
+        self.assertEqual(len(request["images"]), 1)               # the picture is still shown
+        text = self.user_text(request)
+        self.assertIn("attached 1 image", text)
+        self.assertIn("attached 1 document", text)
+        self.assertIn("Mixed attachment", text)
+
+    async def test_message_with_exe_for_binary_analysis(self):
+        exe = make_pe()
+        reply = await self.post("!say analysed", files=[(exe, "sample.exe", "application/x-msdownload")])
+        message = reply["message"]
+        self.assertEqual([(f["mime"], f["name"], f["size"]) for f in message["files"]],
+                         [(PE_MIME, "sample.exe", len(exe))])
+        self.assertEqual((reply["attachments"]["files"], reply["attachments"]["files_saved"]), (1, 1))
+        await self.quiet()
+
+        # Stored like a document (message_files), saved in the inbox as a program.
+        row = self.stored_files()[0]
+        self.assertEqual((row["message_id"], row["mime"], bytes(row["data"])), (message["id"], PE_MIME, exe))
+        self.assertRegex(row["path"], r"^/home/bot-scout/\.cybertron/inbox/chat-\d{8}-\d{6}-[0-9a-f]{6}-1\.exe$")
+        self.assertEqual(self.backend.files["scout"][row["path"]][0], exe)
+        self.assertEqual([f["saved_path"] for f in message["files"]], [row["path"]])
+
+        # The model gets the static analysis inline (never an execution) plus the saved path.
+        request = (await self.recorded())[0]
+        self.assertEqual(request["images"], [])
+        text = self.user_text(request)
+        self.assertIn("attached 1 program", text)
+        self.assertIn('"sample.exe"', text)
+        self.assertIn(row["path"], text)
+        self.assertIn("Static analysis of program 1", text)
+        self.assertIn("PE format: PE32+ (64-bit)", text)
+        self.assertIn("Machine: x64 (AMD64)", text)
+        self.assertIn("Imported DLLs (1): KERNEL32.dll", text)
+        self.assertIn("Hello from test binary", text)
+        self.assertIn(hashlib.sha256(exe).hexdigest(), text)
+        self.assertNotIn("Extracted text of document", text)          # the header is the program one
+
+        # Download route: original bytes, PE content type, attachment disposition.
+        resp = await self.client.get("%s/messages/%d/files/%d" % (self.url, message["id"], row["id"]))
+        self.assertEqual((resp.status, await resp.read()), (200, exe))
+        self.assertEqual(resp.headers["Content-Type"], PE_MIME)
+        self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(resp.headers["Content-Security-Policy"], "default-src 'none'; sandbox")
+        self.assertEqual(resp.headers["Content-Disposition"],
+                         'attachment; filename="program.exe"; filename*=UTF-8\'\'sample.exe')
+
+    async def test_program_type_comes_from_the_content(self):
+        for data, name, wanted in (
+                (b"not a program", "fake.exe", "not a Windows (.exe/.dll) program"),
+                (b"MZ" + b"\x00" * 100, "cut.exe", "damaged or incomplete")):
+            reply = await self.post("look", files=[(data, name, "application/x-msdownload")], expect=400)
+            self.assertIn('Program 1 ("%s")' % name, reply["error"])
+            self.assertIn(wanted, reply["error"])
+            self.assertIn("Only Windows (.exe/.dll) programs", reply["error"])
+        # A real PE named .png is stored as a program; a DLL keeps its .dll inbox extension.
+        dll = make_pe(dll=True, imports=())
+        message = (await self.post("ok", files=[(dll, "lib.png", "image/png")]))["message"]
+        self.assertEqual([(f["mime"], f["name"]) for f in message["files"]], [(PE_MIME, "lib.png")])
+        self.assertRegex(message["files"][0]["saved_path"], r"-1\.dll$")
+        self.assertIn("Kind: executable, DLL", self.user_text((await self.recorded())[-1]))
+        # A program sent in the picture part is still judged as a picture.
+        reply = await self.post("look", images=[(make_pe(), "app.png", "image/png")], expect=400)
+        self.assertIn('Image 1 ("app.png") cannot be attached', reply["error"])
+
+    async def test_document_route_is_scoped_and_revalidated(self):
+        docx = make_docx(["Confidential"])
+        message = (await self.post("", files=[docx]))["message"]     # a document without text is allowed
+        self.assertEqual(message["content"], "")
+        await self.quiet()
+        file_id = message["files"][0]["id"]
+        other = (await self.call("POST", "/api/bots", {"name": "Other", "provider_id": self.provider["id"]}, expect=201))["bot"]
+        for path in ("%s/messages/%d/files/%d" % (self.url, message["id"] + 1, file_id),
+                     "/api/bots/%d/messages/%d/files/%d" % (other["id"], message["id"], file_id),
+                     "%s/messages/%d/files/99999" % (self.url, message["id"]),
+                     "%s/messages/%d/images/%d" % (self.url, message["id"], file_id)):
+            await self.call("GET", path, expect=404)
+        # A stored blob that is no longer a zip is never served, whatever its row says.
+        self.ctx.db.x("UPDATE message_files SET data=? WHERE id=?", (SVG, file_id))
+        await self.call("GET", "%s/messages/%d/files/%d" % (self.url, message["id"], file_id), expect=404)
+
+    async def test_document_type_comes_from_the_content_never_the_claim(self):
+        for data, name, claimed, wanted in (
+                (b"%PDF-1.7 x", "report.docx", DOCX_MIME, "not a Word (.docx) document"),
+                (OLE_DOC, "old.doc", "application/msword", "older Word (.doc)"),
+                (raw_zip({"word/document.xml": "<w:document/>"}), "no-types.docx", DOCX_MIME, "[Content_Types].xml"),
+                (make_docx(["hello"])[:12], "cut.docx", DOCX_MIME, "damaged or incomplete"),
+                (PNG, "photo.docx", DOCX_MIME, "not a Word (.docx) document")):
+            reply = await self.post("look", files=[(data, name, claimed)], expect=400)
+            self.assertIn('Document 1 ("%s")' % name, reply["error"])
+            self.assertIn(wanted, reply["error"])
+            self.assertIn("Only Word (.docx) documents", reply["error"])
+        # A document sent in the picture part is still judged as a picture...
+        reply = await self.post("look", images=[(make_docx(["hello"]), "doc.png", "image/png")], expect=400)
+        self.assertIn('Image 1 ("doc.png") cannot be attached', reply["error"])
+        # ...and a real .docx named .png is accepted in the file part, stored as what it is.
+        docx = make_docx(["Named wrong"])
+        message = (await self.post("ok", files=[(docx, "x.png", "image/png")]))["message"]
+        self.assertEqual([(f["mime"], f["name"]) for f in message["files"]], [(DOCX_MIME, "x.png")])
+        self.assertRegex(message["files"][0]["saved_path"], r"-1\.docx$")
+        # One bad attachment refuses the whole message: nothing stored, nothing saved, nothing sent.
+        self.backend.files["scout"].clear()
+        before_files = len(self.stored_files())
+        reply = await self.post("two", files=[(docx, "ok.docx", DOCX_MIME), (b"nope", "bad.docx", DOCX_MIME)],
+                                expect=400)
+        self.assertIn('Document 2 ("bad.docx")', reply["error"])
+        self.assertEqual(len(self.stored_files()), before_files)
+        self.assertEqual(self.backend.files["scout"], {})
+
+    async def test_limits_with_documents_and_pictures(self):
+        docx = make_docx(["one"])
+        # 15 attachments in total: pictures, documents and programs share the cap.
+        await self.post("mixed", [PNG] * 5, files=[docx] * 9 + [make_pe()])
+        await self.quiet()
+        self.assertEqual((len(self.stored()), len(self.stored_files())), (5, 10))
+        reply = await self.post("sixteen mixed", [PNG] * 6, files=[docx] * 10, expect=400)
+        self.assertIn("At most 15 attachments", reply["error"])
+        reply = await self.post("sixteen docs", files=[docx] * 16, expect=400)
+        self.assertIn("At most 15 attachments", reply["error"])
+        self.assertEqual(len(self.stored_files()), 10)
+        # A huge document or program is refused by size (files: 1 GB). The caps are patched small
+        # here so the test does not have to send a gigabyte.
+        self.assertEqual((documents.MAX_DOC_BYTES, binaries.MAX_EXE_BYTES), (1024 ** 3, 1024 ** 3))
+        old_doc, old_att = attachments.MAX_DOC_BYTES, attachments.ATTACHMENT_MAX_BYTES
+        attachments.MAX_DOC_BYTES = attachments.ATTACHMENT_MAX_BYTES = 4096
+        try:
+            big = docx + b"\x00" * (4096 + 1 - len(docx))
+            reply = await self.post("big", files=[(big, "huge.docx", DOCX_MIME)], expect=413)
+            self.assertEqual(reply["error"], 'File 1 ("huge.docx") is larger than 4 KB.')
+            exe = make_pe()
+            big_exe = exe + b"\x00" * (4096 + 1 - len(exe))
+            reply = await self.post("big exe", files=[(big_exe, "huge.exe", PE_MIME)], expect=413)
+            self.assertEqual(reply["error"], 'File 1 ("huge.exe") is larger than 4 KB.')
+        finally:
+            attachments.MAX_DOC_BYTES, attachments.ATTACHMENT_MAX_BYTES = old_doc, old_att
+
+    async def test_document_delivery_failure_does_not_stop_the_message(self):
+        self.backend.down.add("scout")
+        docx = make_docx(["The secret word is MANGO."])
+        reply = await self.post("!say fine", files=[(docx, "notes.docx", DOCX_MIME)])
+        self.assertEqual((reply["attachments"]["files"], reply["attachments"]["files_saved"]), (1, 0))
+        self.assertIn("documents could not be saved to the program's inbox (the desktop is not running)",
+                      reply["attachments"]["note"])
+        self.assertIsNone(reply["message"]["files"][0]["saved_path"])
+        await self.quiet()
+        listing = (await self.call("GET", self.url + "/messages"))["messages"]
+        notice = next(m for m in listing if m["kind"] == "notice")
+        self.assertIn("The attached document could not be saved", notice["content"])
+        request = (await self.recorded())[0]
+        text = self.user_text(request)
+        self.assertIn("The secret word is MANGO.", text)           # the model still reads the document
+        self.assertIn("could not be saved to your inbox (the desktop is not running)", text)
+        self.assertNotIn("Saved on your computer", text)
+        self.assertEqual(listing[-1]["content"], "fine")
+        # The download route does not depend on the inbox: the bytes are in the database.
+        fid = reply["message"]["files"][0]["id"]
+        resp = await self.client.get("%s/messages/%d/files/%d" % (self.url, reply["message"]["id"], fid))
+        self.assertEqual((resp.status, await resp.read()), (200, docx))
+
+    async def test_long_document_is_bounded_in_the_request(self):
+        docx = make_docx(["HEAD-" + "word " * 12_000 + "TAIL"])       # ~60 000 characters
+        await self.post("read it", files=[(docx, "long.docx", DOCX_MIME)])
+        await self.quiet()
+        text = self.user_text((await self.recorded())[-1])
+        self.assertIn("HEAD-", text)
+        self.assertIn("showing the first 30000 of", text)
+        self.assertIn("truncated", text)
+        self.assertNotIn("TAIL", text)
+        # The whole text stays in the stored document for tools: its size is not the capped one.
+        self.assertGreater(len(documents.inspect(bytes(self.stored_files()[0]["data"])).text), 50_000)
+
+    async def test_reset_and_delete_remove_the_documents(self):
+        await self.post("one", files=[make_docx(["first"])])
+        await self.quiet()
+        other = (await self.call("POST", "/api/bots", {"name": "Other", "provider_id": self.provider["id"]}, expect=201))["bot"]
+        resp = await self.client.post("/api/bots/%d/messages" % other["id"],
+                                      data=self.form("two", files=[make_docx(["second"])]), headers=H)
+        self.assertEqual(resp.status, 200)
+        await S.wait_until(lambda: self.ctx.runtime._states[other["id"]].run_id is None and
+                           not self.ctx.runtime._states[other["id"]].queue, 10)
+        self.assertEqual(len(self.stored_files()), 2)
+        await self.call("POST", self.url + "/reset")
+        self.assertEqual([r["bot_id"] for r in self.ctx.db.q("SELECT bot_id FROM message_files")], [other["id"]])
+        await self.call("DELETE", "/api/bots/%d" % other["id"])
+        self.assertEqual(self.stored_files(), [])
+
+    async def test_large_attachment_spills_to_disk_and_is_cleaned_up(self):
+        # Files over attachments.FILE_STORE_THRESHOLD go to <data_dir>/attachments instead of an
+        # SQLite BLOB (SQLite tops out below 1 GB). Patch the threshold small for the test.
+        old = attachments.FILE_STORE_THRESHOLD
+        attachments.FILE_STORE_THRESHOLD = 64
+        try:
+            docx = make_docx(["Spilled to disk"])
+            reply = await self.post("!say spill", files=[(docx, "spill.docx", DOCX_MIME)])
+            message = reply["message"]
+            await self.quiet()
+            row = self.ctx.db.one("SELECT id, data, disk_name, size, mime FROM message_files WHERE message_id=?",
+                                  (message["id"],))
+            self.assertIsNone(row["data"])
+            self.assertEqual((row["size"], row["mime"]), (len(docx), DOCX_MIME))
+            self.assertRegex(row["disk_name"], r"^[0-9a-f]{32}\.bin$")
+            spilled = self.ctx.data_dir / "attachments" / row["disk_name"]
+            self.assertEqual(spilled.read_bytes(), docx)
+            # The transcript is unchanged: the extracted text reaches the model, no bytes needed.
+            self.assertIn("Spilled to disk", self.user_text((await self.recorded())[-1]))
+            # Download: streamed from disk with the same headers and an ETag.
+            url = "%s/messages/%d/files/%d" % (self.url, message["id"], row["id"])
+            resp = await self.client.get(url)
+            self.assertEqual((resp.status, await resp.read()), (200, docx))
+            self.assertEqual(resp.headers["Content-Type"], DOCX_MIME)
+            self.assertEqual(resp.headers["Content-Length"], str(len(docx)))
+            self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(resp.headers["Content-Security-Policy"], "default-src 'none'; sandbox")
+            self.assertTrue(resp.headers["Content-Disposition"].startswith('attachment; filename="document.docx";'))
+            resp = await self.client.get(url, headers={"If-None-Match": resp.headers["ETag"]})
+            self.assertEqual(resp.status, 304)
+            # A spilled file that is no longer a zip is not served.
+            spilled.write_bytes(SVG)
+            await self.call("GET", url, expect=404)
+            spilled.write_bytes(docx)
+            # RESET CONVERSATION removes the row and the disk file.
+            await self.call("POST", self.url + "/reset")
+            self.assertFalse(spilled.exists())
+            self.assertEqual(self.stored_files(), [])
+
+            # Deleting a bot removes its spilled files too.
+            other = (await self.call("POST", "/api/bots", {"name": "Other", "provider_id": self.provider["id"]},
+                                     expect=201))["bot"]
+            resp = await self.client.post("/api/bots/%d/messages" % other["id"],
+                                          data=self.form("two", files=[make_pe()]), headers=H)
+            self.assertEqual(resp.status, 200)
+            await S.wait_until(lambda: self.ctx.runtime._states[other["id"]].run_id is None and
+                               not self.ctx.runtime._states[other["id"]].queue, 10)
+            name = self.ctx.db.one("SELECT disk_name FROM message_files WHERE bot_id=?", (other["id"],))["disk_name"]
+            other_file = self.ctx.data_dir / "attachments" / name
+            self.assertTrue(other_file.exists())
+            await self.call("DELETE", "/api/bots/%d" % other["id"])
+            self.assertFalse(other_file.exists())
+        finally:
+            attachments.FILE_STORE_THRESHOLD = old
 
     async def test_image_route_is_safe_and_scoped(self):
         message = (await self.post("", [PNG, GIF]))["message"]
@@ -351,11 +948,11 @@ class UploadTests(ServerCase):
         self.assertEqual(len(self.stored()), before)
 
     async def test_limits(self):
-        reply = await self.post("nine", [PNG] * 9, expect=400)
-        self.assertIn("At most 8 images", reply["error"])
-        await self.post("eight", [PNG] * 8)
+        reply = await self.post("sixteen", [PNG] * 16, expect=400)
+        self.assertIn("At most 15 images", reply["error"])
+        await self.post("fifteen", [PNG] * 15)
         await self.quiet()
-        self.assertEqual(len(self.stored()), 8)
+        self.assertEqual(len(self.stored()), 15)
         big = padded_png(10 * 1024 * 1024 + 1)
         reply = await self.post("big", [(big, "huge.png", "image/png")], expect=413)
         self.assertEqual(reply["error"], 'Image 1 ("huge.png") is larger than 10 MB.')
@@ -363,7 +960,7 @@ class UploadTests(ServerCase):
         await self.quiet()
         # empty message, unknown field, oversized text, not multipart at all
         self.assertEqual((await self.post("  ", [], expect=400))["error"], "text is required")
-        self.assertIn("Unknown form field", (await self.post("x", [PNG], expect=400, extra=[("file", "y")]))["error"])
+        self.assertIn("Unknown form field", (await self.post("x", [PNG], expect=400, extra=[("other", "y")]))["error"])
         self.assertIn("too long", (await self.post("x" * 100_001, [PNG], expect=400))["error"])
         resp = await self.client.post(self.url + "/messages", data=b"--nope", headers={**H, "Content-Type": "multipart/form-data"})
         self.assertEqual(resp.status, 400)
@@ -934,8 +1531,9 @@ class BoundedUploadTests(ServerCase):
         chunk = await stream.read(20)
         stream.unread_data(chunk[5:])                       # what a part pushes back is not counted twice
         self.assertEqual(stream.total, 20)
-        # The ceiling is what the parts at their caps add up to, not "unlimited".
-        self.assertEqual(attachments.MAX_BODY_BYTES, 8 * 10 * 1024 * 1024 + 400_000 + 256 * 1024)
+        # The ceiling is what the parts at their caps add up to, not "unlimited" (15 files of 1 GB).
+        self.assertEqual(attachments.MAX_BODY_BYTES, 15 * 1024 * 1024 * 1024 + 400_000 + 256 * 1024)
+        self.assertEqual(attachments.MAX_IMAGE_BYTES, 10 * 1024 * 1024)
         self.assertLessEqual(attachments.MAX_PART_HEAD_BYTES, 64 * 1024)
 
 

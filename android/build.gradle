@@ -1,0 +1,5 @@
+// Top-level build file. The Android Gradle Plugin version is pinned so that any machine with
+// JDK 17 and the Android SDK (platform 35, build-tools 35.0.0) produces the same APK.
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

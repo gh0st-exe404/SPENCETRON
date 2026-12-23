@@ -12,7 +12,7 @@ from aiohttp import web
 
 from cybertron_common import images as imagelib
 
-from . import attachments, serialize
+from . import attachments, binaries, documents, serialize
 from .bots import AVATAR_MAX_BYTES, AVATAR_TYPES
 from .api_core import kill_on
 from .api_util import (
@@ -23,7 +23,7 @@ from .runtime import user_images_that_fit
 
 log = logging.getLogger("cybertron.api")
 
-MAX_UPLOAD = 200 * 1024 * 1024
+MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_MESSAGE_CHARS = 100_000
 _CHUNK = 64 * 1024
 
@@ -179,9 +179,10 @@ async def list_messages(request: web.Request) -> web.Response:
 
 async def post_message(request: web.Request) -> web.Response:
     """A chat message: JSON ``{"text"}``, or ``multipart/form-data`` with a ``text`` field and
-    up to 8 ``image`` parts (SPEC 4.3). Multipart rather than base64 in JSON: pictures are
-    streamed part by part under their own size cap instead of raising the 4 MB JSON limit to
-    over 100 MB for every route, and the CSRF header and Origin checks apply as to any POST."""
+    up to 8 ``image`` (pictures) and ``file`` (Word .docx) parts together (SPEC 4.3).
+    Multipart rather than base64 in JSON: attachments are streamed part by part under their own
+    size cap instead of raising the 4 MB JSON limit to over 100 MB for every route, and the
+    CSRF header and Origin checks apply as to any POST."""
     ctx = get_ctx(request)
     row = require_bot(request)
     if request.content_type != "multipart/form-data":
@@ -194,18 +195,20 @@ async def post_message(request: web.Request) -> web.Response:
 
     if kill_on(ctx):                    # before megabytes are read for nothing
         raise ApiError(409, "The kill switch is on. Turn it off to run programs.")
-    text, images = await attachments.read_multipart(request)
+    text, images, files = await attachments.read_multipart(request)
     text = as_str({"text": text}, "text", max_len=MAX_MESSAGE_CHARS)
-    if not images:
+    if not images and not files:
         if not text:
             raise ApiError(400, "text is required")
         message = await runtime_call(ctx.runtime.submit(row["id"], text), "message")
         return json_response({"ok": True, "message": message})
     vision, protocol, context_tokens = ctx.runtime.vision_info(row["id"])
     seen = 0
-    if vision:
+    if images and vision:
         # No imaging library, so nothing can be scaled down here: what the model's API would
-        # reject is refused now, with the reason, instead of failing the run later.
+        # reject is refused now, with the reason, instead of failing the run later. Documents
+        # are plain text, so they need neither vision nor a picture provider's limits. Refused
+        # before delivery: nothing is saved in the inbox for a message that is not accepted.
         for index, image in enumerate(images, 1):
             problem = attachments.provider_problem(protocol, image["size"], image["width"], image["height"])
             if problem:
@@ -214,17 +217,27 @@ async def post_message(request: web.Request) -> web.Response:
         # The same rule the runtime applies to the newest message with pictures (select_images).
         seen = user_images_that_fit(
             [attachments.image_tokens(image["width"], image["height"]) for image in images], context_tokens)
-    reason = await attachments.deliver(ctx.botd, row["slug"], images)
+    reason = await attachments.deliver(ctx.botd, row["slug"], images, files)
     saved = sum(1 for image in images if image.get("path"))
-    ctx.audit.log("user", "message.images", {
-        "slug": row["slug"], "count": len(images), "bytes": sum(image["size"] for image in images),
-        "saved": saved, **({"not_saved": reason} if reason else {})})
+    files_saved = sum(1 for item in files if item.get("path"))
+    if images:
+        ctx.audit.log("user", "message.images", {
+            "slug": row["slug"], "count": len(images), "bytes": sum(image["size"] for image in images),
+            "saved": saved, **({"not_saved": reason} if reason else {})})
+    if files:
+        ctx.audit.log("user", "message.files", {
+            "slug": row["slug"], "count": len(files), "bytes": sum(item["size"] for item in files),
+            "saved": files_saved, **({"not_saved": reason} if reason else {})})
     message = await runtime_call(
-        ctx.runtime.submit(row["id"], text, images=images, delivery_error=reason), "message")
+        ctx.runtime.submit(row["id"], text, images=images, files=files, delivery_error=reason), "message")
     notes = []
-    if saved != len(images):
+    if images and saved != len(images):
         notes.append("The images could not be saved to the program's inbox (%s). The message was still sent."
                      % (reason or "unknown reason"))
+    if files and files_saved != len(files):
+        noun = "documents" if all(item.get("kind") != "binary" for item in files) else "files"
+        notes.append("The %s could not be saved to the program's inbox (%s). The message was still sent."
+                     % (noun, reason or "unknown reason"))
     if vision and seen < len(images):
         # Said now, not discovered from a puzzled answer: the model is told the same thing.
         notes.append("%s: pictures may take up to a quarter of this model's context window (%d tokens), and "
@@ -236,7 +249,8 @@ async def post_message(request: web.Request) -> web.Response:
                          "The files are in the program's inbox, where it can open them one at a time."
                          if saved else ""))
     return json_response({"ok": True, "message": message, "attachments": {
-        "count": len(images), "saved": saved, "vision": vision, "seen": seen, "note": " ".join(notes)}})
+        "count": len(images), "saved": saved, "files": len(files), "files_saved": files_saved,
+        "vision": vision, "seen": seen, "note": " ".join(notes)}})
 
 
 async def post_stop(request: web.Request) -> web.Response:
@@ -325,6 +339,81 @@ async def get_message_attachment(request: web.Request) -> web.Response:
     return _image_response(request, data, mime)
 
 
+def _not_modified(request: web.Request, etag: str) -> bool:
+    asked = request.headers.get("If-None-Match", "")
+    return etag in [tag.strip().removeprefix("W/") for tag in asked.split(",")]
+
+
+def _file_download_headers(name: str, fallback: str, etag: str) -> dict[str, str]:
+    filename = attachments.clean_name(name, fallback)
+    return {
+        "Cache-Control": "private, no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                               % (fallback, quote(filename, safe="")),
+        "ETag": etag,
+    }
+
+
+def _attached_file_type(data: bytes) -> tuple[str, str]:
+    """(content type, fallback download name) from the first bytes, or 404."""
+    if documents.is_docx(data):
+        return documents.DOCX_MIME, "document.docx"
+    if binaries.is_pe(data):
+        return binaries.PE_MIME, "program.exe"
+    raise ApiError(404, "No such file")
+
+
+async def get_message_file(request: web.Request) -> web.Response:
+    """One file the user attached to a message (Word .docx or a Windows .exe/.dll), always a
+    download. Small files come from the ``data`` BLOB; files over the spill threshold are
+    streamed from ``<data_dir>/attachments/<disk_name>`` in 1 MiB chunks."""
+    ctx = get_ctx(request)
+    row = require_bot(request)
+    mid = path_int(request, "mid")
+    found = ctx.db.one("SELECT data, name, disk_name FROM message_files WHERE id=? AND message_id=? AND bot_id=?",
+                       (path_int(request, "fid"), mid, row["id"]))
+    if found is None:
+        raise ApiError(404, "No such file")
+
+    if found["data"] is not None:
+        data = bytes(found["data"])
+        content_type, fallback = _attached_file_type(data)
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:32]
+        headers = _file_download_headers(found["name"], fallback, etag)
+        if _not_modified(request, etag):
+            return web.Response(status=304, headers=headers)
+        return web.Response(body=data, content_type=content_type, headers=headers)
+
+    path = attachments.disk_file(ctx.data_dir, found["disk_name"])
+    if path is None:
+        raise ApiError(404, "No such file")
+    try:
+        stat = path.stat()
+        with open(path, "rb") as handle:
+            head = handle.read(1024 * 1024)
+    except OSError:
+        raise ApiError(404, "No such file")
+    content_type, fallback = _attached_file_type(head)
+    etag = '"d-%s-%d-%d"' % (found["disk_name"][:16], stat.st_size, stat.st_mtime_ns)
+    headers = _file_download_headers(found["name"], fallback, etag)
+    if _not_modified(request, etag):
+        return web.Response(status=304, headers=headers)
+    headers["Content-Type"] = content_type
+    response = web.StreamResponse(status=200, headers=headers)
+    response.content_length = stat.st_size
+    await response.prepare(request)
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            await response.write(chunk)
+    await response.write_eof()
+    return response
+
+
 # -- files -------------------------------------------------------------------------------------------
 def _botd_api_error(exc: BotdError) -> ApiError:
     if exc.status == 503:
@@ -410,7 +499,7 @@ async def put_file(request: web.Request) -> web.Response:
     path = _file_path(request, True)
     length = request.content_length
     if length is not None and length > MAX_UPLOAD:
-        raise ApiError(413, "File is larger than 200 MB")
+        raise ApiError(413, "File is larger than 1 GB")
     state = {"too_big": False, "size": 0}
 
     async def body():
@@ -418,14 +507,14 @@ async def put_file(request: web.Request) -> web.Response:
             state["size"] += len(chunk)
             if state["size"] > MAX_UPLOAD:
                 state["too_big"] = True
-                raise ApiError(413, "File is larger than 200 MB")
+                raise ApiError(413, "File is larger than 1 GB")
             yield chunk
 
     try:
         result = await ctx.botd.write_file(row["slug"], path, body())
     except BotdError as exc:
         if state["too_big"]:
-            raise ApiError(413, "File is larger than 200 MB")
+            raise ApiError(413, "File is larger than 1 GB")
         raise _botd_api_error(exc)
     except ApiError:
         raise
@@ -433,7 +522,7 @@ async def put_file(request: web.Request) -> web.Response:
         raise
     except Exception as exc:
         if state["too_big"]:
-            raise ApiError(413, "File is larger than 200 MB")
+            raise ApiError(413, "File is larger than 1 GB")
         log.exception("upload to %s failed", row["slug"])
         raise ApiError(502, f"Upload failed: {exc}")
     ctx.audit.log("user", "file.upload", {"slug": row["slug"], "path": path, "size": state["size"]})
@@ -465,6 +554,7 @@ def setup_routes(app: web.Application) -> None:
     r.add_post(r"/api/bots/{id:\d+}/reset", post_reset)
     r.add_get(r"/api/bots/{id:\d+}/messages/{mid:\d+}/image", get_message_image)
     r.add_get(r"/api/bots/{id:\d+}/messages/{mid:\d+}/images/{iid:\d+}", get_message_attachment)
+    r.add_get(r"/api/bots/{id:\d+}/messages/{mid:\d+}/files/{fid:\d+}", get_message_file)
     r.add_get(r"/api/bots/{id:\d+}/files", list_files)
     r.add_get(r"/api/bots/{id:\d+}/file", get_file)
     r.add_put(r"/api/bots/{id:\d+}/file", put_file)

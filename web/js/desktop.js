@@ -361,7 +361,7 @@ export function initComputerPane(pane, app) {
     client.resizeSession = false;
     client.viewOnly = getBot(id)?.control !== 'user';
     try {
-      client.background = '#02060a';
+      client.background = '#17191c';
       client.focusOnClick = true;
     } catch {
       /* optional properties */

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- SPENCETRON mark, based on the Interspence Solutions logo: two arcs with an orange dot and bar -->
+  <path d="M22.04 30.36 A13 13 0 1 1 44.8 24.26" fill="none" stroke="#d0d3d7" stroke-width="5" stroke-linecap="round"/>
+  <path d="M41.96 33.64 A13 13 0 1 1 19.2 39.74" fill="none" stroke="#d0d3d7" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="32" cy="21.5" r="5.6" fill="#ee9e20"/>
+  <rect x="29.2" y="30" width="5.6" height="20" rx="2" fill="#ee9e20"/>
+</svg>

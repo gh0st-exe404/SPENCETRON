@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same palette as upstream favicon.svg: dark tile #05070a, cyan diamond #00e5ff, orange core #ff8a00. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#00e5ff"
+            android:strokeWidth="4.5"
+            android:strokeLineJoin="round"
+            android:pathData="M54,14 L86,46 L54,78 L22,46 Z" />
+        <path
+            android:fillColor="#5500e5ff"
+            android:pathData="M54,30 L70,46 L54,62 L38,46 Z" />
+        <path
+            android:fillColor="#ff8a00"
+            android:pathData="M54,36 L64,46 L54,56 L44,46 Z" />
+    </group>
+</vector>

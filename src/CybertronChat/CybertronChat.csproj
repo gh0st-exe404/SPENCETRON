@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>CybertronChat</RootNamespace>
+    <AssemblyName>IntersoenceCybertron</AssemblyName>
+    <AssemblyTitle>Intersoence Cybertron</AssemblyTitle>
+    <Product>Intersoence Cybertron</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Required for ProtectedData (.NET 8 keeps DPAPI out of the shared framework). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- PDF text extraction for uploaded documents (pure managed, no native dependencies). -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The window icon as a WPF resource too, so the title bar shows it even when the assembly
+         is loaded in memory (the same file is the exe icon via ApplicationIcon). -->
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+</Project>

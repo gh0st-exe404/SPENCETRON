@@ -13,3 +13,20 @@ __pycache__/
 node_modules/
 .dev/
 vm/assets/wallpaper.png
+
+# Build outputs and local tooling
+dist/
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.nupkg
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
