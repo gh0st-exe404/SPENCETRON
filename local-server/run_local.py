@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""CYBERTRON local mode - the control server running natively on Windows (no WSL, no VM).
+"""SPENCETRON local mode - the control server running natively on Windows (no WSL, no VM).
 
 Uses this PC's own Python, CPU, memory and disk:
 
     python local-server/run_local.py [--port 7727] [--bind 127.0.0.1]
                                      [--state-dir DIR] [--log-level INFO]
 
-What is shared with upstream CYBERTRON (vendored in local-server/vendor, MIT):
+What is shared with upstream SPENCETRON (vendored in local-server/vendor, MIT):
   * the whole control server: agent loop, LLM providers (OpenAI-compatible + Anthropic), SSE
     events, streaming, compaction, brain files, routines, resources, audit log, mobile UI hooks;
-  * ``CYBERTRON_FAKE=1`` is used so ``gridctl`` (which would call sudo/nftables/systemd on Linux)
+  * ``SPENCETRON_FAKE=1`` is used so ``gridctl`` (which would call sudo/nftables/systemd on Linux)
     and VNC are the upstream in-memory fakes. Programs still get their own directory under
     ``<state>/bots/bot-<slug>``.
 
@@ -20,7 +20,7 @@ What is replaced for local mode:
   * browser_* / desktop_* tools are removed from the tool list (no virtual desktop in local mode);
   * the system prompt describes the Windows PC instead of an Ubuntu desktop;
   * a compact, touch-first mobile UI is served at /m/ (and at / for the Android app, which sends
-    "CybertronAndroid" in its User-Agent). Desktop browsers still get the full upstream UI, and
+    "SpencetronAndroid" in its User-Agent). Desktop browsers still get the full upstream UI, and
     /?ui=full opens the full UI from the app.
 
 Security note: local mode has no Linux user / VM isolation. Programs run tools as your Windows
@@ -104,13 +104,13 @@ def install_platform_shims() -> None:
 LOCAL_OPERATING_RULES = """\
 ## How you work
 
-You are an autonomous agent running on a Windows PC in CYBERTRON local mode: you have Windows PowerShell, file tools and your own home directory on this PC. You act only through tool calls; text you write is shown to the user in the chat.
+You are an autonomous agent running on a Windows PC in SPENCETRON local mode: you have Windows PowerShell, file tools and your own home directory on this PC. You act only through tool calls; text you write is shown to the user in the chat.
 
 **Work loop.** Understand the request, then act: inspect, do one step, check the result, continue. Keep going until the task is actually finished or you are truly blocked. Do not hand back a plan when you were asked for a result. For anything longer than a few steps, state a short plan in one or two lines first, then execute it.
 
 **Pick the cheapest tool that works.**
 - `shell_exec` runs Windows PowerShell in your home directory. Use it for files, downloads (`curl.exe`, `Invoke-WebRequest`), scripts, data processing and calling APIs. The working directory persists between calls (`cd` sticks).
-- `file_read`, `file_write`, `file_edit`, `file_list` and `image_view` work only inside your home directory. Paths are absolute Windows paths or relative to your current working directory; `~/.cybertron/inbox/` is where user uploads land.
+- `file_read`, `file_write`, `file_edit`, `file_list` and `image_view` work only inside your home directory. Paths are absolute Windows paths or relative to your current working directory; `~/.spencetron/inbox/` is where user uploads land.
 - There is no virtual desktop and no separate browser window in local mode: `browser_*` and `desktop_*` tools do not exist. For websites use PowerShell (`curl.exe` or `Invoke-WebRequest`), Python (`python`) or another command-line client.
 - Do not try to open GUI windows or control the mouse/keyboard; the user is using this PC.
 
@@ -118,7 +118,7 @@ You are an autonomous agent running on a Windows PC in CYBERTRON local mode: you
 
 **Files.** Read before you edit. Use `file_edit` for small exact changes (on Windows files may use CRLF line endings) and `file_write` for new files or full rewrites. Put deliverables in your home directory under a sensible name and tell the user the full path; the user can open that folder on the PC.
 
-**Pictures.** Images attached in chat are saved in `~/.cybertron/inbox/`. `image_view` lets you look at PNG, JPEG, GIF or WebP files up to 10 MB (it returns the picture if your model can see images, otherwise its type, size and pixel dimensions).
+**Pictures.** Images attached in chat are saved in `~/.spencetron/inbox/`. `image_view` lets you look at PNG, JPEG, GIF or WebP files up to 10 MB (it returns the picture if your model can see images, otherwise its type, size and pixel dimensions).
 
 **Verify, do not assume.** After each action that matters, confirm it from evidence: the command exited 0 and its output says what you need, the file contains the change, the test passes. Never report something as done that you did not verify, and never invent output or file contents.
 
@@ -152,7 +152,7 @@ def patch_prompt_for_local(prompt_module, bots_root: Path) -> None:
             "## Your computer",
             "",
             "- OS: Windows, local mode (no VM). You run directly on this PC with your own home directory; other programs have their own.",
-            "- User: `%s`, home `%s`. State directory `~/.cybertron/` (uploads from the user land in `~/.cybertron/inbox/`)." % (env.user, env.home),
+            "- User: `%s`, home `%s`. State directory `~/.spencetron/` (uploads from the user land in `~/.spencetron/inbox/`)." % (env.user, env.home),
             "- Shell: Windows PowerShell (`shell_exec`). The working directory starts in your home and persists between calls.",
             "- No virtual desktop or separate browser window exists: `browser_*` and `desktop_*` tools are not available. Use PowerShell (`curl.exe`, `Invoke-WebRequest`) for web requests.",
             "- File tools only work inside your home directory.",
@@ -167,12 +167,12 @@ def patch_prompt_for_local(prompt_module, bots_root: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="cybertron-local", description="CYBERTRON control server (Windows local mode, no VM)")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("CYBERTRON_PORT") or 7727))
-    parser.add_argument("--bind", default=os.environ.get("CYBERTRON_BIND") or "127.0.0.1")
-    parser.add_argument("--state-dir", default=os.environ.get("CYBERTRON_LOCAL_STATE") or
-                        os.path.join(os.environ.get("LOCALAPPDATA") or str(Path.home()), "Cybertron-Android"))
-    parser.add_argument("--log-level", default=os.environ.get("CYBERTRON_LOG") or "INFO")
+    parser = argparse.ArgumentParser(prog="spencetron-local", description="SPENCETRON control server (Windows local mode, no VM)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("SPENCETRON_PORT") or 7727))
+    parser.add_argument("--bind", default=os.environ.get("SPENCETRON_BIND") or "127.0.0.1")
+    parser.add_argument("--state-dir", default=os.environ.get("SPENCETRON_LOCAL_STATE") or
+                        os.path.join(os.environ.get("LOCALAPPDATA") or str(Path.home()), "Spencetron-Android"))
+    parser.add_argument("--log-level", default=os.environ.get("SPENCETRON_LOG") or "INFO")
     args = parser.parse_args(argv)
 
     state_dir = Path(args.state_dir).expanduser().resolve()
@@ -185,31 +185,31 @@ def main(argv: list[str] | None = None) -> int:
 
     install_platform_shims()
 
-    os.environ["CYBERTRON_FAKE"] = "1"           # gridctl + VNC fakes; botd backend is replaced below
-    os.environ["CYBERTRON_DATA"] = str(data_dir)
-    os.environ["CYBERTRON_ETC"] = str(etc_dir)
-    os.environ["CYBERTRON_RUN"] = str(run_dir)
-    os.environ["CYBERTRON_WEB"] = str(VENDOR / "web")
-    os.environ["CYBERTRON_NOVNC"] = str(state_dir / "no-novnc")
-    os.environ["CYBERTRON_AUTH"] = os.environ.get("CYBERTRON_AUTH") or "none"
-    os.environ["CYBERTRON_BIND"] = args.bind
-    os.environ["CYBERTRON_PORT"] = str(args.port)
-    os.environ.setdefault("CYBERTRON_ALLOWED_HOSTS", "")
-    os.environ["CYBERTRON_LOCAL_BOTS"] = str(bots_root)
+    os.environ["SPENCETRON_FAKE"] = "1"           # gridctl + VNC fakes; botd backend is replaced below
+    os.environ["SPENCETRON_DATA"] = str(data_dir)
+    os.environ["SPENCETRON_ETC"] = str(etc_dir)
+    os.environ["SPENCETRON_RUN"] = str(run_dir)
+    os.environ["SPENCETRON_WEB"] = str(VENDOR / "web")
+    os.environ["SPENCETRON_NOVNC"] = str(state_dir / "no-novnc")
+    os.environ["SPENCETRON_AUTH"] = os.environ.get("SPENCETRON_AUTH") or "none"
+    os.environ["SPENCETRON_BIND"] = args.bind
+    os.environ["SPENCETRON_PORT"] = str(args.port)
+    os.environ.setdefault("SPENCETRON_ALLOWED_HOSTS", "")
+    os.environ["SPENCETRON_LOCAL_BOTS"] = str(bots_root)
 
     import logging
 
     logging.basicConfig(level=getattr(logging, args.log_level.upper(), logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
-    log = logging.getLogger("cybertron.local")
+    log = logging.getLogger("spencetron.local")
 
     from aiohttp import web
-    from cybertron import app as app_module
-    from cybertron import prompt as prompt_module
-    from cybertron.gridctl import FakeBackend as FakeGridctlBackend
-    from cybertron.app import create_app
-    from cybertron_common import toolspecs
+    from spencetron import app as app_module
+    from spencetron import prompt as prompt_module
+    from spencetron.gridctl import FakeBackend as FakeGridctlBackend
+    from spencetron.app import create_app
+    from spencetron_common import toolspecs
 
     from local_backend import LocalBackend
 
@@ -234,12 +234,12 @@ def main(argv: list[str] | None = None) -> int:
             home = self.home(slug)
             try:
                 if cmd == "bot-create":
-                    (home / ".cybertron" / "inbox").mkdir(parents=True, exist_ok=True)
+                    (home / ".spencetron" / "inbox").mkdir(parents=True, exist_ok=True)
                 elif cmd == "bot-env":
-                    (home / ".cybertron").mkdir(parents=True, exist_ok=True)
-                    (home / ".cybertron" / "env").write_text(stdin or "", encoding="utf-8")
+                    (home / ".spencetron").mkdir(parents=True, exist_ok=True)
+                    (home / ".spencetron" / "env").write_text(stdin or "", encoding="utf-8")
                     with contextlib_suppress():
-                        os.chmod(home / ".cybertron" / "env", 0o600)
+                        os.chmod(home / ".spencetron" / "env", 0o600)
                 elif cmd == "bot-delete":
                     shutil.rmtree(home, ignore_errors=True)
             except OSError as exc:
@@ -260,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             return True
         if request.query.get("ui") == "mobile":
             return True
-        return "CybertronAndroid" in (request.headers.get("User-Agent") or "")
+        return "SpencetronAndroid" in (request.headers.get("User-Agent") or "")
 
     async def mobile_index_response() -> web.StreamResponse:
         target = mobile_dir / "index.html"
@@ -298,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx.botd.backend = LocalBackend(bots_root)
     ctx.fake = False   # logs/audit say real local mode, while gridctl/VNC stay simulated
 
-    log.info("CYBERTRON local mode (Windows, no VM): data=%s bots=%s", data_dir, bots_root)
+    log.info("SPENCETRON local mode (Windows, no VM): data=%s bots=%s", data_dir, bots_root)
     log.info("Open the mobile UI at http://%s:%d/m/  (the Android app gets it at / automatically)",
              "127.0.0.1" if args.bind in ("0.0.0.0", "::") else args.bind, args.port)
     hosts = [args.bind]

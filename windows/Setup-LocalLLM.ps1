@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Guided set-up of a local LLM for Cybertron on this PC: checks the hardware,
+    Guided set-up of a local LLM for Spencetron on this PC: checks the hardware,
     recommends a model, installs Ollama and the model, makes Ollama reachable
-    from WSL (not from other networks; Cybertron's own firewall keeps its bot
+    from WSL (not from other networks; Spencetron's own firewall keeps its bot
     accounts away from the Ollama port), registers it as an LLM provider in
-    Cybertron and tests it.
+    Spencetron and tests it.
 
 .DESCRIPTION
     Safe to run again at any time: every step first looks at what is already
@@ -18,7 +18,7 @@
          Below about 8 GB of GPU memory it says plainly that a cloud or company
          provider is the better choice, and lets you continue anyway.
       3. Ollama: uses an installed one, or offers "winget install Ollama.Ollama".
-      4. Model: "ollama pull", then a small alias model "cybertron-<name>" that
+      4. Model: "ollama pull", then a small alias model "spencetron-<name>" that
          only sets the context window (the OpenAI-compatible API of Ollama has
          no other way to set it). The alias shares the downloaded files.
       5. Reachability (WSL installations):
@@ -31,17 +31,17 @@
          OLLAMA_HOST=0.0.0.0 is set and Ollama is restarted. Other WSL
          distributions share the WSL network and can reach Ollama too.
          The distribution reaches the PC under the fixed name
-         windows-host.cybertron.internal (a line in its /etc/hosts). The launcher
-         Start-Cybertron.ps1 refreshes that line at every start, because the
+         windows-host.spencetron.internal (a line in its /etc/hosts). The launcher
+         Start-Spencetron.ps1 refreshes that line at every start, because the
          address of the PC inside WSL can change when Windows restarts.
-      6. Provider: created (or updated, never duplicated) through the Cybertron
-         API, then tested with Cybertron's own provider test: a chat reply and a
+      6. Provider: created (or updated, never duplicated) through the Spencetron
+         API, then tested with Spencetron's own provider test: a chat reply and a
          tool call, from inside the distribution.
 
-    -Mode ssh installations (Cybertron in a VM or on another machine): steps 1-4
+    -Mode ssh installations (Spencetron in a VM or on another machine): steps 1-4
     are done; step 5 and 6 are explained but not automated (see the README).
 
-    What is remembered: %LOCALAPPDATA%\Cybertron\local-llm.json.
+    What is remembered: %LOCALAPPDATA%\Spencetron\local-llm.json.
 
     Works with Windows PowerShell 5.1.
 
@@ -108,29 +108,29 @@ $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
 
 $ScriptPath = $PSCommandPath
-$AppDir = Join-Path $env:LOCALAPPDATA 'Cybertron'
+$AppDir = Join-Path $env:LOCALAPPDATA 'Spencetron'
 $ConfigPath = Join-Path $AppDir 'config.json'
 $StatePath = Join-Path $AppDir 'local-llm.json'
 $ModelTablePath = Join-Path $PSScriptRoot 'local-llm-models.json'
 
-# The name under which the Cybertron distribution reaches this PC. It ends in
+# The name under which the Spencetron distribution reaches this PC. It ends in
 # ".internal" on purpose: Ollama answers requests for such names also while it
 # listens on 127.0.0.1 only (mirrored WSL networking), where it refuses other
 # host names.
-$LlmHostName = 'windows-host.cybertron.internal'
+$LlmHostName = 'windows-host.spencetron.internal'
 $LlmHostPattern = '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.internal$'
 $DefaultOllamaPort = 11434
 $ProviderName = 'Local (Ollama on this PC)'
-$AliasPrefix = 'cybertron-'
-$RuleAllow = 'Cybertron-LocalLLM-Allow-WSL'
-$RuleBlock = 'Cybertron-LocalLLM-Block-Others'
-$RuleBlockLocal = 'Cybertron-LocalLLM-Block-OtherAddresses'
+$AliasPrefix = 'spencetron-'
+$RuleAllow = 'Spencetron-LocalLLM-Allow-WSL'
+$RuleBlock = 'Spencetron-LocalLLM-Block-Others'
+$RuleBlockLocal = 'Spencetron-LocalLLM-Block-OtherAddresses'
 # Every IPv6 address, as a firewall address range. Ollama on 0.0.0.0 listens on
 # [::] as well (Go opens one socket for IPv4 and IPv6), so the block rules
 # cover IPv6 too.
 $AllIPv6 = '::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
-$RuleHyperV = 'Cybertron-LocalLLM-HyperV'
-$RuleGroup = 'Cybertron local LLM'
+$RuleHyperV = 'Spencetron-LocalLLM-HyperV'
+$RuleGroup = 'Spencetron local LLM'
 # The VMCreatorId of WSL in the Hyper-V firewall (Microsoft documentation).
 $WslCreatorId = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'
 $ModelPattern = '^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?$'
@@ -479,7 +479,7 @@ function New-CustomModel([string]$Tag) {
     return New-Object PSObject -Property @{
         tag = $Tag; download_gb = 0.0; context_tokens = 8192; max_context_tokens = 0; max_output_tokens = 2048
         est_memory_gb = 0.0; tools = $false; vision = $false; library_url = ''
-        note = 'Not in the Cybertron model table: tool calling and memory use were not checked.'
+        note = 'Not in the Spencetron model table: tool calling and memory use were not checked.'
     }
 }
 
@@ -501,7 +501,7 @@ function Write-Model($Model, [string]$Prefix) {
 }
 
 # ---------------------------------------------------------------------------
-# HTTP (Ollama on this PC, the Cybertron API)
+# HTTP (Ollama on this PC, the Spencetron API)
 # ---------------------------------------------------------------------------
 
 # One HTTP request without a proxy. Returns status (0 = no answer), text, json
@@ -891,17 +891,17 @@ function Get-WslConfigNetworkingMode([string[]]$Lines) {
 }
 
 # ---------------------------------------------------------------------------
-# Cybertron settings, this guide's own state
+# Spencetron settings, this guide's own state
 # ---------------------------------------------------------------------------
 
-# config.json of the launcher, or $null when Cybertron is not installed.
+# config.json of the launcher, or $null when Spencetron is not installed.
 function Read-GridConfig {
     if (-not (Test-Path -LiteralPath $ConfigPath)) { return $null }
     try { $raw = (Get-Content -LiteralPath $ConfigPath -Raw) | ConvertFrom-Json }
-    catch { Stop-Setup "The settings file $ConfigPath is damaged. Run Install-Cybertron.ps1 again." }
+    catch { Stop-Setup "The settings file $ConfigPath is damaged. Run Install-Spencetron.ps1 again." }
     $config = @{
         mode    = [string](Get-Field $raw 'mode' 'wsl')
-        distro  = [string](Get-Field $raw 'distro' 'Cybertron')
+        distro  = [string](Get-Field $raw 'distro' 'Spencetron')
         sshHost = [string](Get-Field $raw 'sshHost' '')
         address = [string](Get-Field $raw 'address' 'localhost')
         port    = [int](Get-Field $raw 'port' 7717)
@@ -999,7 +999,7 @@ function Get-DistroGateway([string]$Distro) {
 
 # Points the fixed host name at $Address in /etc/hosts of the distribution
 # (the old line is removed first). The same two commands are in
-# Start-Cybertron.ps1, which repeats this at every start.
+# Start-Spencetron.ps1, which repeats this at every start.
 function Set-DistroHostName([string]$Distro, [string]$HostName, [string]$Address) {
     if ($HostName -notmatch $LlmHostPattern) { Stop-Setup "Invalid host name: $HostName" }
     if ($Address -notmatch $IPv4Pattern) { Stop-Setup "Invalid address: $Address" }
@@ -1017,7 +1017,7 @@ function Remove-DistroHostName([string]$Distro, [string]$HostName) {
 }
 
 # Asks Ollama for its version from inside the distribution (python is part of
-# every Cybertron installation). The program text has no spaces or double
+# every Spencetron installation). The program text has no spaces or double
 # quotes, so it passes through wsl.exe unchanged.
 function Test-FromDistro([string]$Distro, [string]$Url) {
     $q = [string][char]39
@@ -1044,7 +1044,7 @@ function Get-OllamaListenAddresses([int]$Port) {
 # What the rules were made for, kept in their description (the firewall shows
 # addresses in other notations than the ones it was given).
 function Get-RuleMarker([string]$Gateway, [int]$PrefixLength, [int]$Port) {
-    return "cybertron-local-llm gateway=$Gateway prefix=$PrefixLength port=$Port"
+    return "spencetron-local-llm gateway=$Gateway prefix=$PrefixLength port=$Port"
 }
 
 # One firewall rule by name: @{ known; rule }. known = $false when the firewall
@@ -1195,24 +1195,24 @@ function Invoke-FirewallStep {
         if ($problem.text -ne '') { Stop-Setup ('No firewall rule was changed: ' + $problem.text + '.') }
     }
     Remove-OwnFirewallRules
-    [void](New-NetFirewallRule -Name $RuleAllow -DisplayName 'Cybertron local LLM: Ollama from WSL only' -Group $RuleGroup `
+    [void](New-NetFirewallRule -Name $RuleAllow -DisplayName 'Spencetron local LLM: Ollama from WSL only' -Group $RuleGroup `
         -Description ('Made by Setup-LocalLLM.ps1. ' + $marker) -Direction Inbound -Action Allow -Protocol TCP `
         -LocalPort $FirewallPort -LocalAddress $FirewallGateway -RemoteAddress $range.cidr -Profile Any)
     Write-Plain "Added: allow TCP $FirewallPort from $($range.cidr) (WSL) to $FirewallGateway"
     if (-not $FirewallNoBlock) {
         $others = @(Get-BlockRemoteAddresses $FirewallGateway $FirewallPrefix)
-        [void](New-NetFirewallRule -Name $RuleBlock -DisplayName 'Cybertron local LLM: Ollama closed to every other network' -Group $RuleGroup `
+        [void](New-NetFirewallRule -Name $RuleBlock -DisplayName 'Spencetron local LLM: Ollama closed to every other network' -Group $RuleGroup `
             -Description ('Made by Setup-LocalLLM.ps1. ' + $marker) -Direction Inbound -Action Block -Protocol TCP `
             -LocalPort $FirewallPort -RemoteAddress $others -Profile Any)
         Write-Plain "Added: block TCP $FirewallPort from every address outside $($range.cidr) (IPv6 included)"
         $locals = @(Get-BlockLocalAddresses $FirewallGateway)
-        [void](New-NetFirewallRule -Name $RuleBlockLocal -DisplayName 'Cybertron local LLM: Ollama closed on every address but the WSL one' -Group $RuleGroup `
+        [void](New-NetFirewallRule -Name $RuleBlockLocal -DisplayName 'Spencetron local LLM: Ollama closed on every address but the WSL one' -Group $RuleGroup `
             -Description ('Made by Setup-LocalLLM.ps1. ' + $marker) -Direction Inbound -Action Block -Protocol TCP `
             -LocalPort $FirewallPort -LocalAddress $locals -Profile Any)
         Write-Plain "Added: block TCP $FirewallPort on every address of this PC except $FirewallGateway (IPv6 included)"
     }
     if ($FirewallHyperV) {
-        [void](New-NetFirewallHyperVRule -Name $RuleHyperV -DisplayName 'Cybertron local LLM: WSL to Ollama on this PC' `
+        [void](New-NetFirewallHyperVRule -Name $RuleHyperV -DisplayName 'Spencetron local LLM: WSL to Ollama on this PC' `
             -Direction Outbound -VMCreatorId $WslCreatorId -Protocol TCP -RemotePorts $FirewallPort -RemoteAddresses $FirewallGateway -Action Allow)
         Write-Plain "Added: Hyper-V firewall, allow WSL to connect to ${FirewallGateway}:$FirewallPort"
     }
@@ -1252,7 +1252,7 @@ function Invoke-Elevated([string]$Arguments, [string]$Why) {
     if (-not (Confirm-Step '   Open an administrator window for just this step?' $true)) { Stop-Clean $manual }
     # The administrator session does not see mapped network drives or subst
     # drives of this one: it runs a copy of this script from the local TEMP folder.
-    $copy = Join-Path $env:TEMP ('cybertron-firewall-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+    $copy = Join-Path $env:TEMP ('spencetron-firewall-' + [Guid]::NewGuid().ToString('N') + '.ps1')
     try {
         Copy-Item -LiteralPath $ScriptPath -Destination $copy -Force
         $elevated = $Arguments.Replace(('"' + $ScriptPath + '"'), ('"' + $copy + '"'))
@@ -1268,7 +1268,7 @@ function Invoke-Elevated([string]$Arguments, [string]$Why) {
 }
 
 # ---------------------------------------------------------------------------
-# The Cybertron API
+# The Spencetron API
 # ---------------------------------------------------------------------------
 
 # @{ base; auth } of the running control server, or $null.
@@ -1292,9 +1292,9 @@ function Find-Grid($Config, [int]$Seconds) {
 function Start-Grid($Config) {
     $grid = Find-Grid $Config 0
     if ($null -ne $grid) { return $grid }
-    $launcher = Join-Path $AppDir 'Start-Cybertron.ps1'
+    $launcher = Join-Path $AppDir 'Start-Spencetron.ps1'
     if (Test-Path -LiteralPath $launcher) {
-        Write-Note 'Cybertron is not running: starting it (without opening the window)'
+        Write-Note 'Spencetron is not running: starting it (without opening the window)'
         & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $launcher -NoBrowser | Out-Null
     }
     return (Find-Grid $Config 20)
@@ -1303,7 +1303,7 @@ function Start-Grid($Config) {
 function Invoke-GridApi([string]$Base, [string]$Method, [string]$Path, $Body, [int]$TimeoutSeconds) {
     $text = ''
     if ($null -ne $Body) { $text = ConvertTo-JsonText $Body }
-    return Invoke-Http $Method ($Base + $Path) $text $TimeoutSeconds @{ 'X-Cybertron' = '1' }
+    return Invoke-Http $Method ($Base + $Path) $text $TimeoutSeconds @{ 'X-Spencetron' = '1' }
 }
 
 # The provider this guide made earlier: the remembered id when it still points
@@ -1332,7 +1332,7 @@ function Write-ProviderValues([string]$BaseUrl, [string]$ModelName, [int]$Contex
 # Creates or updates the provider. Returns its id (0 = not registered).
 function Register-Provider($Grid, $State, $Model, [string]$BaseUrl) {
     $listed = Invoke-GridApi $Grid.base 'GET' '/api/providers' $null 15
-    if ($listed.status -ne 200) { Stop-Setup ('Cybertron did not list its providers: ' + (Get-HttpProblem $listed)) }
+    if ($listed.status -ne 200) { Stop-Setup ('Spencetron did not list its providers: ' + (Get-HttpProblem $listed)) }
     $own = Find-OwnProvider (Get-Field $listed.json 'providers' @()) ([int]$State.providerId) $BaseUrl
     $values = @{
         base_url = $BaseUrl; model = [string]$State.alias; context_tokens = [int]$State.context
@@ -1341,7 +1341,7 @@ function Register-Provider($Grid, $State, $Model, [string]$BaseUrl) {
     if ($null -ne $own) {
         $id = [int]$own.id
         $saved = Invoke-GridApi $Grid.base 'PUT' ('/api/providers/' + $id) $values 15
-        if ($saved.status -ne 200) { Stop-Setup ('Cybertron did not accept the provider: ' + (Get-HttpProblem $saved)) }
+        if ($saved.status -ne 200) { Stop-Setup ('Spencetron did not accept the provider: ' + (Get-HttpProblem $saved)) }
         $ownName = [string](Get-Field $own 'name' $ProviderName)
         Write-Plain "Updated the existing provider '$ownName' (no second one was made)"
         return $id
@@ -1350,13 +1350,13 @@ function Register-Provider($Grid, $State, $Model, [string]$BaseUrl) {
     $values.protocol = 'openai'
     $values.verify_tls = $true
     $saved = Invoke-GridApi $Grid.base 'POST' '/api/providers' $values 15
-    if ($saved.status -ne 201 -and $saved.status -ne 200) { Stop-Setup ('Cybertron did not accept the provider: ' + (Get-HttpProblem $saved)) }
+    if ($saved.status -ne 201 -and $saved.status -ne 200) { Stop-Setup ('Spencetron did not accept the provider: ' + (Get-HttpProblem $saved)) }
     $id = [int](Get-Field $saved.json 'id' 0)
-    Write-Plain "Created the provider '$ProviderName' in Cybertron"
+    Write-Plain "Created the provider '$ProviderName' in Spencetron"
     return $id
 }
 
-# Cybertron's own provider test (POST /api/providers/<id>/test): a reply and a
+# Spencetron's own provider test (POST /api/providers/<id>/test): a reply and a
 # tool call, made by the control server inside the distribution.
 function Test-ProviderInGrid($Grid, [int]$ProviderId) {
     $tested = Invoke-GridApi $Grid.base 'POST' ('/api/providers/' + $ProviderId + '/test') $null 900
@@ -1434,7 +1434,7 @@ function Select-Model($Table) {
     }
     else {
         if ($belowFloor -and -not (Confirm-Step '   Set a local model up anyway?' $false)) {
-            Stop-Clean 'Nothing was changed. Add a cloud or company provider in Cybertron: Settings > LLM Providers.'
+            Stop-Clean 'Nothing was changed. Add a cloud or company provider in Spencetron: Settings > LLM Providers.'
         }
         $answer = ''
         try { $answer = ([string](Read-Host "   Which model? [1-$($models.Count), Enter = 1]")).Trim() } catch { $answer = '' }
@@ -1495,13 +1495,13 @@ function Install-Model([string]$OllamaExe, [int]$Port, $Chosen, $Hardware, [stri
     }
     $support = Get-ModelToolSupport $Port ([string]$Chosen.tag)
     if ($support -eq 'no') {
-        Stop-Setup "Ollama says that $($Chosen.tag) cannot call tools. Cybertron bots cannot work with it: choose another model."
+        Stop-Setup "Ollama says that $($Chosen.tag) cannot call tools. Spencetron bots cannot work with it: choose another model."
     }
     if ($support -eq 'yes') { Write-Plain 'Ollama confirms: this model can call tools' }
 
     # The OpenAI-compatible API cannot set the context window per request; a
     # model that only adds "PARAMETER num_ctx" to the downloaded one can.
-    $modelfile = Join-Path $env:TEMP ('cybertron-modelfile-' + [Guid]::NewGuid().ToString('N') + '.txt')
+    $modelfile = Join-Path $env:TEMP ('spencetron-modelfile-' + [Guid]::NewGuid().ToString('N') + '.txt')
     try {
         [IO.File]::WriteAllText($modelfile, ("FROM " + $Chosen.tag + "`nPARAMETER num_ctx " + $Context + "`n"), (New-Object Text.ASCIIEncoding))
         $created = Invoke-Captured $OllamaExe @('create', $Alias, '-f', $modelfile)
@@ -1529,7 +1529,7 @@ function Test-LocalStep([string]$OllamaExe, [int]$Port, [string]$Alias) {
         }
     }
     if (-not $test.tools.ok) {
-        Write-Warning 'Cybertron bots work through tool calls. With this result the bots will not work reliably.'
+        Write-Warning 'Spencetron bots work through tool calls. With this result the bots will not work reliably.'
         if (-not (Confirm-Step '   Continue anyway?' $false)) { Stop-Clean 'Stopped after the model test. Run the guide again with another model (-Model <tag>).' }
     }
 }
@@ -1677,7 +1677,7 @@ function Enable-NatAccess($Config, $State, [string]$OllamaExe) {
 
 # Makes Ollama reachable from the distribution under the fixed name.
 function Enable-Access($Config, $State, [string]$OllamaExe) {
-    Write-Step 'Making Ollama reachable from Cybertron (from WSL only)'
+    Write-Step 'Making Ollama reachable from Spencetron (from WSL only)'
     $network = Get-WslNetworkingMode $Config.distro
     if ($network -eq '') { $network = Read-WslConfigMode }
     $address = ''
@@ -1731,24 +1731,24 @@ function Enable-Access($Config, $State, [string]$OllamaExe) {
         Stop-Setup ($lines -join "`n")
     }
     if ([int]$State.port -ne $DefaultOllamaPort) {
-        Write-Warning "Ollama uses port $($State.port): the Cybertron firewall keeps bots away from port $DefaultOllamaPort only, so bots with internet access can reach this Ollama."
+        Write-Warning "Ollama uses port $($State.port): the Spencetron firewall keeps bots away from port $DefaultOllamaPort only, so bots with internet access can reach this Ollama."
     }
     Write-Plain 'Reachable from inside the distribution'
 }
 
 function Write-SshHelp($Config, $State) {
-    Write-Step 'Connecting it to Cybertron (VM installation: by hand)'
+    Write-Step 'Connecting it to Spencetron (VM installation: by hand)'
     $lines = @(
-        "Cybertron runs in a VM or on another machine ($($Config.sshHost)). Ollama and the model on this PC are ready and",
+        "Spencetron runs in a VM or on another machine ($($Config.sshHost)). Ollama and the model on this PC are ready and",
         'tested, but the connection between the two is not set up automatically: this guide cannot know which',
         'network the VM is on, and will not open Ollama to a network it cannot identify. What is left:',
         '',
         '  1. Let Ollama listen beyond 127.0.0.1: user environment variable OLLAMA_HOST=0.0.0.0, then quit and',
         '     start Ollama.',
         '  2. Allow ONLY the VM in the Windows firewall (administrator PowerShell; replace <VM address>):',
-        "       New-NetFirewallRule -DisplayName 'Ollama from the Cybertron VM' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $($State.port) -RemoteAddress <VM address>",
+        "       New-NetFirewallRule -DisplayName 'Ollama from the Spencetron VM' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $($State.port) -RemoteAddress <VM address>",
         '     Do not answer "Allow" if Windows asks whether Ollama may be reached from all networks.',
-        '  3. In Cybertron: Settings > LLM Providers > Local, with these values (the address is the one this PC',
+        '  3. In Spencetron: Settings > LLM Providers > Local, with these values (the address is the one this PC',
         '     has on the network it shares with the VM), then press TEST:'
     )
     foreach ($line in $lines) { Write-Plain $line }
@@ -1756,19 +1756,19 @@ function Write-SshHelp($Config, $State) {
 }
 
 function Connect-Provider($Config, $State, $Chosen) {
-    Write-Step 'Registering the provider in Cybertron'
+    Write-Step 'Registering the provider in Spencetron'
     $baseUrl = Get-ProviderBaseUrl $LlmHostName ([int]$State.port)
     $State.baseUrl = $baseUrl
     Save-State $State
     $grid = Start-Grid $Config
     if ($null -eq $grid) {
-        Write-Warning 'Cybertron does not answer, so the provider could not be registered. Start Cybertron and run this guide again, or add it yourself (Settings > LLM Providers > Local):'
+        Write-Warning 'Spencetron does not answer, so the provider could not be registered. Start Spencetron and run this guide again, or add it yourself (Settings > LLM Providers > Local):'
         Write-ProviderValues $baseUrl ([string]$State.alias) ([int]$State.context)
         return 'manual'
     }
     if (([string](Get-Field $grid.auth 'auth' 'password')) -ne 'none') {
-        Write-Plain 'This Cybertron has a password login. This guide does not ask for passwords: add the provider yourself.'
-        Write-Plain 'Open Cybertron, Settings > LLM Providers > Local, paste these three values, save and press TEST:'
+        Write-Plain 'This Spencetron has a password login. This guide does not ask for passwords: add the provider yourself.'
+        Write-Plain 'Open Spencetron, Settings > LLM Providers > Local, paste these three values, save and press TEST:'
         Write-ProviderValues $baseUrl ([string]$State.alias) ([int]$State.context)
         return 'manual'
     }
@@ -1777,7 +1777,7 @@ function Connect-Provider($Config, $State, $Chosen) {
     Save-State $State
     if ($id -le 0) { return 'failed' }
 
-    Write-Step 'Testing through Cybertron (from inside the distribution)'
+    Write-Step 'Testing through Spencetron (from inside the distribution)'
     $test = Test-ProviderInGrid $grid $id
     Write-Verdict 'reply' $test.ok ("$($test.latency) ms: " + $test.detail)
     if ($test.ok) {
@@ -1793,13 +1793,13 @@ function Connect-Provider($Config, $State, $Chosen) {
 function Write-Summary($State, [string]$Outcome) {
     Write-Host ''
     Write-Host '==============================================================' -ForegroundColor Cyan
-    if ($Outcome -eq 'passed') { Write-Host ' The local LLM is connected to Cybertron and passed its tests' -ForegroundColor Cyan }
-    elseif ($Outcome -eq 'failed') { Write-Host ' The local LLM is set up, but the test through Cybertron FAILED (see above)' -ForegroundColor Red }
-    else { Write-Host ' The local LLM is ready; add the provider in Cybertron yourself (see above)' -ForegroundColor Yellow }
+    if ($Outcome -eq 'passed') { Write-Host ' The local LLM is connected to Spencetron and passed its tests' -ForegroundColor Cyan }
+    elseif ($Outcome -eq 'failed') { Write-Host ' The local LLM is set up, but the test through Spencetron FAILED (see above)' -ForegroundColor Red }
+    else { Write-Host ' The local LLM is ready; add the provider in Spencetron yourself (see above)' -ForegroundColor Yellow }
     Write-Host '==============================================================' -ForegroundColor Cyan
     Write-Host "  Model:        $($State.alias)  (= $($State.model), context $($State.context) tokens)"
     if ($State.baseUrl -ne '') { Write-Host "  Provider:     $ProviderName, $($State.baseUrl)" }
-    Write-Host '  Use it:       in Cybertron, pick this provider for a bot (or make it the default).'
+    Write-Host '  Use it:       in Spencetron, pick this provider for a bot (or make it the default).'
     Write-Host '  Changed on this PC:'
     Write-Host "                - model files in the Ollama model folder, and the alias model $($State.alias)"
     if ($State.firewall) {
@@ -1829,11 +1829,11 @@ function Invoke-DryRun($Table, $Selection, $Config) {
         Write-Warning ('Not enough free disk space for this model (' + (Format-Gb $Selection.hardware.diskFreeGb) + ' free).')
     }
     if ($null -eq $Config) {
-        Write-Plain 'Cybertron: not installed on this PC (no settings found). Install it first: Install-Cybertron.ps1'
+        Write-Plain 'Spencetron: not installed on this PC (no settings found). Install it first: Install-Spencetron.ps1'
         return
     }
     if ($Config.mode -eq 'ssh') {
-        Write-Plain "Cybertron: in a VM ($($Config.sshHost)). Ollama and the model would be set up; the connection is explained, not automated."
+        Write-Plain "Spencetron: in a VM ($($Config.sshHost)). Ollama and the model would be set up; the connection is explained, not automated."
         return
     }
     $network = Read-WslConfigMode
@@ -1845,31 +1845,31 @@ function Invoke-DryRun($Table, $Selection, $Config) {
         Write-Plain '         network only, block it from everywhere else), then set OLLAMA_HOST=0.0.0.0 and restart Ollama.'
     }
     Write-Plain "Name:    $LlmHostName in /etc/hosts of $($Config.distro), refreshed by the launcher at every start"
-    Write-Plain ("Provider: '$ProviderName' with base URL " + (Get-ProviderBaseUrl $LlmHostName $DefaultOllamaPort) + ', then the provider test of Cybertron')
+    Write-Plain ("Provider: '$ProviderName' with base URL " + (Get-ProviderBaseUrl $LlmHostName $DefaultOllamaPort) + ', then the provider test of Spencetron')
 }
 
 function Invoke-Remove {
-    Write-Host 'CYBERTRON local LLM: undo' -ForegroundColor Cyan
+    Write-Host 'SPENCETRON local LLM: undo' -ForegroundColor Cyan
     $state = Read-State
     $config = Read-GridConfig
 
-    Write-Step 'Provider in Cybertron'
+    Write-Step 'Provider in Spencetron'
     $baseUrl = [string]$state.baseUrl
     if ($baseUrl -eq '') { $baseUrl = Get-ProviderBaseUrl $LlmHostName ([int]$state.port) }
     $grid = $null
     if ($null -ne $config) { $grid = Find-Grid $config 0 }
     if ($null -eq $grid) {
-        Write-Plain "Cybertron is not running (or not installed): delete the provider with the base URL $baseUrl yourself in Settings > LLM Providers, if it is still there."
+        Write-Plain "Spencetron is not running (or not installed): delete the provider with the base URL $baseUrl yourself in Settings > LLM Providers, if it is still there."
     }
     elseif (([string](Get-Field $grid.auth 'auth' 'password')) -ne 'none') {
-        Write-Plain "This Cybertron has a password login: delete the provider with the base URL $baseUrl yourself in Settings > LLM Providers."
+        Write-Plain "This Spencetron has a password login: delete the provider with the base URL $baseUrl yourself in Settings > LLM Providers."
     }
     else {
         $listed = Invoke-GridApi $grid.base 'GET' '/api/providers' $null 15
         $own = Find-OwnProvider (Get-Field $listed.json 'providers' @()) ([int]$state.providerId) $baseUrl
         $ownName = [string](Get-Field $own 'name' '')
         if ($null -eq $own) { Write-Plain 'No provider of this guide is registered' }
-        elseif (Confirm-Step "   Delete the provider '$ownName' from Cybertron (bots that use it are left without a provider)?" $true) {
+        elseif (Confirm-Step "   Delete the provider '$ownName' from Spencetron (bots that use it are left without a provider)?" $true) {
             $deleted = Invoke-GridApi $grid.base 'DELETE' ('/api/providers/' + [int]$own.id) $null 15
             if ($deleted.status -eq 200) { Write-Plain 'Provider deleted' }
             else { Write-Warning ('The provider was not deleted: ' + (Get-HttpProblem $deleted)) }
@@ -1951,7 +1951,7 @@ function Invoke-Main {
         Invoke-Remove
         return
     }
-    Write-Host 'CYBERTRON local LLM guide' -ForegroundColor Cyan
+    Write-Host 'SPENCETRON local LLM guide' -ForegroundColor Cyan
     $table = Read-ModelTable $ModelTablePath
     $config = Read-GridConfig
     $selection = Select-Model $table
@@ -1975,16 +1975,16 @@ function Invoke-Main {
     Test-LocalStep $exe $port $alias
 
     if ($null -eq $config) {
-        Stop-Clean 'The model is installed and tested. Cybertron itself is not installed on this PC yet: run Install-Cybertron.ps1, then this guide again to connect the two.'
+        Stop-Clean 'The model is installed and tested. Spencetron itself is not installed on this PC yet: run Install-Spencetron.ps1, then this guide again to connect the two.'
     }
     if ($config.mode -eq 'ssh') {
         Write-SshHelp $config $state
         return
     }
-    if (-not (Get-Command 'wsl.exe' -ErrorAction SilentlyContinue)) { Stop-Setup 'wsl.exe was not found. Run Install-Cybertron.ps1 first.' }
+    if (-not (Get-Command 'wsl.exe' -ErrorAction SilentlyContinue)) { Stop-Setup 'wsl.exe was not found. Run Install-Spencetron.ps1 first.' }
     # The distribution has to be running (and stay running) from here on.
     $grid = Start-Grid $config
-    if ($null -eq $grid) { Write-Note 'Cybertron does not answer yet; continuing with the network part' }
+    if ($null -eq $grid) { Write-Note 'Spencetron does not answer yet; continuing with the network part' }
     Enable-Access $config $state $exe
     $outcome = Connect-Provider $config $state $chosen
     Write-Summary $state $outcome

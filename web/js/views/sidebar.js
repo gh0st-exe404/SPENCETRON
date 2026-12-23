@@ -11,7 +11,7 @@ import { toastError } from '../modal.js';
 
 const MOVE_HINT = 'Drag, or press Alt+Up or Alt+Down, to move this program in the list.';
 const FILTER_HINT = 'Clear the search to reorder programs.';
-const DRAG_TYPE = 'application/x-cybertron-program';
+const DRAG_TYPE = 'application/x-spencetron-program';
 
 export function initSidebar(root, { newProgram }) {
   const search = h('input', {

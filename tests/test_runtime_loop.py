@@ -13,8 +13,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 
-from cybertron import compact, runtime as runtime_mod  # noqa: E402
-from cybertron.runtime import KillSwitchError, Runtime  # noqa: E402
+from spencetron import compact, runtime as runtime_mod  # noqa: E402
+from spencetron.runtime import KillSwitchError, Runtime  # noqa: E402
 
 # A real (1x1) PNG: what is not a whole picture is never sent to a model (see test_pictures.py).
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -976,7 +976,7 @@ class RoutineTests(Base):
         self.assertEqual(self.rt.routine_blocked(777), "bot no longer exists")
 
     async def test_scheduler_fires_due_routine_through_runtime(self):
-        from cybertron.scheduler import to_iso, utc_now
+        from spencetron.scheduler import to_iso, utc_now
         from datetime import timedelta
         rid = self.add_routine(next_run_at=to_iso(utc_now() - timedelta(minutes=1)))
         self.stub.script.append({"content": "Scanned."})

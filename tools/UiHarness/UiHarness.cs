@@ -1,4 +1,4 @@
-// In-process UI harness (not part of the build): drives the compiled CybertronChat assembly through
+// In-process UI harness (not part of the build): drives the compiled SpencetronChat assembly through
 // a local SSE mock. Loaded by PowerShell with Add-Type because this machine's Smart App Control
 // blocks launching freshly built unsigned executables.
 using System;
@@ -33,12 +33,12 @@ public static class UiChat
         {
             try
             {
-                var mainType = asm.GetType("CybertronChat.MainWindow", true);
-                var configType = asm.GetType("CybertronChat.Services.ApiConfig", true);
-                var storeType = asm.GetType("CybertronChat.Services.ApiKeyStore", true);
-                var settingsType = asm.GetType("CybertronChat.Services.ApiSettingsStore", true);
-                var dialogType = asm.GetType("CybertronChat.SettingsWindow", true);
-                var presetsType = asm.GetType("CybertronChat.Services.ApiPresets", true);
+                var mainType = asm.GetType("SpencetronChat.MainWindow", true);
+                var configType = asm.GetType("SpencetronChat.Services.ApiConfig", true);
+                var storeType = asm.GetType("SpencetronChat.Services.ApiKeyStore", true);
+                var settingsType = asm.GetType("SpencetronChat.Services.ApiSettingsStore", true);
+                var dialogType = asm.GetType("SpencetronChat.SettingsWindow", true);
+                var presetsType = asm.GetType("SpencetronChat.Services.ApiPresets", true);
 
                 var keys = Activator.CreateInstance(storeType, new object[] { keyPath });
                 storeType.GetMethod("Save").Invoke(keys, new object[] { "sk-" + Guid.NewGuid().ToString("N") });
@@ -164,7 +164,7 @@ public static class UiChat
     }
 
     /// <summary>
-    /// Drives the real window against whatever <c>%APPDATA%\Cybertron\settings.json</c> points at -
+    /// Drives the real window against whatever <c>%APPDATA%\Spencetron\settings.json</c> points at -
     /// no mock. Used to prove the app talks to a live endpoint (a local model here).
     /// </summary>
     public static string RunLive(string asmPath, string chatPng, string prompt)
@@ -177,7 +177,7 @@ public static class UiChat
         {
             try
             {
-                var mainType = asm.GetType("CybertronChat.MainWindow", true);
+                var mainType = asm.GetType("SpencetronChat.MainWindow", true);
                 var main = (Window)Activator.CreateInstance(mainType);
                 main.Show();
 

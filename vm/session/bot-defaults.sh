@@ -1,5 +1,5 @@
 #!/bin/bash
-# Writes the Cybertron desktop defaults into the CURRENT user's home:
+# Writes the Spencetron desktop defaults into the CURRENT user's home:
 # XFCE settings (Tron wallpaper, dark theme, one panel, no session prompts, no
 # compositor, no screensaver/locker/power manager), desktop launchers and the
 # autostart entries. Always runs as the bot user (gridctl bot-create uses
@@ -11,19 +11,19 @@
 set -eu
 
 DEFAULTS_VERSION=1
-ASSETS="${CYBERTRON_ASSETS:-/opt/cybertron/vm/assets}"
-SESSION_DIR="${CYBERTRON_SESSION_DIR:-/opt/cybertron/vm/session}"
-THEME_DIR="${CYBERTRON_THEME_DIR:-/usr/share/themes}"
-ICON_DIR="${CYBERTRON_ICON_DIR:-/usr/share/icons}"
+ASSETS="${SPENCETRON_ASSETS:-/opt/spencetron/vm/assets}"
+SESSION_DIR="${SPENCETRON_SESSION_DIR:-/opt/spencetron/vm/session}"
+THEME_DIR="${SPENCETRON_THEME_DIR:-/usr/share/themes}"
+ICON_DIR="${SPENCETRON_ICON_DIR:-/usr/share/icons}"
 
-if [ "$(id -u)" = "0" ] && [ "${CYBERTRON_ALLOW_ROOT:-}" != "1" ]; then
+if [ "$(id -u)" = "0" ] && [ "${SPENCETRON_ALLOW_ROOT:-}" != "1" ]; then
     echo "bot-defaults: refusing to run as root" >&2
     exit 1
 fi
 : "${HOME:?HOME not set}"
 
 config="${HOME}/.config"
-stamp="${config}/cybertron-defaults-version"
+stamp="${config}/spencetron-defaults-version"
 if [ "${1:-}" != "--force" ] && [ -f "$stamp" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$DEFAULTS_VERSION" ]; then
     exit 0
 fi
@@ -33,8 +33,8 @@ xfconf="${config}/xfce4/xfconf/xfce-perchannel-xml"
 mkdir -p "$xfconf" "${config}/autostart" "${config}/gtk-3.0" "${config}/xfce4/terminal" \
     "${HOME}/Desktop" "${HOME}/Downloads" "${HOME}/Documents" \
     "${HOME}/.local/share/applications" "${HOME}/.local/share/xfce4/helpers" \
-    "${HOME}/.cybertron/inbox" "${HOME}/.cybertron/chrome-profile"
-[ -e "${HOME}/.cybertron/terminal.log" ] || : > "${HOME}/.cybertron/terminal.log"
+    "${HOME}/.spencetron/inbox" "${HOME}/.spencetron/chrome-profile"
+[ -e "${HOME}/.spencetron/terminal.log" ] || : > "${HOME}/.spencetron/terminal.log"
 
 # ---- pick what is installed ------------------------------------------------
 gtk_theme="Adwaita-dark"
@@ -52,8 +52,8 @@ wallpaper="${ASSETS}/wallpaper.png"
 
 browser_name="Browser"
 browser_icon="web-browser"
-if [ -r /etc/cybertron/browser ]; then
-    case "$(head -n 1 /etc/cybertron/browser)" in
+if [ -r /etc/spencetron/browser ]; then
+    case "$(head -n 1 /etc/spencetron/browser)" in
         *google-chrome*) browser_name="Google Chrome"; browser_icon="google-chrome" ;;
         *chromium*) browser_name="Chromium"; browser_icon="chromium" ;;
     esac
@@ -318,7 +318,7 @@ for blocked in xfce4-screensaver light-locker xscreensaver xfce4-power-manager \
     cat > "${config}/autostart/${blocked}.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=${blocked} (disabled by Cybertron)
+Name=${blocked} (disabled by Spencetron)
 Exec=/bin/true
 Hidden=true
 DESKTOP
@@ -342,16 +342,16 @@ gtk-font-name="DejaVu Sans 10"
 RC
 
 # ---- autostart ---------------------------------------------------------------
-cat > "${config}/autostart/cybertron-init.desktop" <<DESKTOP
+cat > "${config}/autostart/spencetron-init.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Cybertron session setup
+Name=Spencetron session setup
 Exec=${SESSION_DIR}/desktop-autostart.sh
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 DESKTOP
 
-cat > "${config}/autostart/cybertron-terminal.desktop" <<DESKTOP
+cat > "${config}/autostart/spencetron-terminal.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=BOT TERMINAL
@@ -378,10 +378,10 @@ Categories=Network;WebBrowser;
 MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 DESKTOP
 }
-browser_entry > "${HOME}/Desktop/cybertron-browser.desktop"
-browser_entry > "${HOME}/.local/share/applications/cybertron-browser.desktop"
+browser_entry > "${HOME}/Desktop/spencetron-browser.desktop"
+browser_entry > "${HOME}/.local/share/applications/spencetron-browser.desktop"
 
-cat > "${HOME}/Desktop/cybertron-terminal.desktop" <<DESKTOP
+cat > "${HOME}/Desktop/spencetron-terminal.desktop" <<DESKTOP
 [Desktop Entry]
 Version=1.0
 Type=Application
@@ -394,7 +394,7 @@ StartupNotify=true
 Categories=System;TerminalEmulator;
 DESKTOP
 
-cat > "${HOME}/Desktop/cybertron-bot-terminal.desktop" <<DESKTOP
+cat > "${HOME}/Desktop/spencetron-bot-terminal.desktop" <<DESKTOP
 [Desktop Entry]
 Version=1.0
 Type=Application
@@ -405,16 +405,16 @@ Icon=utilities-system-monitor
 Terminal=false
 Categories=System;
 DESKTOP
-chmod 0755 "${HOME}"/Desktop/cybertron-*.desktop
+chmod 0755 "${HOME}"/Desktop/spencetron-*.desktop
 
 # Links opened from other apps (xdg-open, exo-open) go to the same browser.
 cat > "${config}/mimeapps.list" <<LIST
 [Default Applications]
-text/html=cybertron-browser.desktop
-x-scheme-handler/http=cybertron-browser.desktop
-x-scheme-handler/https=cybertron-browser.desktop
-x-scheme-handler/about=cybertron-browser.desktop
-x-scheme-handler/unknown=cybertron-browser.desktop
+text/html=spencetron-browser.desktop
+x-scheme-handler/http=spencetron-browser.desktop
+x-scheme-handler/https=spencetron-browser.desktop
+x-scheme-handler/about=spencetron-browser.desktop
+x-scheme-handler/unknown=spencetron-browser.desktop
 LIST
 
 cat > "${HOME}/.local/share/xfce4/helpers/custom-WebBrowser.desktop" <<DESKTOP

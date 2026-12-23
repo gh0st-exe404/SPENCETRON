@@ -1,8 +1,8 @@
-"""Upgrade of an installed NeonGrid (the product's old name) to Cybertron: vm/legacy-migrate,
+"""Upgrade of an installed NeonGrid (the product's old name) to Spencetron: vm/legacy-migrate,
 its glue in vm/provision.sh and vm/session/home-migrate.sh. Runs on macOS/Linux without root.
 
 The NeonGrid machine is rebuilt below a temp directory by the code NeonGrid really shipped: the
-rename was mechanical (cybertron <-> neongrid in three spellings), so the old gridctl and the old
+rename was mechanical (spencetron <-> neongrid in three spellings), so the old gridctl and the old
 bot-defaults.sh are the current ones with the names put back. They write the per-bot conf/env
 files, sudoers files, run directories and desktop defaults exactly as an existing installation
 has them. legacy-migrate then runs with DRY_RUN=1 + LEGACY_ROOT=<that directory>: files are really
@@ -55,7 +55,7 @@ NEONGRID_ALLOW_FROM=192.168.1.20
 
 def legacy(text: str) -> str:
     """The NeonGrid version of a current file."""
-    return text.replace("CYBERTRON", "NEONGRID").replace("Cybertron", "NeonGrid").replace("cybertron", "neongrid")
+    return text.replace("SPENCETRON", "NEONGRID").replace("Spencetron", "NeonGrid").replace("spencetron", "neongrid")
 
 
 def load_tool(root=None):
@@ -215,20 +215,20 @@ class LegacyCase(unittest.TestCase):
         passwd = self.path("/etc/passwd")
         passwd.write_text(passwd.read_text().replace(
             "neongrid:x:997:996:NeonGrid control server:/var/lib/neongrid",
-            "cybertron:x:997:996:Cybertron control server:/var/lib/cybertron").replace("NeonGrid bot", "Cybertron bot"))
+            "spencetron:x:997:996:Spencetron control server:/var/lib/spencetron").replace("NeonGrid bot", "Spencetron bot"))
         group = self.path("/etc/group")
-        group.write_text(group.read_text().replace("neongrid:x:996:", "cybertron:x:996:"))
+        group.write_text(group.read_text().replace("neongrid:x:996:", "spencetron:x:996:"))
 
     def old_named(self):
         """Everything on the machine that still carries the old name, in its path or its text.
         Not counted: the migration record, the compatibility link ~/.neongrid, and content that
         belongs to the user (secrets, database, own files)."""
-        allowed_content = ("etc/cybertron/bots/ada.env", "var/lib/cybertron/grid.db", "home/bot-ada/notes.txt",
+        allowed_content = ("etc/spencetron/bots/ada.env", "var/lib/spencetron/grid.db", "home/bot-ada/notes.txt",
                            "home/bot-bob/notes.txt")
         hits = []
-        for rel, value in snapshot(self.root, skip=("var/lib/cybertron-migration",)).items():
+        for rel, value in snapshot(self.root, skip=("var/lib/spencetron-migration",)).items():
             if re.fullmatch(r"home/bot-[a-z]+/\.neongrid", rel):
-                self.assertEqual(value, "-> .cybertron")
+                self.assertEqual(value, "-> .spencetron")
                 continue
             if "neongrid" in rel.lower():
                 hits.append(rel)
@@ -249,10 +249,10 @@ class TestDetection(LegacyCase):
         self.assertEqual(self.tool("finish")["commands"], [])
         self.assertEqual(snapshot(self.root), {})          # not even the state directory
 
-    def test_cybertron_only_machine_has_nothing_to_do(self):
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\n")
-        self.write("/etc/cybertron/bots/ada.conf", "DISPLAY_NUM=10\n")
-        self.write("/var/lib/cybertron/grid.db", "db")
+    def test_spencetron_only_machine_has_nothing_to_do(self):
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\n")
+        self.write("/etc/spencetron/bots/ada.conf", "DISPLAY_NUM=10\n")
+        self.write("/var/lib/spencetron/grid.db", "db")
         before = snapshot(self.root)
         self.assertEqual(self.tool("status")["action"], "none")
         self.assertEqual(self.migrate()["commands"], [])
@@ -279,7 +279,7 @@ class TestDetection(LegacyCase):
             self.assertEqual(result["commands"], [])
         self.assertEqual(snapshot(self.root), before)
         plan = " ".join(self.tool("plan")["plan"])
-        for needle in ("ada, bob", "/etc/neongrid to /etc/cybertron", "nft table inet neongrid", "same uid/gid"):
+        for needle in ("ada, bob", "/etc/neongrid to /etc/spencetron", "nft table inet neongrid", "same uid/gid"):
             self.assertIn(needle, plan)
 
     def test_dry_run_without_a_root_never_migrates(self):
@@ -314,28 +314,28 @@ class TestMigration(LegacyCase):
         self.assertNotIn("warnings", result)
 
         # data and settings: same bytes, new place
-        self.assertEqual(self.path("/var/lib/cybertron/grid.db").read_bytes(), db)
-        self.assertEqual(self.path("/var/lib/cybertron/brain/shared/company.md").read_text(), "# Company\n")
-        self.assertEqual(self.path("/var/lib/cybertron/bots/ada/brain/memory.md").read_text(), "# Ada remembers\n")
-        self.assertEqual(self.path("/etc/cybertron/bots/ada.env").read_bytes(), secrets)   # secrets are never edited
-        self.assertEqual(self.path("/etc/cybertron/bots/bob.conf").read_bytes(), conf)
-        self.assertEqual(self.path("/etc/cybertron/browser").read_text(), "/usr/bin/chromium\n")
-        self.assertEqual(self.path("/etc/cybertron/masked-user-managers").read_text(), "20010\n20011\n")
-        self.assertEqual(self.path("/etc/cybertron/xvnc-tcp-flags").read_text(), "-localhost\n")
+        self.assertEqual(self.path("/var/lib/spencetron/grid.db").read_bytes(), db)
+        self.assertEqual(self.path("/var/lib/spencetron/brain/shared/company.md").read_text(), "# Company\n")
+        self.assertEqual(self.path("/var/lib/spencetron/bots/ada/brain/memory.md").read_text(), "# Ada remembers\n")
+        self.assertEqual(self.path("/etc/spencetron/bots/ada.env").read_bytes(), secrets)   # secrets are never edited
+        self.assertEqual(self.path("/etc/spencetron/bots/bob.conf").read_bytes(), conf)
+        self.assertEqual(self.path("/etc/spencetron/browser").read_text(), "/usr/bin/chromium\n")
+        self.assertEqual(self.path("/etc/spencetron/masked-user-managers").read_text(), "20010\n20011\n")
+        self.assertEqual(self.path("/etc/spencetron/xvnc-tcp-flags").read_text(), "-localhost\n")
         # "allow sudo" of ada survives as the file the new gridctl looks for
-        self.assertEqual(self.path("/etc/sudoers.d/cybertron-bot-ada").read_text(),
-                         "# Cybertron: passwordless sudo for this bot (toggled from the UI)\n"
+        self.assertEqual(self.path("/etc/sudoers.d/spencetron-bot-ada").read_text(),
+                         "# Spencetron: passwordless sudo for this bot (toggled from the UI)\n"
                          "bot-ada ALL=(ALL:ALL) NOPASSWD: ALL\n")
-        self.assertEqual(self.path("/etc/sudoers.d/cybertron-bot-ada").stat().st_mode & 0o777, 0o440)
-        self.assertFalse(self.path("/etc/sudoers.d/cybertron-bot-bob").exists())
+        self.assertEqual(self.path("/etc/sudoers.d/spencetron-bot-ada").stat().st_mode & 0o777, 0o440)
+        self.assertFalse(self.path("/etc/sudoers.d/spencetron-bot-bob").exists())
         # files that are only written on some provisioning runs were renamed, not dropped
-        self.assertTrue(self.path("/etc/opt/chrome/policies/managed/cybertron.json").is_file())
-        self.assertTrue(self.path("/etc/chromium/policies/managed/cybertron.json").is_file())
-        self.assertEqual(self.path("/etc/apparmor.d/local/cybertron-chromium").read_text(), "# operator addition\n")
-        self.assertIn("Cybertron: take only Chromium", self.path("/etc/apt/preferences.d/cybertron-xtradeb").read_text())
-        self.assertTrue(self.path("/etc/.cybertron-dedicated").exists())
+        self.assertTrue(self.path("/etc/opt/chrome/policies/managed/spencetron.json").is_file())
+        self.assertTrue(self.path("/etc/chromium/policies/managed/spencetron.json").is_file())
+        self.assertEqual(self.path("/etc/apparmor.d/local/spencetron-chromium").read_text(), "# operator addition\n")
+        self.assertIn("Spencetron: take only Chromium", self.path("/etc/apt/preferences.d/spencetron-xtradeb").read_text())
+        self.assertTrue(self.path("/etc/.spencetron-dedicated").exists())
         # the bots' private /tmp moved along (the units bind-mount the new path)
-        self.assertTrue(self.path("/var/lib/cybertron-tmp/ada/.X11-unix").is_dir())
+        self.assertTrue(self.path("/var/lib/spencetron-tmp/ada/.X11-unix").is_dir())
 
         # the new gridctl reads the migrated machine: same bots, same switches
         bots = {b["slug"]: b for b in self.gridctl(GRIDCTL, "list")["bots"]}
@@ -347,7 +347,7 @@ class TestMigration(LegacyCase):
         access = self.gridctl(GRIDCTL, "access")
         self.assertEqual((access["port"], access["allow_from"], access["bind"]), (7800, ["192.168.1.20"], "0.0.0.0"))
         sync = self.gridctl(GRIDCTL, "firewall-sync")
-        self.assertIn("table inet cybertron {", sync["ruleset"])
+        self.assertIn("table inet spencetron {", sync["ruleset"])
         self.assertNotIn("neongrid", sync["ruleset"])
         self.assertIn("tcp dport 7800", sync["ruleset"])
 
@@ -362,12 +362,12 @@ class TestMigration(LegacyCase):
                 [BASH, str(VM / "session/bot-defaults.sh")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 universal_newlines=True,
                 env={"HOME": str(self.path("/home/bot-" + slug)), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                     "CYBERTRON_ALLOW_ROOT": "1"})
+                     "SPENCETRON_ALLOW_ROOT": "1"})
             self.assertEqual(proc.returncode, 0, proc.stderr)
         # (one hit is the user's own value: a host name that contains the old name)
-        self.assertEqual(self.old_named(), ["etc/cybertron/cybertron.env (content)"])
-        self.assertEqual([line for line in self.path("/etc/cybertron/cybertron.env").read_text().splitlines()
-                          if "neongrid" in line.lower()], ["CYBERTRON_ALLOWED_HOSTS=grid.neongrid.example"])
+        self.assertEqual(self.old_named(), ["etc/spencetron/spencetron.env (content)"])
+        self.assertEqual([line for line in self.path("/etc/spencetron/spencetron.env").read_text().splitlines()
+                          if "neongrid" in line.lower()], ["SPENCETRON_ALLOWED_HOSTS=grid.neongrid.example"])
         # in particular nothing systemd, sudo, polkit, D-Bus, AppArmor or the browser would still load
         for rel in ("/etc/neongrid", "/var/lib/neongrid", "/var/lib/neongrid-tmp", "/run/neongrid", "/opt/neongrid",
                     "/opt/neongrid-src", "/opt/neongrid-bootstrap.sh", "/opt/neongrid.old.4242",
@@ -410,22 +410,22 @@ class TestMigration(LegacyCase):
         self.assertLess(disabled, index("systemctl daemon-reload"))
         # the old table only goes once no bot process exists; the account is renamed, not recreated
         self.assertLess(stopped, index("nft delete table inet neongrid"))
-        self.assertLess(index("nft delete table inet neongrid"), index("groupmod --new-name cybertron neongrid"))
-        self.assertIn("usermod --login cybertron --home /var/lib/cybertron --comment 'Cybertron control server' neongrid",
+        self.assertLess(index("nft delete table inet neongrid"), index("groupmod --new-name spencetron neongrid"))
+        self.assertIn("usermod --login spencetron --home /var/lib/spencetron --comment 'Spencetron control server' neongrid",
                       commands)
         self.assertIn("apparmor_parser -R /etc/apparmor.d/neongrid-chromium", commands)
-        self.assertIn("chown -R -h cybertron:cybertron /var/lib/cybertron", commands)
-        self.assertLess(index("usermod --login cybertron"), index("chown -R -h cybertron:cybertron"))
-        self.assertIn("usermod --comment 'Cybertron bot ada' bot-ada", commands)
+        self.assertIn("chown -R -h spencetron:spencetron /var/lib/spencetron", commands)
+        self.assertLess(index("usermod --login spencetron"), index("chown -R -h spencetron:spencetron"))
+        self.assertIn("usermod --comment 'Spencetron bot ada' bot-ada", commands)
         self.assertFalse([c for c in commands if c.startswith(("userdel", "groupdel", "useradd", "rm "))], commands)
         # never a new unit before provisioning installed it
-        self.assertFalse([c for c in commands if "cybertron-desktop@" in c or "cybertron.service" in c], commands)
+        self.assertFalse([c for c in commands if "spencetron-desktop@" in c or "spencetron.service" in c], commands)
 
     def test_marker_records_the_enabled_desktops_and_a_copy_of_the_old_config(self):
         self.build_legacy(homes=False)
         self.path("/etc/systemd/system/multi-user.target.wants/neongrid-desktop@bob.service").unlink()
         self.migrate()
-        state = self.path("/var/lib/cybertron-migration")
+        state = self.path("/var/lib/spencetron-migration")
         self.assertEqual(state.stat().st_mode & 0o777, 0o700)
         self.assertEqual((state / "enabled-bots").read_text(), "ada\n")
         self.assertTrue((state / "started").is_file())
@@ -433,8 +433,8 @@ class TestMigration(LegacyCase):
         self.assertFalse((state / "complete").exists())
         log = (state / "log").read_text()
         for needle in ("stopping the NeonGrid services", "deleting the nft table inet neongrid",
-                       "renaming the service account neongrid to cybertron", "/etc/neongrid is now /etc/cybertron",
-                       "verified: /var/lib/cybertron/grid.db", "NEONGRID_* keys", "sudo permission of bot ada kept"):
+                       "renaming the service account neongrid to spencetron", "/etc/neongrid is now /etc/spencetron",
+                       "verified: /var/lib/spencetron/grid.db", "NEONGRID_* keys", "sudo permission of bot ada kept"):
             self.assertIn(needle, log)
         self.assertEqual((state / "etc-neongrid.tar").stat().st_mode & 0o777, 0o600)
         with tarfile.open(str(state / "etc-neongrid.tar")) as archive:
@@ -448,8 +448,8 @@ class TestMigration(LegacyCase):
         self.account_renamed()
         finish = self.tool("finish")
         self.assertEqual(finish["commands"], [
-            "systemctl enable cybertron-desktop@ada.service cybertron-botd@ada.service",
-            "/opt/cybertron/vm/gridctl desktop-start ada"])
+            "systemctl enable spencetron-desktop@ada.service spencetron-botd@ada.service",
+            "/opt/spencetron/vm/gridctl desktop-start ada"])
         self.assertEqual((finish["enabled"], finish["started"]), (["ada"], ["ada"]))
         self.assertTrue((state / "complete").is_file())
         self.assertFalse((state / "started").exists())
@@ -460,8 +460,8 @@ class TestMigration(LegacyCase):
         self.migrate()
         finish = self.tool("finish", "--no-start")
         self.assertEqual(finish["commands"], [
-            "systemctl enable cybertron-desktop@ada.service cybertron-botd@ada.service",
-            "systemctl enable cybertron-desktop@bob.service cybertron-botd@bob.service"])
+            "systemctl enable spencetron-desktop@ada.service spencetron-botd@ada.service",
+            "systemctl enable spencetron-desktop@bob.service spencetron-botd@bob.service"])
         self.assertEqual(finish["started"], [])
         self.assertEqual(self.tool("status")["state"], "complete")
 
@@ -475,9 +475,9 @@ class TestMigration(LegacyCase):
 class TestIdempotencyAndResume(LegacyCase):
     STEPS = ("begin", "stop", "units", "firewall", "sudoers", "system-files", "account", "dirs", "config",
              "account-cleanup", "homes")
-    VOLATILE = ("var/lib/cybertron-migration/log", "var/lib/cybertron-migration/etc-neongrid.tar",
-                "var/lib/cybertron-migration/started", "var/lib/cybertron-migration/phase1-done",
-                "var/lib/cybertron-migration/complete", "var/lib/cybertron-migration/lock")
+    VOLATILE = ("var/lib/spencetron-migration/log", "var/lib/spencetron-migration/etc-neongrid.tar",
+                "var/lib/spencetron-migration/started", "var/lib/spencetron-migration/phase1-done",
+                "var/lib/spencetron-migration/complete", "var/lib/spencetron-migration/lock")
 
     def straight_run(self):
         self.build_legacy()
@@ -520,10 +520,10 @@ class TestIdempotencyAndResume(LegacyCase):
                 self.assertEqual((status["state"], status["action"]), ("started", "resume"))
                 self.assertEqual(self.tool("check")["action"], "resume")       # never "refuse" half way
                 # no bot data is ever in neither place
-                for old, new in (("/var/lib/neongrid/grid.db", "/var/lib/cybertron/grid.db"),
-                                 ("/etc/neongrid/bots/ada.env", "/etc/cybertron/bots/ada.env"),
+                for old, new in (("/var/lib/neongrid/grid.db", "/var/lib/spencetron/grid.db"),
+                                 ("/etc/neongrid/bots/ada.env", "/etc/spencetron/bots/ada.env"),
                                  ("/home/bot-ada/.neongrid/chrome-profile/Default/Cookies",
-                                  "/home/bot-ada/.cybertron/chrome-profile/Default/Cookies")):
+                                  "/home/bot-ada/.spencetron/chrome-profile/Default/Cookies")):
                     self.assertTrue(self.path(old).is_file() or self.path(new).is_file(), (step, old))
                 if step in ("account", "dirs", "config", "account-cleanup", "homes"):
                     self.account_renamed()              # usermod really ran before the interruption
@@ -536,42 +536,42 @@ class TestIdempotencyAndResume(LegacyCase):
                 self.assertEqual(snapshot(self.root, skip=self.VOLATILE), want)
 
     def test_interrupted_in_the_middle_of_a_directory_move(self):
-        # /etc/cybertron exists already (an empty one, e.g. made by a tool that only wanted its
+        # /etc/spencetron exists already (an empty one, e.g. made by a tool that only wanted its
         # lock file) so the entries are moved one by one; half of them made it before the crash
         self.build_legacy(homes=False)
         self.tool("run", "--src", str(REPO), expect=1, env_extra={"LEGACY_FAIL_AFTER": "account"})
-        self.path("/etc/cybertron/bots").mkdir(parents=True)
-        self.write("/etc/cybertron/.gridctl.lock", "")
-        self.write("/etc/cybertron/browser", "/usr/bin/google-chrome-stable\n")       # written by a newer run
-        os.rename(str(self.path("/etc/neongrid/neongrid.env")), str(self.path("/etc/cybertron/neongrid.env")))
-        os.rename(str(self.path("/etc/neongrid/bots/ada.conf")), str(self.path("/etc/cybertron/bots/ada.conf")))
+        self.path("/etc/spencetron/bots").mkdir(parents=True)
+        self.write("/etc/spencetron/.gridctl.lock", "")
+        self.write("/etc/spencetron/browser", "/usr/bin/google-chrome-stable\n")       # written by a newer run
+        os.rename(str(self.path("/etc/neongrid/neongrid.env")), str(self.path("/etc/spencetron/neongrid.env")))
+        os.rename(str(self.path("/etc/neongrid/bots/ada.conf")), str(self.path("/etc/spencetron/bots/ada.conf")))
         self.assertEqual(self.tool("check")["action"], "resume")
         result = self.migrate()
         self.assertNotIn("warnings", result)
         self.assertFalse(self.path("/etc/neongrid").exists())
-        self.assertEqual(sorted(p.name for p in self.path("/etc/cybertron/bots").iterdir()),
+        self.assertEqual(sorted(p.name for p in self.path("/etc/spencetron/bots").iterdir()),
                          ["ada.conf", "ada.env", "bob.conf", "bob.env"])
-        self.assertIn("CYBERTRON_PORT=7800", self.path("/etc/cybertron/cybertron.env").read_text())
-        self.assertFalse(self.path("/etc/cybertron/neongrid.env").exists())
-        self.assertEqual(self.path("/etc/cybertron/browser").read_text(), "/usr/bin/google-chrome-stable\n")
+        self.assertIn("SPENCETRON_PORT=7800", self.path("/etc/spencetron/spencetron.env").read_text())
+        self.assertFalse(self.path("/etc/spencetron/neongrid.env").exists())
+        self.assertEqual(self.path("/etc/spencetron/browser").read_text(), "/usr/bin/google-chrome-stable\n")
         self.assertEqual(self.tool("finish")["enabled"], ["ada", "bob"])
 
     def test_a_file_that_exists_under_both_names_stops_the_run_and_loses_nothing(self):
         self.build_legacy(homes=False)
         self.migrate(expect=1, env_extra={"LEGACY_FAIL_AFTER": "account"})
-        self.write("/var/lib/cybertron/brain/shared/company.md", "# another company\n")
+        self.write("/var/lib/spencetron/brain/shared/company.md", "# another company\n")
         refused = self.migrate(expect=4)
         self.assertTrue(refused["refused"])
-        self.assertIn("/var/lib/neongrid/brain/shared/company.md and /var/lib/cybertron/brain/shared/company.md both exist",
+        self.assertIn("/var/lib/neongrid/brain/shared/company.md and /var/lib/spencetron/brain/shared/company.md both exist",
                       refused["error"])
         self.assertEqual(self.path("/var/lib/neongrid/brain/shared/company.md").read_text(), "# Company\n")
-        self.assertEqual(self.path("/var/lib/cybertron/brain/shared/company.md").read_text(), "# another company\n")
-        self.assertFalse(self.path("/var/lib/cybertron-migration/phase1-done").exists())
+        self.assertEqual(self.path("/var/lib/spencetron/brain/shared/company.md").read_text(), "# another company\n")
+        self.assertFalse(self.path("/var/lib/spencetron-migration/phase1-done").exists())
         # the operator decides, the next run goes through
-        self.path("/var/lib/cybertron/brain/shared/company.md").unlink()
+        self.path("/var/lib/spencetron/brain/shared/company.md").unlink()
         self.migrate()
-        self.assertEqual(self.path("/var/lib/cybertron/brain/shared/company.md").read_text(), "# Company\n")
-        self.assertTrue(self.path("/var/lib/cybertron/grid.db").is_file())
+        self.assertEqual(self.path("/var/lib/spencetron/brain/shared/company.md").read_text(), "# Company\n")
+        self.assertTrue(self.path("/var/lib/spencetron/grid.db").is_file())
         self.assertFalse(self.path("/var/lib/neongrid").exists())
 
     def test_running_from_the_old_install_folder_leaves_it_with_a_warning(self):
@@ -617,15 +617,15 @@ class TestPreflight(LegacyCase):
         result = self.migrate()
         self.assertNotIn("warnings", result)
         self.assertFalse(os.path.lexists(str(self.path("/var/lib/neongrid"))))
-        self.assertEqual(os.readlink(str(self.path("/var/lib/cybertron"))), str(target))
+        self.assertEqual(os.readlink(str(self.path("/var/lib/spencetron"))), str(target))
         self.assertEqual((target / "grid.db").read_bytes(), db)                 # never moved off its disk
-        self.assertEqual(self.path("/var/lib/cybertron/brain/shared/company.md").read_text(), "# Company\n")
-        self.assertIn("chown -R -h cybertron:cybertron /var/lib/cybertron/", result["commands"])
+        self.assertEqual(self.path("/var/lib/spencetron/brain/shared/company.md").read_text(), "# Company\n")
+        self.assertIn("chown -R -h spencetron:spencetron /var/lib/spencetron/", result["commands"])
         self.assertTrue(any("still leads to %s" % target in step for step in result["steps"]), result["steps"])
-        self.assertTrue(self.path("/var/lib/cybertron-migration/phase1-done").is_file())
+        self.assertTrue(self.path("/var/lib/spencetron-migration/phase1-done").is_file())
         again = self.migrate()
         self.assertEqual(again["action"], "resume")
-        self.assertEqual(os.readlink(str(self.path("/var/lib/cybertron"))), str(target))
+        self.assertEqual(os.readlink(str(self.path("/var/lib/spencetron"))), str(target))
         self.account_renamed()
         self.assertEqual(self.tool("finish")["enabled"], ["ada", "bob"])
         self.assertEqual(self.tool("status")["action"], "none")
@@ -635,10 +635,10 @@ class TestPreflight(LegacyCase):
         self.build_legacy(homes=False)
         target = self.link_away("/etc/neongrid", "/data/etc-grid")
         self.migrate()
-        self.assertEqual(os.readlink(str(self.path("/etc/cybertron"))), str(target))
-        self.assertIn("CYBERTRON_PORT=7800", (target / "cybertron.env").read_text())
+        self.assertEqual(os.readlink(str(self.path("/etc/spencetron"))), str(target))
+        self.assertIn("SPENCETRON_PORT=7800", (target / "spencetron.env").read_text())
         self.assertFalse(os.path.lexists(str(self.path("/etc/neongrid"))))
-        with tarfile.open(str(self.path("/var/lib/cybertron-migration/etc-neongrid.tar"))) as archive:
+        with tarfile.open(str(self.path("/var/lib/spencetron-migration/etc-neongrid.tar"))) as archive:
             self.assertEqual(archive.extractfile("etc/neongrid/neongrid.env").read().decode(), OLD_ENV)
 
     def test_link_that_cannot_simply_be_renamed_is_refused_before_anything_changes(self):
@@ -652,21 +652,21 @@ class TestPreflight(LegacyCase):
         self.path("/var/lib/neongrid").unlink()
         self.write("/data/grid/grid.db", "db\n")
         self.path("/var/lib/neongrid").symlink_to(str(self.path("/data/grid")))
-        self.path("/var/lib/cybertron/brain").mkdir(parents=True)
-        self.assert_refused_untouched("/var/lib/neongrid is a symbolic link", "/var/lib/cybertron exists as well",
-                                      "sudo mv /var/lib/cybertron /var/lib/cybertron.aside")
+        self.path("/var/lib/spencetron/brain").mkdir(parents=True)
+        self.assert_refused_untouched("/var/lib/neongrid is a symbolic link", "/var/lib/spencetron exists as well",
+                                      "sudo mv /var/lib/spencetron /var/lib/spencetron.aside")
 
     def test_something_that_is_not_a_directory_is_refused_before_anything_changes(self):
         self.build_legacy(homes=False)
-        self.write("/etc/cybertron", "a file somebody left\n")
-        self.assert_refused_untouched("/etc/cybertron exists and is not a directory",
-                                      "sudo mv /etc/cybertron /etc/cybertron.aside")
+        self.write("/etc/spencetron", "a file somebody left\n")
+        self.assert_refused_untouched("/etc/spencetron exists and is not a directory",
+                                      "sudo mv /etc/spencetron /etc/spencetron.aside")
 
     def test_mounted_data_volume_is_refused_by_check_with_the_way_out(self):
         self.build_legacy(homes=False)
         mounted = {"LEGACY_MOUNTS": "/var/lib/neongrid"}
         error = self.assert_refused_untouched(
-            "/var/lib/neongrid is a mount point", "Mount that volume at /var/lib/cybertron instead",
+            "/var/lib/neongrid is a mount point", "Mount that volume at /var/lib/spencetron instead",
             "sudo umount /var/lib/neongrid", "/etc/fstab", "sudo rmdir /var/lib/neongrid", env_extra=mounted)
         self.assertNotIn("both a NeonGrid installation", error)
         # the same for the configuration and for the bots' /tmp base
@@ -678,47 +678,47 @@ class TestPreflight(LegacyCase):
 
     @unittest.skipUnless(BASH, "bash not available")
     def test_after_the_volume_was_mounted_at_the_new_place_the_migration_goes_through(self):
-        # what the refusal above asks for: umount, mount at /var/lib/cybertron, rmdir the old mount point
+        # what the refusal above asks for: umount, mount at /var/lib/spencetron, rmdir the old mount point
         self.build_legacy(homes=False)
-        os.rename(str(self.path("/var/lib/neongrid")), str(self.path("/var/lib/cybertron")))
-        db = self.path("/var/lib/cybertron/grid.db").read_bytes()
+        os.rename(str(self.path("/var/lib/neongrid")), str(self.path("/var/lib/spencetron")))
+        db = self.path("/var/lib/spencetron/grid.db").read_bytes()
         # without the mount it would be a second installation with a database of its own
         self.assertEqual(self.tool("status")["action"], "refuse")
-        mounted = {"LEGACY_MOUNTS": "/var/lib/cybertron"}
+        mounted = {"LEGACY_MOUNTS": "/var/lib/spencetron"}
         status = self.tool("check", env_extra=mounted)
         self.assertEqual((status["action"], status["relocated"]), ("migrate", True))
         result = self.migrate(env_extra=mounted)
-        self.assertTrue(any("already mounted at /var/lib/cybertron" in step for step in result["steps"]))
-        self.assertEqual(self.path("/var/lib/cybertron/grid.db").read_bytes(), db)
-        self.assertTrue(self.path("/etc/cybertron/bots/ada.conf").is_file())
+        self.assertTrue(any("already mounted at /var/lib/spencetron" in step for step in result["steps"]))
+        self.assertEqual(self.path("/var/lib/spencetron/grid.db").read_bytes(), db)
+        self.assertTrue(self.path("/etc/spencetron/bots/ada.conf").is_file())
         self.assertFalse(self.path("/etc/neongrid").exists())
         # ... but never when the old side has a database too, or the new side has settings of its own
-        for extra in ("/var/lib/neongrid/grid.db", "/etc/cybertron/cybertron.env"):
+        for extra in ("/var/lib/neongrid/grid.db", "/etc/spencetron/spencetron.env"):
             with self.subTest(extra):
                 shutil.rmtree(str(self.root))
                 self.root.mkdir()
                 self.build_legacy(homes=False)
-                os.rename(str(self.path("/var/lib/neongrid")), str(self.path("/var/lib/cybertron")))
+                os.rename(str(self.path("/var/lib/neongrid")), str(self.path("/var/lib/spencetron")))
                 self.write(extra, "something of its own\n")
                 refused = self.tool("check", expect=4, env_extra=mounted)
                 self.assertIn("both a NeonGrid installation", refused["error"])
 
     def test_file_under_both_names_is_found_by_check(self):
         self.build_legacy(homes=False)
-        self.write("/var/lib/cybertron/brain/shared/company.md", "# another company\n")
-        self.write("/etc/cybertron/xvnc-tcp-flags", "-something-else\n")
-        self.write("/etc/cybertron/browser", "/usr/bin/google-chrome-stable\n")       # regenerated: no conflict
-        self.write("/etc/cybertron/masked-user-managers", "20099\n")                  # merged: no conflict
+        self.write("/var/lib/spencetron/brain/shared/company.md", "# another company\n")
+        self.write("/etc/spencetron/xvnc-tcp-flags", "-something-else\n")
+        self.write("/etc/spencetron/browser", "/usr/bin/google-chrome-stable\n")       # regenerated: no conflict
+        self.write("/etc/spencetron/masked-user-managers", "20099\n")                  # merged: no conflict
         error = self.assert_refused_untouched(
-            "/var/lib/neongrid/brain/shared/company.md and /var/lib/cybertron/brain/shared/company.md both exist",
-            "/etc/neongrid/xvnc-tcp-flags and /etc/cybertron/xvnc-tcp-flags both exist", "ALSO:")
-        self.assertNotIn("/etc/cybertron/browser", error)
+            "/var/lib/neongrid/brain/shared/company.md and /var/lib/spencetron/brain/shared/company.md both exist",
+            "/etc/neongrid/xvnc-tcp-flags and /etc/spencetron/xvnc-tcp-flags both exist", "ALSO:")
+        self.assertNotIn("/etc/spencetron/browser", error)
         self.assertNotIn("masked-user-managers", error)
 
     def test_started_from_inside_a_unit_the_migration_stops_is_refused(self):
         self.build_legacy(homes=False)
         for unit in ("neongrid-desktop@ada.service", "neongrid-botd@bob.service", "neongrid.service",
-                     "cybertron-desktop@ada.service"):
+                     "spencetron-desktop@ada.service"):
             with self.subTest(unit):
                 self.write("/proc/self/cgroup", "0::/system.slice/system-x.slice/%s\n" % unit)
                 self.assert_refused_untouched("this is running inside %s" % unit, "it would end itself half way",
@@ -730,15 +730,15 @@ class TestPreflight(LegacyCase):
         self.assertEqual(self.tool("check")["action"], "migrate")
 
     def test_inside_a_bot_unit_on_a_machine_without_neongrid_is_nobodys_business(self):
-        self.write("/proc/self/cgroup", "0::/system.slice/cybertron-desktop@ada.service\n")
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\n")
+        self.write("/proc/self/cgroup", "0::/system.slice/spencetron-desktop@ada.service\n")
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\n")
         self.assertEqual(self.tool("check")["action"], "none")
 
     @unittest.skipUnless(BASH, "bash not available")
     def test_problem_found_after_the_migration_began_does_not_claim_nothing_changed(self):
         self.build_legacy(homes=False)
         self.migrate(expect=1, env_extra={"LEGACY_FAIL_AFTER": "account"})
-        self.write("/var/lib/cybertron/brain/shared/company.md", "# another company\n")
+        self.write("/var/lib/spencetron/brain/shared/company.md", "# another company\n")
         for command in (("check",), ("run", "--src", str(REPO))):
             refused = self.tool(*command, expect=4)
             self.assertIn("both exist and differ", refused["error"])
@@ -747,7 +747,7 @@ class TestPreflight(LegacyCase):
             self.assertEqual(refused["commands"], [])
         # ... and a refusal that only a step runs into (something appeared meanwhile) says so as well
         tool = load_tool(self.root)
-        self.path("/var/lib/cybertron/brain/shared/company.md").unlink()
+        self.path("/var/lib/spencetron/brain/shared/company.md").unlink()
 
         def late():
             raise tool.Refused("/x and /y both exist and differ.")
@@ -778,11 +778,11 @@ class TestUnitDropIns(LegacyCase):
         self.build_with_dropins()
         result = self.migrate()
         unit_dir = self.path("/etc/systemd/system")
-        self.assertEqual((unit_dir / "cybertron.service.d/override.conf").read_text(), self.PROXY)
-        self.assertEqual((unit_dir / "cybertron-desktop@.service.d/limits.conf").read_text(), "[Service]\nMemoryMax=4G\n")
-        self.assertEqual((unit_dir / "cybertron-firewall-check.timer.d/often.conf").read_text(),
+        self.assertEqual((unit_dir / "spencetron.service.d/override.conf").read_text(), self.PROXY)
+        self.assertEqual((unit_dir / "spencetron-desktop@.service.d/limits.conf").read_text(), "[Service]\nMemoryMax=4G\n")
+        self.assertEqual((unit_dir / "spencetron-firewall-check.timer.d/often.conf").read_text(),
                          "[Timer]\nOnUnitActiveSec=10s\n")
-        self.assertIn("NEONGRID_EXTRA=/opt/neongrid/extra", (unit_dir / "cybertron-botd@ada.service.d/env.conf").read_text())
+        self.assertIn("NEONGRID_EXTRA=/opt/neongrid/extra", (unit_dir / "spencetron-botd@ada.service.d/env.conf").read_text())
         self.assertEqual(sorted(p.name for p in unit_dir.glob("neongrid*")), ["neongridx.service.d"])
         steps = " | ".join(result["steps"])
         for name in ("neongrid.service.d", "neongrid-desktop@.service.d", "neongrid-botd@ada.service.d",
@@ -790,17 +790,17 @@ class TestUnitDropIns(LegacyCase):
             self.assertIn("/etc/systemd/system/%s now apply to the new unit" % name, steps)
         # only the one that names something that no longer exists needs the operator
         self.assertEqual(len(result["warnings"]), 1, result["warnings"])
-        self.assertIn("/etc/systemd/system/cybertron-botd@ada.service.d/env.conf still mentions NeonGrid",
+        self.assertIn("/etc/systemd/system/spencetron-botd@ada.service.d/env.conf still mentions NeonGrid",
                       result["warnings"][0])
         commands = result["commands"]
         self.assertIn("systemctl daemon-reload", commands)
         # as they were, in the copy of the old configuration
-        with tarfile.open(str(self.path("/var/lib/cybertron-migration/etc-neongrid.tar"))) as archive:
+        with tarfile.open(str(self.path("/var/lib/spencetron-migration/etc-neongrid.tar"))) as archive:
             self.assertEqual(archive.extractfile("etc/systemd/system/neongrid.service.d/override.conf").read().decode(),
                              self.PROXY)
         again = self.migrate()
         self.assertNotIn("warnings", again)
-        self.assertEqual((unit_dir / "cybertron.service.d/override.conf").read_text(), self.PROXY)
+        self.assertEqual((unit_dir / "spencetron.service.d/override.conf").read_text(), self.PROXY)
 
     def test_a_forgotten_dropin_does_not_pass_verification(self):
         self.build_with_dropins()
@@ -810,11 +810,11 @@ class TestUnitDropIns(LegacyCase):
 
     def test_dropin_that_exists_under_both_names_is_refused_by_check(self):
         self.build_with_dropins()
-        self.write("/etc/systemd/system/cybertron.service.d/override.conf", "[Service]\nEnvironment=HTTPS_PROXY=\n")
+        self.write("/etc/systemd/system/spencetron.service.d/override.conf", "[Service]\nEnvironment=HTTPS_PROXY=\n")
         before = snapshot(self.root)
         refused = self.tool("check", expect=4)
         self.assertIn("/etc/systemd/system/neongrid.service.d/override.conf and "
-                      "/etc/systemd/system/cybertron.service.d/override.conf both exist and differ", refused["error"])
+                      "/etc/systemd/system/spencetron.service.d/override.conf both exist and differ", refused["error"])
         self.assertEqual(self.tool("run", "--src", str(REPO), expect=4)["commands"], [])
         self.assertEqual(snapshot(self.root), before)
 
@@ -822,7 +822,7 @@ class TestUnitDropIns(LegacyCase):
         self.build_with_dropins()
         purge = self.tool("purge")
         self.assertTrue(self.path("/etc/systemd/system/neongrid.service.d/override.conf").is_file())
-        self.assertFalse(self.path("/etc/systemd/system/cybertron.service.d").exists())
+        self.assertFalse(self.path("/etc/systemd/system/spencetron.service.d").exists())
         self.assertTrue(any("left in place (your own systemd drop-ins" in step and "neongrid.service.d" in step
                             for step in purge["steps"]), purge["steps"])
 
@@ -830,9 +830,9 @@ class TestUnitDropIns(LegacyCase):
 class TestBothPresent(LegacyCase):
     def build_both(self):
         self.build_legacy(homes=False)
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\nCYBERTRON_AUTH=none\n")
-        self.write("/etc/cybertron/bots/zed.conf", "DISPLAY_NUM=10\nCDP_PORT=9310\nGEOMETRY=1440x900\nINTERNET=on\n")
-        self.write("/var/lib/cybertron/grid.db", "the other grid\n")
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\nSPENCETRON_AUTH=none\n")
+        self.write("/etc/spencetron/bots/zed.conf", "DISPLAY_NUM=10\nCDP_PORT=9310\nGEOMETRY=1440x900\nINTERNET=on\n")
+        self.write("/var/lib/spencetron/grid.db", "the other grid\n")
 
     def test_refuses_and_touches_nothing(self):
         self.build_both()
@@ -843,8 +843,8 @@ class TestBothPresent(LegacyCase):
             refused = self.tool(*command, expect=4)
             self.assertTrue(refused["refused"])
             self.assertEqual(refused["commands"], [])
-            for needle in ("both a NeonGrid installation", "/etc/neongrid/neongrid.env", "/etc/cybertron/cybertron.env",
-                           "Nothing was touched", "sudo mv /etc/cybertron /etc/cybertron.aside"):
+            for needle in ("both a NeonGrid installation", "/etc/neongrid/neongrid.env", "/etc/spencetron/spencetron.env",
+                           "Nothing was touched", "sudo mv /etc/spencetron /etc/spencetron.aside"):
                 self.assertIn(needle, refused["error"])
             self.assertIn("REFUSED", refused["_stderr"])
         self.assertEqual(snapshot(self.root), before)
@@ -852,8 +852,8 @@ class TestBothPresent(LegacyCase):
         self.assertEqual(snapshot(self.root), before)
 
     def test_any_single_piece_of_data_on_the_new_side_is_enough(self):
-        for rel in ("/etc/cybertron/cybertron.env", "/etc/cybertron/bots/zed.conf", "/etc/cybertron/bots/zed.env",
-                    "/etc/cybertron/setup-token", "/var/lib/cybertron/grid.db"):
+        for rel in ("/etc/spencetron/spencetron.env", "/etc/spencetron/bots/zed.conf", "/etc/spencetron/bots/zed.env",
+                    "/etc/spencetron/setup-token", "/var/lib/spencetron/grid.db"):
             with self.subTest(rel):
                 shutil.rmtree(str(self.root))
                 self.root.mkdir()
@@ -864,15 +864,15 @@ class TestBothPresent(LegacyCase):
     def test_empty_new_directories_are_not_an_installation(self):
         # what a failed first attempt or a lock file leaves: nothing to lose, so migrate
         self.build_legacy(homes=False)
-        self.path("/etc/cybertron/bots").mkdir(parents=True)
-        self.write("/etc/cybertron/.gridctl.lock", "")
-        self.path("/var/lib/cybertron/brain/shared").mkdir(parents=True)
-        self.path("/opt/cybertron/vm").mkdir(parents=True)
+        self.path("/etc/spencetron/bots").mkdir(parents=True)
+        self.write("/etc/spencetron/.gridctl.lock", "")
+        self.path("/var/lib/spencetron/brain/shared").mkdir(parents=True)
+        self.path("/opt/spencetron/vm").mkdir(parents=True)
         self.assertEqual(self.tool("check")["action"], "migrate")
         self.migrate()
-        self.assertTrue(self.path("/var/lib/cybertron/grid.db").is_file())
-        self.assertTrue(self.path("/var/lib/cybertron/brain/shared/company.md").is_file())
-        self.assertTrue(self.path("/etc/cybertron/bots/ada.conf").is_file())
+        self.assertTrue(self.path("/var/lib/spencetron/grid.db").is_file())
+        self.assertTrue(self.path("/var/lib/spencetron/brain/shared/company.md").is_file())
+        self.assertTrue(self.path("/etc/spencetron/bots/ada.conf").is_file())
 
     def test_neongrid_installed_again_after_a_finished_migration_is_refused(self):
         self.build_legacy(homes=False)
@@ -889,39 +889,39 @@ class TestConfigRewrite(LegacyCase):
     def test_env_keys_are_renamed_and_values_kept(self):
         self.build_legacy(homes=False)
         self.migrate()
-        text = self.path("/etc/cybertron/cybertron.env").read_text()
+        text = self.path("/etc/spencetron/spencetron.env").read_text()
         self.assertEqual(text, OLD_ENV
-                         .replace("NEONGRID_", "CYBERTRON_")
+                         .replace("NEONGRID_", "SPENCETRON_")
                          .replace("# NeonGrid control server settings (read by neongrid.service",
-                                  "# Cybertron control server settings (read by cybertron.service")
-                         .replace("/opt/neongrid/", "/opt/cybertron/")
-                         .replace("systemctl restart neongrid", "systemctl restart cybertron")
-                         .replace("CYBERTRON_DATA=/var/lib/neongrid", "CYBERTRON_DATA=/var/lib/cybertron"))
+                                  "# Spencetron control server settings (read by spencetron.service")
+                         .replace("/opt/neongrid/", "/opt/spencetron/")
+                         .replace("systemctl restart neongrid", "systemctl restart spencetron")
+                         .replace("SPENCETRON_DATA=/var/lib/neongrid", "SPENCETRON_DATA=/var/lib/spencetron"))
         # a value that happens to contain the old name is the user's, not ours
-        self.assertIn("CYBERTRON_ALLOWED_HOSTS=grid.neongrid.example\n", text)
+        self.assertIn("SPENCETRON_ALLOWED_HOSTS=grid.neongrid.example\n", text)
         self.assertNotRegex(text, r"(?m)^\s*#?\s*NEONGRID_")
-        self.assertFalse(self.path("/etc/cybertron/neongrid.env").exists())
-        self.assertEqual(self.path("/etc/cybertron/cybertron.env").stat().st_mode & 0o777, 0o644)
+        self.assertFalse(self.path("/etc/spencetron/neongrid.env").exists())
+        self.assertEqual(self.path("/etc/spencetron/spencetron.env").stat().st_mode & 0o777, 0o644)
 
     def test_rewrite_rules(self):
         tool = load_tool(self.root)
         rewrite = tool.rewrite_config_text
-        self.assertEqual(rewrite("NEONGRID_PORT=7717\n"), "CYBERTRON_PORT=7717\n")
+        self.assertEqual(rewrite("NEONGRID_PORT=7717\n"), "SPENCETRON_PORT=7717\n")
         self.assertEqual(rewrite("#NEONGRID_ALLOWED_HOSTS=\n# NEONGRID_ALLOW_FROM=\n"),
-                         "#CYBERTRON_ALLOWED_HOSTS=\n# CYBERTRON_ALLOW_FROM=\n")
+                         "#SPENCETRON_ALLOWED_HOSTS=\n# SPENCETRON_ALLOW_FROM=\n")
         # only the default data directory follows the rename; a custom one stays where it is
-        self.assertEqual(rewrite('NEONGRID_DATA="/var/lib/neongrid/"\n'), "CYBERTRON_DATA=/var/lib/cybertron\n")
-        self.assertEqual(rewrite("NEONGRID_DATA=/srv/neongrid-data\n"), "CYBERTRON_DATA=/srv/neongrid-data\n")
+        self.assertEqual(rewrite('NEONGRID_DATA="/var/lib/neongrid/"\n'), "SPENCETRON_DATA=/var/lib/spencetron\n")
+        self.assertEqual(rewrite("NEONGRID_DATA=/srv/neongrid-data\n"), "SPENCETRON_DATA=/srv/neongrid-data\n")
         # values, other variables and unknown lines are left alone
-        keep = "OTHER=neongrid\nCYBERTRON_BIND=127.0.0.1\nNEONGRIDX=1\nfoo NEONGRID_PORT=1\n"
+        keep = "OTHER=neongrid\nSPENCETRON_BIND=127.0.0.1\nNEONGRIDX=1\nfoo NEONGRID_PORT=1\n"
         self.assertEqual(rewrite(keep), keep)
         self.assertEqual(rewrite("NEONGRID_SESSION_KEY=required\n# cannot send the X-NeonGrid-Key header.\n"),
-                         "CYBERTRON_SESSION_KEY=required\n# cannot send the X-Cybertron-Key header.\n")
+                         "SPENCETRON_SESSION_KEY=required\n# cannot send the X-Spencetron-Key header.\n")
         # both spellings set (hand-edited): the new one stays in force, the old line is switched off
-        both = rewrite("CYBERTRON_PORT=8000\nNEONGRID_PORT=7717\n")
-        self.assertEqual(both.splitlines()[0], "CYBERTRON_PORT=8000")
+        both = rewrite("SPENCETRON_PORT=8000\nNEONGRID_PORT=7717\n")
+        self.assertEqual(both.splitlines()[0], "SPENCETRON_PORT=8000")
         self.assertTrue(both.splitlines()[1].startswith("# (not used"))
-        self.assertEqual(len(re.findall(r"(?m)^CYBERTRON_PORT=", both)), 1)
+        self.assertEqual(len(re.findall(r"(?m)^SPENCETRON_PORT=", both)), 1)
         # idempotent
         for sample in (OLD_ENV, both, keep):
             once = rewrite(sample)
@@ -930,20 +930,20 @@ class TestConfigRewrite(LegacyCase):
     def test_path_values_follow_the_directories_that_were_renamed(self):
         rewrite = load_tool(self.root).rewrite_config_text
         for before, after in (
-                ("NEONGRID_WEB=/opt/neongrid/web\n", "CYBERTRON_WEB=/opt/cybertron/web\n"),
-                ("NEONGRID_ROOT=/opt/neongrid\n", "CYBERTRON_ROOT=/opt/cybertron\n"),
-                ("NEONGRID_GRIDCTL=/opt/neongrid/vm/gridctl\n", "CYBERTRON_GRIDCTL=/opt/cybertron/vm/gridctl\n"),
-                ('NEONGRID_SESSION_KEY="/etc/neongrid/session.key"\n', 'CYBERTRON_SESSION_KEY="/etc/cybertron/session.key"\n'),
-                ("NEONGRID_LOG='/var/lib/neongrid/server.log'\n", "CYBERTRON_LOG='/var/lib/cybertron/server.log'\n"),
-                ("NEONGRID_BOT_TMP=/var/lib/neongrid-tmp/x\n", "CYBERTRON_BOT_TMP=/var/lib/cybertron-tmp/x\n"),
-                ("NEONGRID_RUN=/run/neongrid\n", "CYBERTRON_RUN=/run/cybertron\n"),
+                ("NEONGRID_WEB=/opt/neongrid/web\n", "SPENCETRON_WEB=/opt/spencetron/web\n"),
+                ("NEONGRID_ROOT=/opt/neongrid\n", "SPENCETRON_ROOT=/opt/spencetron\n"),
+                ("NEONGRID_GRIDCTL=/opt/neongrid/vm/gridctl\n", "SPENCETRON_GRIDCTL=/opt/spencetron/vm/gridctl\n"),
+                ('NEONGRID_SESSION_KEY="/etc/neongrid/session.key"\n', 'SPENCETRON_SESSION_KEY="/etc/spencetron/session.key"\n'),
+                ("NEONGRID_LOG='/var/lib/neongrid/server.log'\n", "SPENCETRON_LOG='/var/lib/spencetron/server.log'\n"),
+                ("NEONGRID_BOT_TMP=/var/lib/neongrid-tmp/x\n", "SPENCETRON_BOT_TMP=/var/lib/spencetron-tmp/x\n"),
+                ("NEONGRID_RUN=/run/neongrid\n", "SPENCETRON_RUN=/run/spencetron\n"),
                 # already under the new key (a hand-edited file, a second run)
-                ("CYBERTRON_WEB=/opt/neongrid/web\n", "CYBERTRON_WEB=/opt/cybertron/web\n"),
+                ("SPENCETRON_WEB=/opt/neongrid/web\n", "SPENCETRON_WEB=/opt/spencetron/web\n"),
                 # not a path in one of those directories: the user's value, left alone
-                ("NEONGRID_WEB=/opt/neongrid-custom/web\n", "CYBERTRON_WEB=/opt/neongrid-custom/web\n"),
-                ("NEONGRID_PATHS=/srv/a:/opt/neongrid/web\n", "CYBERTRON_PATHS=/srv/a:/opt/neongrid/web\n"),
-                ("NEONGRID_URL=http://host/opt/neongrid\n", "CYBERTRON_URL=http://host/opt/neongrid\n"),
-                ("# NEONGRID_WEB=/opt/neongrid/web\n", "# CYBERTRON_WEB=/opt/neongrid/web\n"),
+                ("NEONGRID_WEB=/opt/neongrid-custom/web\n", "SPENCETRON_WEB=/opt/neongrid-custom/web\n"),
+                ("NEONGRID_PATHS=/srv/a:/opt/neongrid/web\n", "SPENCETRON_PATHS=/srv/a:/opt/neongrid/web\n"),
+                ("NEONGRID_URL=http://host/opt/neongrid\n", "SPENCETRON_URL=http://host/opt/neongrid\n"),
+                ("# NEONGRID_WEB=/opt/neongrid/web\n", "# SPENCETRON_WEB=/opt/neongrid/web\n"),
                 ("OTHER=/opt/neongrid/web\n", "OTHER=/opt/neongrid/web\n")):
             self.assertEqual(rewrite(before), after)
             self.assertEqual(rewrite(after), after)
@@ -957,18 +957,18 @@ class TestConfigRewrite(LegacyCase):
         with self.path("/etc/neongrid/bots/bob.conf").open("a") as handle:
             handle.write("WRAPPER=/etc/neongrid/wrap.sh\n")
         result = self.migrate()
-        text = self.path("/etc/cybertron/cybertron.env").read_text()
-        self.assertIn("CYBERTRON_WEB=/opt/cybertron/web\n", text)
-        self.assertIn("CYBERTRON_GRIDCTL=/opt/cybertron/vm/gridctl\n", text)
-        self.assertIn("CYBERTRON_PATHS=/srv/a:/opt/neongrid/web\n", text)          # not ours to decide
+        text = self.path("/etc/spencetron/spencetron.env").read_text()
+        self.assertIn("SPENCETRON_WEB=/opt/spencetron/web\n", text)
+        self.assertIn("SPENCETRON_GRIDCTL=/opt/spencetron/vm/gridctl\n", text)
+        self.assertIn("SPENCETRON_PATHS=/srv/a:/opt/neongrid/web\n", text)          # not ours to decide
         self.assertTrue(any("pointed into a NeonGrid directory" in step and "GRIDCTL, WEB" in step
                             for step in result["steps"]), result["steps"])
         warnings = result["warnings"]
         self.assertEqual(len(warnings), 2, warnings)
-        self.assertIn("/etc/cybertron/cybertron.env: CYBERTRON_PATHS (mentions /opt/neongrid)", warnings[0])
+        self.assertIn("/etc/spencetron/spencetron.env: SPENCETRON_PATHS (mentions /opt/neongrid)", warnings[0])
         self.assertIn("the value was not changed", warnings[0])
-        self.assertIn("/etc/cybertron/bots/bob.conf: WRAPPER (mentions /etc/neongrid)", warnings[1])
-        self.assertIn("WRAPPER=/etc/neongrid/wrap.sh\n", self.path("/etc/cybertron/bots/bob.conf").read_text())
+        self.assertIn("/etc/spencetron/bots/bob.conf: WRAPPER (mentions /etc/neongrid)", warnings[1])
+        self.assertIn("WRAPPER=/etc/neongrid/wrap.sh\n", self.path("/etc/spencetron/bots/bob.conf").read_text())
 
     def test_custom_data_directory_stays_and_changes_owner(self):
         self.build_legacy(homes=False)
@@ -976,9 +976,9 @@ class TestConfigRewrite(LegacyCase):
         env.write_text(OLD_ENV.replace("NEONGRID_DATA=/var/lib/neongrid", "NEONGRID_DATA=/srv/grid"))
         self.write("/srv/grid/grid.db", "custom\n")
         result = self.migrate()
-        self.assertIn("CYBERTRON_DATA=/srv/grid\n", self.path("/etc/cybertron/cybertron.env").read_text())
+        self.assertIn("SPENCETRON_DATA=/srv/grid\n", self.path("/etc/spencetron/spencetron.env").read_text())
         self.assertEqual(self.path("/srv/grid/grid.db").read_text(), "custom\n")
-        self.assertIn("chown -R -h cybertron:cybertron /srv/grid", result["commands"])
+        self.assertIn("chown -R -h spencetron:spencetron /srv/grid", result["commands"])
         self.assertTrue(any("/srv/grid" in w for w in result["warnings"]))
 
     def test_per_bot_conf_rewrite(self):
@@ -992,21 +992,21 @@ class TestConfigRewrite(LegacyCase):
         secrets = self.path("/etc/neongrid/bots/ada.env").read_bytes()
         result = self.migrate()
         # what gridctl wrote has no product name in it: byte-identical, variable names unchanged
-        self.assertEqual(self.path("/etc/cybertron/bots/ada.conf").read_bytes(), standard)
-        self.assertEqual(self.path("/etc/cybertron/bots/bob.conf").read_text(),
-                         "# Cybertron bot bob, see /etc/cybertron/bots\nDISPLAY_NUM=11\nCDP_PORT=9311\n"
-                         "GEOMETRY=1280x800\nINTERNET=off\nCYBERTRON_NOTE=keep\n")
+        self.assertEqual(self.path("/etc/spencetron/bots/ada.conf").read_bytes(), standard)
+        self.assertEqual(self.path("/etc/spencetron/bots/bob.conf").read_text(),
+                         "# Spencetron bot bob, see /etc/spencetron/bots\nDISPLAY_NUM=11\nCDP_PORT=9311\n"
+                         "GEOMETRY=1280x800\nINTERNET=off\nSPENCETRON_NOTE=keep\n")
         self.assertIn("per-bot settings rewritten: bob", result["steps"])
         # ... and the new gridctl still reads every value
         status = self.gridctl(GRIDCTL, "bot-status", "bob")
         self.assertEqual((status["display"], status["internet"]), (11, "off"))
         self.assertEqual(self.conf_geometry("bob"), "1280x800")
         # resource secrets: content of the user, moved byte for byte
-        self.assertEqual(self.path("/etc/cybertron/bots/ada.env").read_bytes(), secrets)
+        self.assertEqual(self.path("/etc/spencetron/bots/ada.env").read_bytes(), secrets)
         self.assertIn(b"neongrid-secret-value", secrets)
 
     def conf_geometry(self, slug):
-        text = self.path("/etc/cybertron/bots/%s.conf" % slug).read_text()
+        text = self.path("/etc/spencetron/bots/%s.conf" % slug).read_text()
         return re.search(r"(?m)^GEOMETRY=(.*)$", text).group(1)
 
 
@@ -1014,12 +1014,12 @@ class TestAccounts(LegacyCase):
     def test_both_accounts_exist_the_old_one_is_removed_after_the_chown(self):
         self.build_legacy(homes=False)
         with self.path("/etc/passwd").open("a") as handle:
-            handle.write("cybertron:x:990:990:Cybertron control server:/var/lib/cybertron:/usr/sbin/nologin\n")
+            handle.write("spencetron:x:990:990:Spencetron control server:/var/lib/spencetron:/usr/sbin/nologin\n")
         with self.path("/etc/group").open("a") as handle:
-            handle.write("cybertron:x:990:\n")
+            handle.write("spencetron:x:990:\n")
         commands = self.migrate()["commands"]
         self.assertFalse([c for c in commands if c.startswith(("usermod --login", "groupmod", "useradd"))], commands)
-        chown = commands.index("chown -R -h cybertron:cybertron /var/lib/cybertron")
+        chown = commands.index("chown -R -h spencetron:spencetron /var/lib/spencetron")
         self.assertLess(chown, commands.index("userdel neongrid"))
         self.assertLess(commands.index("userdel neongrid"), commands.index("groupdel neongrid"))
 
@@ -1028,18 +1028,18 @@ class TestAccounts(LegacyCase):
         self.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
         self.write("/etc/group", "root:x:0:\nngbots:x:995:bot-ada,bot-bob\n")
         commands = self.migrate()["commands"]
-        self.assertIn("groupadd --system cybertron", commands)
-        self.assertTrue([c for c in commands if c.startswith("useradd --system --gid cybertron --home-dir /var/lib/cybertron")])
-        self.assertLess(commands.index("groupadd --system cybertron"),
-                        commands.index("chown -R -h cybertron:cybertron /var/lib/cybertron"))
+        self.assertIn("groupadd --system spencetron", commands)
+        self.assertTrue([c for c in commands if c.startswith("useradd --system --gid spencetron --home-dir /var/lib/spencetron")])
+        self.assertLess(commands.index("groupadd --system spencetron"),
+                        commands.index("chown -R -h spencetron:spencetron /var/lib/spencetron"))
         self.assertFalse([c for c in commands if c.startswith(("userdel", "groupdel"))], commands)
 
     def test_setup_token_goes_to_the_new_group(self):
         self.build_legacy(homes=False)
         self.write("/etc/neongrid/setup-token", "s3cret\n")
         commands = self.migrate()["commands"]
-        self.assertEqual(self.path("/etc/cybertron/setup-token").read_text(), "s3cret\n")
-        self.assertIn("chown root:cybertron /etc/cybertron/setup-token", commands)
+        self.assertEqual(self.path("/etc/spencetron/setup-token").read_text(), "s3cret\n")
+        self.assertIn("chown root:spencetron /etc/spencetron/setup-token", commands)
 
 
 @unittest.skipUnless(BASH, "bash not available")
@@ -1047,7 +1047,7 @@ class TestBotHomes(LegacyCase):
     def run_home(self, home: Path, expect=0):
         proc = subprocess.run([BASH, "-s"], input=HOME_MIGRATE.read_text(), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
-                              env={"HOME": str(home), "PATH": "/usr/bin:/bin", "CYBERTRON_ALLOW_ROOT": "1"})
+                              env={"HOME": str(home), "PATH": "/usr/bin:/bin", "SPENCETRON_ALLOW_ROOT": "1"})
         self.assertEqual(proc.returncode, expect, proc.stdout + proc.stderr)
         return proc
 
@@ -1055,7 +1055,7 @@ class TestBotHomes(LegacyCase):
         proc = subprocess.run([BASH, str(VM / "session/bot-defaults.sh")], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env={"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                                   "CYBERTRON_ALLOW_ROOT": "1"})
+                                   "SPENCETRON_ALLOW_ROOT": "1"})
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_old_home_is_what_neongrid_wrote(self):
@@ -1068,13 +1068,13 @@ class TestBotHomes(LegacyCase):
     def test_state_directory_moves_and_old_paths_keep_working(self):
         home = self.old_home("ada")
         proc = self.run_home(home)
-        self.assertIn("moved ~/.neongrid to ~/.cybertron", proc.stdout)
-        self.assertEqual((home / ".cybertron/chrome-profile/Default/Cookies").read_text(), "session cookies of ada\n")
-        self.assertEqual((home / ".cybertron/inbox/report.pdf").read_text(), "uploaded by the user\n")
-        self.assertEqual((home / ".cybertron/terminal.log").read_text(), "$ ls\n")
-        self.assertFalse(os.path.lexists(str(home / ".cybertron/chrome-profile/SingletonLock")))   # stale lock
+        self.assertIn("moved ~/.neongrid to ~/.spencetron", proc.stdout)
+        self.assertEqual((home / ".spencetron/chrome-profile/Default/Cookies").read_text(), "session cookies of ada\n")
+        self.assertEqual((home / ".spencetron/inbox/report.pdf").read_text(), "uploaded by the user\n")
+        self.assertEqual((home / ".spencetron/terminal.log").read_text(), "$ ls\n")
+        self.assertFalse(os.path.lexists(str(home / ".spencetron/chrome-profile/SingletonLock")))   # stale lock
         # a path from an old transcript or brain file still resolves
-        self.assertEqual(os.readlink(str(home / ".neongrid")), ".cybertron")
+        self.assertEqual(os.readlink(str(home / ".neongrid")), ".spencetron")
         self.assertEqual((home / ".neongrid/inbox/report.pdf").read_text(), "uploaded by the user\n")
         self.assertEqual((home / "notes.txt").read_text(), "my own file about neongrid\n")
 
@@ -1090,10 +1090,10 @@ class TestBotHomes(LegacyCase):
         self.assertTrue((home / "Desktop/neongrid-my-own.desktop").is_file())
         (home / "Desktop/neongrid-my-own.desktop").unlink()
         self.new_defaults(home)                       # what desktop-session.sh does right afterwards
-        for rel in ("Desktop/cybertron-browser.desktop", ".config/autostart/cybertron-init.desktop",
-                    ".config/autostart/cybertron-terminal.desktop", ".local/share/applications/cybertron-browser.desktop"):
+        for rel in ("Desktop/spencetron-browser.desktop", ".config/autostart/spencetron-init.desktop",
+                    ".config/autostart/spencetron-terminal.desktop", ".local/share/applications/spencetron-browser.desktop"):
             self.assertTrue((home / rel).is_file(), rel)
-        self.assertIn("cybertron-browser.desktop", (home / ".config/mimeapps.list").read_text())
+        self.assertIn("spencetron-browser.desktop", (home / ".config/mimeapps.list").read_text())
         leftovers = []
         for rel, value in snapshot(home).items():
             if rel in (".neongrid", "notes.txt"):
@@ -1114,17 +1114,17 @@ class TestBotHomes(LegacyCase):
     def test_missing_compatibility_link_is_created_by_a_later_run(self):
         home = self.old_home("ada")
         self.run_home(home)
-        self.assertTrue((home / ".cybertron/.legacy-link").is_file())      # "this directory was ~/.neongrid"
+        self.assertTrue((home / ".spencetron/.legacy-link").is_file())      # "this directory was ~/.neongrid"
         # interrupted between the move and the link, or the link got lost
         (home / ".neongrid").unlink()
         proc = self.run_home(home)
-        self.assertIn("created the missing link ~/.neongrid -> ~/.cybertron", proc.stdout)
-        self.assertEqual(os.readlink(str(home / ".neongrid")), ".cybertron")
+        self.assertIn("created the missing link ~/.neongrid -> ~/.spencetron", proc.stdout)
+        self.assertEqual(os.readlink(str(home / ".neongrid")), ".spencetron")
         self.assertEqual((home / ".neongrid/inbox/report.pdf").read_text(), "uploaded by the user\n")
         self.assertEqual(self.run_home(home).stdout, "")
         # a home that never was a NeonGrid home gets no such link
         fresh = self.path("/home/bot-fresh")
-        (fresh / ".cybertron/inbox").mkdir(parents=True)
+        (fresh / ".spencetron/inbox").mkdir(parents=True)
         self.run_home(fresh)
         self.assertFalse(os.path.lexists(str(fresh / ".neongrid")))
         # something else took the name meanwhile: left alone
@@ -1136,8 +1136,8 @@ class TestBotHomes(LegacyCase):
     @unittest.skipIf(os.geteuid() == 0, "root can always create the link")
     def test_link_that_cannot_be_created_is_reported(self):
         home = self.path("/home/bot-ro")
-        (home / ".cybertron").mkdir(parents=True)
-        (home / ".cybertron/.legacy-link").write_text("")
+        (home / ".spencetron").mkdir(parents=True)
+        (home / ".spencetron/.legacy-link").write_text("")
         home.chmod(0o555)
         try:
             proc = self.run_home(home, expect=1)
@@ -1147,19 +1147,19 @@ class TestBotHomes(LegacyCase):
         self.assertNotIn("moved", proc.stdout)
 
     def test_empty_skeleton_of_the_new_directory_is_not_in_the_way(self):
-        # the session scripts create ~/.cybertron/{inbox,chrome-profile,terminal.log} on their own
+        # the session scripts create ~/.spencetron/{inbox,chrome-profile,terminal.log} on their own
         home = self.old_home("ada")
-        (home / ".cybertron/inbox").mkdir(parents=True)
-        (home / ".cybertron/chrome-profile").mkdir()
-        (home / ".cybertron/terminal.log").write_text("")
+        (home / ".spencetron/inbox").mkdir(parents=True)
+        (home / ".spencetron/chrome-profile").mkdir()
+        (home / ".spencetron/terminal.log").write_text("")
         self.run_home(home)
-        self.assertEqual((home / ".cybertron/chrome-profile/Default/Cookies").read_text(), "session cookies of ada\n")
+        self.assertEqual((home / ".spencetron/chrome-profile/Default/Cookies").read_text(), "session cookies of ada\n")
         self.assertTrue((home / ".neongrid").is_symlink())
 
     def test_two_directories_with_data_are_never_merged(self):
         home = self.old_home("ada")
-        (home / ".cybertron/chrome-profile/Default").mkdir(parents=True)
-        (home / ".cybertron/chrome-profile/Default/Cookies").write_text("a newer profile\n")
+        (home / ".spencetron/chrome-profile/Default").mkdir(parents=True)
+        (home / ".spencetron/chrome-profile/Default/Cookies").write_text("a newer profile\n")
         before = snapshot(home, skip=(".config", "Desktop", ".local"))
         proc = self.run_home(home, expect=3)
         self.assertIn("both", proc.stderr)
@@ -1177,7 +1177,7 @@ class TestBotHomes(LegacyCase):
 
     def test_refuses_root(self):
         text = HOME_MIGRATE.read_text()
-        self.assertIn('if [ "$(id -u)" = "0" ] && [ "${CYBERTRON_ALLOW_ROOT:-}" != "1" ]; then', text)
+        self.assertIn('if [ "$(id -u)" = "0" ] && [ "${SPENCETRON_ALLOW_ROOT:-}" != "1" ]; then', text)
         # the migration tool hands it to the bot account, with nothing of root's environment
         tool = TOOL.read_text()
         self.assertIn('["runuser", "-u", user, "--", "env", "-i", "HOME=" + home', tool)
@@ -1185,20 +1185,20 @@ class TestBotHomes(LegacyCase):
     def test_migration_reports_a_home_it_could_not_migrate(self):
         self.build_legacy()
         home = self.path("/home/bot-bob")
-        (home / ".cybertron/chrome-profile").mkdir(parents=True)
-        (home / ".cybertron/chrome-profile/Cookies").write_text("x")
+        (home / ".spencetron/chrome-profile").mkdir(parents=True)
+        (home / ".spencetron/chrome-profile/Cookies").write_text("x")
         result = self.migrate()
         self.assertTrue(any("home of bot-bob" in w and "both" in w for w in result["warnings"]), result.get("warnings"))
         self.assertTrue((home / ".neongrid/chrome-profile/Default/Cookies").is_file())
-        self.assertTrue(self.path("/home/bot-ada/.cybertron/chrome-profile/Default/Cookies").is_file())
+        self.assertTrue(self.path("/home/bot-ada/.spencetron/chrome-profile/Default/Cookies").is_file())
 
     def test_desktop_session_migrates_the_home_before_it_creates_the_state_dir(self):
         text = (VM / "session/desktop-session.sh").read_text()
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-        call = code.index("/opt/cybertron/vm/session/home-migrate.sh")
+        call = code.index("/opt/spencetron/vm/session/home-migrate.sh")
         self.assertLess(code.index('Xtigervnc ":${DISPLAY_NUM}"'), call)      # X still starts first
-        self.assertLess(call, code.index('mkdir -p "${HOME}/.cybertron/inbox"'))
-        self.assertLess(call, code.index("/opt/cybertron/vm/session/bot-defaults.sh"))
+        self.assertLess(call, code.index('mkdir -p "${HOME}/.spencetron/inbox"'))
+        self.assertLess(call, code.index("/opt/spencetron/vm/session/bot-defaults.sh"))
         self.assertTrue(HOME_MIGRATE.stat().st_mode & 0o100)
 
 
@@ -1216,23 +1216,23 @@ class TestUninstall(LegacyCase):
         self.account_renamed()
         self.tool("finish")
         purge = self.tool("purge")
-        self.assertFalse(self.path("/var/lib/cybertron-migration").exists())      # record and config copy
+        self.assertFalse(self.path("/var/lib/spencetron-migration").exists())      # record and config copy
         self.assertEqual(self.tool("status")["state"], "none")
         self.assertFalse([c for c in purge["commands"] if c.startswith(("userdel", "groupdel"))], purge["commands"])
         # what is on the machine now is exactly what do_uninstall removes by its new name
         removed_by_uninstaller = (
-            ("etc/cybertron", '"$ETC_DIR"'), ("var/lib/cybertron", '"$DATA_DIR"'),
-            ("var/lib/cybertron-tmp", "/var/lib/cybertron-tmp"),
-            ("etc/sudoers.d/cybertron-bot-ada", "/etc/sudoers.d/cybertron-bot-*"),
-            ("etc/opt/chrome/policies/managed/cybertron.json", "/etc/opt/chrome/policies/managed/cybertron.json"),
-            ("etc/chromium/policies/managed/cybertron.json", "/etc/chromium/policies/managed/cybertron.json"),
-            ("etc/dbus-1/system.d/cybertron-offline.conf", "/etc/dbus-1/system.d/cybertron-offline.conf"),
+            ("etc/spencetron", '"$ETC_DIR"'), ("var/lib/spencetron", '"$DATA_DIR"'),
+            ("var/lib/spencetron-tmp", "/var/lib/spencetron-tmp"),
+            ("etc/sudoers.d/spencetron-bot-ada", "/etc/sudoers.d/spencetron-bot-*"),
+            ("etc/opt/chrome/policies/managed/spencetron.json", "/etc/opt/chrome/policies/managed/spencetron.json"),
+            ("etc/chromium/policies/managed/spencetron.json", "/etc/chromium/policies/managed/spencetron.json"),
+            ("etc/dbus-1/system.d/spencetron-offline.conf", "/etc/dbus-1/system.d/spencetron-offline.conf"),
         )
         self.gridctl(GRIDCTL, "firewall-sync")      # provisioning has run: D-Bus policy, cron.deny...
         left_alone = ("etc/passwd", "etc/group", "etc/cron.deny", "etc/at.deny",
-                      "etc/apt/preferences.d/cybertron-xtradeb",       # apt source of the browser: documented
-                      "etc/.cybertron-dedicated",                      # the Windows installer's marker
-                      "etc/apparmor.d/local/cybertron-chromium",       # operator's own additions
+                      "etc/apt/preferences.d/spencetron-xtradeb",       # apt source of the browser: documented
+                      "etc/.spencetron-dedicated",                      # the Windows installer's marker
+                      "etc/apparmor.d/local/spencetron-chromium",       # operator's own additions
                       "home")                                          # userdel --remove
         for rel in snapshot(self.root):
             if any(rel == p or rel.startswith(p + "/") for p in left_alone):
@@ -1249,7 +1249,7 @@ class TestUninstall(LegacyCase):
         # bots: their accounts and homes go by group membership, which the migration did not change
         self.assertIn("grep -qx ngbots", self.uninstall)
         self.assertIn('userdel --remove "$slug"', self.uninstall)
-        self.assertIn("userdel cybertron", self.uninstall)
+        self.assertIn("userdel spencetron", self.uninstall)
 
     def test_uninstall_also_removes_a_neongrid_that_was_never_migrated(self):
         self.build_legacy(homes=False)
@@ -1269,13 +1269,13 @@ class TestUninstall(LegacyCase):
         self.build_legacy(homes=False)
         self.migrate(expect=1, env_extra={"LEGACY_FAIL_AFTER": "sudoers"})
         self.tool("purge")
-        left = [rel for rel in snapshot(self.root) if "neongrid" in rel.lower() or "cybertron-migration" in rel]
+        left = [rel for rel in snapshot(self.root) if "neongrid" in rel.lower() or "spencetron-migration" in rel]
         self.assertEqual(sorted(left), ["etc/.neongrid-dedicated", "etc/apt/preferences.d/neongrid-xtradeb"])
 
     def test_provision_uninstall_calls_the_purge_before_accounts_are_deleted(self):
         text = self.uninstall
         purge = text.index('python3 "$LEGACY_TOOL" purge')
-        self.assertLess(text.index("systemctl stop cybertron.service"), purge)
+        self.assertLess(text.index("systemctl stop spencetron.service"), purge)
         self.assertLess(purge, text.index('userdel --remove "$slug"'))      # old desktops are stopped first
         self.assertIn('if legacy_traces || [ -d "$LEGACY_STATE_DIR" ]; then', text)
         self.assertIn("|| warn", text[purge:purge + 200])                    # never aborts the uninstall
@@ -1299,13 +1299,13 @@ class TestUninstall(LegacyCase):
         # the tool's side of it
         self.build_legacy(homes=False)
         self.assertEqual(self.tool("uninstall-check")["action"], "uninstall")        # NeonGrid alone: as before
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\n")
-        self.write("/var/lib/cybertron/grid.db", "the other grid\n")
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\n")
+        self.write("/var/lib/spencetron/grid.db", "the other grid\n")
         before = snapshot(self.root)
         refused = self.tool("uninstall-check", expect=4)
-        for needle in ("both a NeonGrid installation (/etc/neongrid/neongrid.env", "/etc/cybertron/cybertron.env",
+        for needle in ("both a NeonGrid installation (/etc/neongrid/neongrid.env", "/etc/spencetron/spencetron.env",
                        "would delete BOTH", "Nothing was changed", "--uninstall-both",
-                       "sudo mv /etc/cybertron /etc/cybertron.aside"):
+                       "sudo mv /etc/spencetron /etc/spencetron.aside"):
             self.assertIn(needle, refused["error"])
         self.assertEqual(refused["commands"], [])
         self.assertEqual(snapshot(self.root), before)
@@ -1315,8 +1315,8 @@ class TestUninstall(LegacyCase):
         self.build_legacy(homes=False)
         self.migrate(expect=1, env_extra={"LEGACY_FAIL_AFTER": "account"})
         os.rename(str(self.path("/etc/neongrid/bots/ada.conf")), str(self.path("/etc/neongrid/ada.conf.tmp")))
-        self.path("/etc/cybertron/bots").mkdir(parents=True)
-        os.rename(str(self.path("/etc/neongrid/ada.conf.tmp")), str(self.path("/etc/cybertron/bots/ada.conf")))
+        self.path("/etc/spencetron/bots").mkdir(parents=True)
+        os.rename(str(self.path("/etc/neongrid/ada.conf.tmp")), str(self.path("/etc/spencetron/bots/ada.conf")))
         self.assertEqual(self.tool("uninstall-check")["action"], "uninstall")
 
 
@@ -1367,12 +1367,12 @@ class TestProvisionGlue(LegacyCase):
         self.assertEqual(proc.stdout, "REACHED-THE-END\n")          # the JSON is not shown to the operator
         self.assertIn("migrate: stopping the NeonGrid services", proc.stderr)
         self.assertIn("migration from NeonGrid is complete", proc.stderr)
-        self.assertTrue(self.path("/etc/cybertron/cybertron.env").is_file())
-        self.assertTrue(self.path("/var/lib/cybertron-migration/complete").is_file())
+        self.assertTrue(self.path("/etc/spencetron/spencetron.env").is_file())
+        self.assertTrue(self.path("/var/lib/spencetron-migration/complete").is_file())
 
     def test_refusal_ends_provisioning_with_a_clear_message(self):
         self.build_legacy(homes=False)
-        self.write("/var/lib/cybertron/grid.db", "another grid\n")
+        self.write("/var/lib/spencetron/grid.db", "another grid\n")
         before = snapshot(self.root)
         proc = self.run_block("legacy_migration check", expect=1)
         self.assertNotIn("REACHED-THE-END", proc.stdout)
@@ -1397,7 +1397,7 @@ class TestProvisionGlue(LegacyCase):
     def test_refusal_after_the_migration_began_does_not_say_nothing_was_changed(self):
         self.build_legacy(homes=False)
         self.run_block("export LEGACY_FAIL_AFTER=account", 'legacy_migration run --src "%s"' % REPO, expect=1)
-        self.write("/var/lib/cybertron/brain/shared/company.md", "# another company\n")
+        self.write("/var/lib/spencetron/brain/shared/company.md", "# another company\n")
         for call in ("legacy_migration check", 'legacy_migration run --src "%s"' % REPO):
             proc = self.run_block(call, expect=1)
             self.assertIn("both exist and differ", proc.stderr)
@@ -1412,8 +1412,8 @@ class TestProvisionGlue(LegacyCase):
     def test_uninstall_guard(self):
         self.build_legacy(homes=False)
         self.assertIn("REACHED-THE-END", self.run_block("uninstall_guard").stdout)          # NeonGrid alone
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\n")
-        self.write("/etc/cybertron/bots/zed.conf", "DISPLAY_NUM=10\n")
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\n")
+        self.write("/etc/spencetron/bots/zed.conf", "DISPLAY_NUM=10\n")
         before = snapshot(self.root)
         proc = self.run_block("uninstall_guard", expect=1)
         self.assertNotIn("REACHED-THE-END", proc.stdout)
@@ -1423,16 +1423,16 @@ class TestProvisionGlue(LegacyCase):
         self.assertEqual(snapshot(self.root), before)
         self.assertIn("REACHED-THE-END", self.run_block("OPT_UNINSTALL_BOTH=1", "uninstall_guard").stdout)
         self.assertEqual(snapshot(self.root), before)
-        # Cybertron alone: python is not even needed
+        # Spencetron alone: python is not even needed
         shutil.rmtree(str(self.root))
         self.root.mkdir()
-        self.write("/etc/cybertron/cybertron.env", "CYBERTRON_PORT=7717\n")
+        self.write("/etc/spencetron/spencetron.env", "SPENCETRON_PORT=7717\n")
         proc = self.run_block("uninstall_guard", python_ok=False)
         self.assertIn("REACHED-THE-END", proc.stdout)
 
     def test_uninstall_lifts_the_user_manager_masks_of_a_neongrid_that_was_never_migrated(self):
         self.build_legacy(homes=False)                         # /etc/neongrid/masked-user-managers: 20010, 20011
-        self.write("/etc/cybertron/masked-user-managers", "20011\n20013\nnot-a-uid\n20014")    # (no final newline)
+        self.write("/etc/spencetron/masked-user-managers", "20011\n20013\nnot-a-uid\n20014")    # (no final newline)
         units = self.path("/etc/systemd/system")
         for uid in ("20010", "20011", "20012", "20013"):
             (units / ("user@%s.service" % uid)).symlink_to("/dev/null")
@@ -1473,19 +1473,19 @@ class TestProvisionGlue(LegacyCase):
         self.assertLess(check, code.index("wsl_conf_set /etc/wsl.conf boot systemd true"))
         self.assertLess(check, code.index("apt_update || die"))
         # migrated once the packages are known to be there, and before the first thing that
-        # creates a Cybertron account, directory or env file
+        # creates a Spencetron account, directory or env file
         self.assertLess(code.index("for required in python3 Xtigervnc"), run)
         self.assertLess(code.index("if [ ! -d /run/systemd/system ]; then"), run)
-        for first_write in ("getent group cybertron >/dev/null || groupadd", 'install -d -m 0755 -o root -g root "$ETC_DIR"',
+        for first_write in ("getent group spencetron >/dev/null || groupadd", 'install -d -m 0755 -o root -g root "$ETC_DIR"',
                             'if [ ! -f "$ENV_FILE" ]; then', "install_chromium_apparmor\n",
-                            'log "installing code to $INSTALL_DIR"', "/etc/sudoers.d/cybertron\n"):
+                            'log "installing code to $INSTALL_DIR"', "/etc/sudoers.d/spencetron\n"):
             self.assertLess(run, code.index(first_write), first_write)
         # desktops come back when the new units, the firewall and the server are in place
         for needed in ('install -m 0644 -o root -g root "$INSTALL_DIR/vm/systemd/$unit"', "systemctl daemon-reload",
-                       "systemctl restart cybertron-firewall.service", "systemctl restart cybertron.service"):
+                       "systemctl restart spencetron-firewall.service", "systemctl restart spencetron.service"):
             self.assertLess(code.index(needed), finish, needed)
         self.assertLess(finish, no_start)
-        self.assertLess(no_start, code.index('echo " CYBERTRON is installed"'))
+        self.assertLess(no_start, code.index('echo " SPENCETRON is installed"'))
         # the tool is part of what gets installed (the uninstaller needs it later)
         self.assertIn('"$INSTALL_DIR/vm/legacy-migrate"', code)
         self.assertIn("-name 'legacy-migrate'", code)
@@ -1497,7 +1497,7 @@ class TestProvisionGlue(LegacyCase):
         self.assertTrue(TOOL.stat().st_mode & 0o100)
         compile(data.decode(), str(TOOL), "exec")
         # the control server reaches root through gridctl only
-        self.assertEqual(re.findall(r"NOPASSWD: (\S+)", self.text), ["/opt/cybertron/vm/gridctl"])
+        self.assertEqual(re.findall(r"NOPASSWD: (\S+)", self.text), ["/opt/spencetron/vm/gridctl"])
         self.assertNotIn("legacy-migrate", GRIDCTL.read_text())
         self.assertIn("vm/legacy-migrate", (REPO / ".gitattributes").read_text())
 
@@ -1506,7 +1506,7 @@ class TestProvisionGlue(LegacyCase):
             text = (REPO / name).read_text()
             self.assertIn("Upgrading from NeonGrid", text, name)
             section = text[text.index("Upgrading from NeonGrid"):]
-            for needle in ("sudo bash vm/provision.sh", "/var/lib/cybertron-migration", "~/.cybertron"):
+            for needle in ("sudo bash vm/provision.sh", "/var/lib/spencetron-migration", "~/.spencetron"):
                 self.assertIn(needle, section, "%s: %s" % (name, needle))
         readme = (REPO / "README.md").read_text()
         section = readme[readme.index("## Upgrading from NeonGrid"):]

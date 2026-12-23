@@ -5,27 +5,27 @@
 set -u
 
 browser=""
-[ -r /etc/cybertron/browser ] && browser="$(head -n 1 /etc/cybertron/browser)"
+[ -r /etc/spencetron/browser ] && browser="$(head -n 1 /etc/spencetron/browser)"
 if [ -z "$browser" ] || [ ! -x "$browser" ]; then
     for candidate in /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
         if [ -x "$candidate" ]; then browser="$candidate"; break; fi
     done
 fi
 if [ -z "$browser" ] || [ ! -x "$browser" ]; then
-    echo "browser.sh: no browser installed (see /etc/cybertron/browser)" >&2
+    echo "browser.sh: no browser installed (see /etc/spencetron/browser)" >&2
     exit 127
 fi
 
 if [ -z "${CDP_PORT:-}" ]; then
     slug="${USER:-$(id -un)}"
     slug="${slug#bot-}"
-    conf="/etc/cybertron/bots/${slug}.conf"
+    conf="/etc/spencetron/bots/${slug}.conf"
     if [ -r "$conf" ]; then
         CDP_PORT="$(sed -n 's/^CDP_PORT=\([0-9][0-9]*\)$/\1/p' "$conf" | head -n 1)"
     fi
 fi
 
-profile="${HOME}/.cybertron/chrome-profile"
+profile="${HOME}/.spencetron/chrome-profile"
 mkdir -p "$profile"
 
 set -- --user-data-dir="$profile" --no-first-run --no-default-browser-check \
@@ -40,19 +40,19 @@ status=$?
 [ "$status" -eq 0 ] && exit 0
 [ $(( $(date +%s) - started )) -gt 20 ] && exit "$status"
 
-# The browser died right away. Cybertron never drops the browser sandbox on its
+# The browser died right away. Spencetron never drops the browser sandbox on its
 # own; the operator can allow it (provision.sh --allow-no-sandbox), exactly as
 # for the browser the bot starts itself.
-if [ -e /etc/cybertron/allow-no-sandbox ]; then
+if [ -e /etc/spencetron/allow-no-sandbox ]; then
     exec "$browser" --no-sandbox "$@"
 fi
 message="The browser did not start (exit ${status}).
 
 If its sandbox cannot start (Ubuntu restricts user namespaces through AppArmor),
-re-run in the VM:   sudo bash /opt/cybertron/vm/provision.sh --skip-packages
+re-run in the VM:   sudo bash /opt/spencetron/vm/provision.sh --skip-packages
 (it installs the AppArmor profile; --allow-no-sandbox is the last resort)."
 echo "browser.sh: $message" >&2
 if [ -n "${DISPLAY:-}" ] && command -v xmessage >/dev/null 2>&1; then
-    xmessage -center -title "CYBERTRON browser" "$message" >/dev/null 2>&1 &
+    xmessage -center -title "SPENCETRON browser" "$message" >/dev/null 2>&1 &
 fi
 exit "$status"

@@ -20,8 +20,8 @@ for sub in ("common", "server"):
     if str(ROOT / sub) not in sys.path:
         sys.path.insert(0, str(ROOT / sub))
 
-from cybertron import attachments as server_rules  # noqa: E402
-from cybertron_common import images as imagelib  # noqa: E402
+from spencetron import attachments as server_rules  # noqa: E402
+from spencetron_common import images as imagelib  # noqa: E402
 
 HARNESS = r"""
 import { pathToFileURL } from 'node:url';
@@ -225,7 +225,7 @@ check('problem_at_limit_ok', a.attachmentProblem({ name: 'max.png', size: 10 * 1
     const init = calls[0].init;
     const headers = new Headers(init.headers);
     check('api_form_body', init.body === form && init.method === 'POST' && res.message.id === 1);
-    check('api_form_headers', headers.get('X-Cybertron') === '1' && !headers.has('Content-Type'), JSON.stringify([...headers]));
+    check('api_form_headers', headers.get('X-Spencetron') === '1' && !headers.has('Content-Type'), JSON.stringify([...headers]));
     await api.post('/api/bots/1/messages', { text: 'plain' });
     const second = calls[1].init;
     check('api_json_unchanged', second.body === '{"text":"plain"}' && new Headers(second.headers).get('Content-Type') === 'application/json');

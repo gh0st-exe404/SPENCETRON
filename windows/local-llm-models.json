@@ -7,7 +7,7 @@
   "desktop_reserve_gb": 1.0,
   "floor": {
     "min_usable_gpu_gb": 7,
-    "message": "Below about 8 GB of dedicated GPU memory a local model is too slow or too unreliable for agent work: Cybertron bots make many tool calls in a row, and small models lose the thread, call tools with broken arguments or stop half way. Use a cloud provider (DeepSeek, Claude, OpenAI) or your company's LLM gateway for real work (Settings > LLM Providers). You can still set a small local model up to try it."
+    "message": "Below about 8 GB of dedicated GPU memory a local model is too slow or too unreliable for agent work: Spencetron bots make many tool calls in a row, and small models lose the thread, call tools with broken arguments or stop half way. Use a cloud provider (DeepSeek, Claude, OpenAI) or your company's LLM gateway for real work (Settings > LLM Providers). You can still set a small local model up to try it."
   },
   "ollama": {
     "winget_id": "Ollama.Ollama",
@@ -177,7 +177,7 @@
           "est_memory_gb": 14.6,
           "tools": true,
           "vision": true,
-          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page, not of experience with Cybertron; the memory figure is a cautious guess."
+          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page, not of experience with Spencetron; the memory figure is a cautious guess."
         },
         {
           "tag": "qwen3:8b",
@@ -267,7 +267,7 @@
           "est_memory_gb": 28.8,
           "tools": true,
           "vision": true,
-          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Cybertron; the memory figure is a cautious guess."
+          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Spencetron; the memory figure is a cautious guess."
         },
         {
           "tag": "gpt-oss:20b",

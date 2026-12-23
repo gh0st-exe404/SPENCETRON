@@ -1,4 +1,4 @@
-"""cybertron/mcp.py without I/O: function names for MCP tools, schema and size caps, the per-bot
+"""spencetron/mcp.py without I/O: function names for MCP tools, schema and size caps, the per-bot
 tool list, result formatting, secret scrubbing."""
 
 from __future__ import annotations
@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from cybertron import mcp
+from spencetron import mcp
 
 
 def tool(name, description="d", schema=None):

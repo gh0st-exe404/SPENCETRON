@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cybertron import llm, portguard
+from spencetron import llm, portguard
 
 HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 # 127.0.0.1:11434 LISTEN uid 1000; 0.0.0.0:22 LISTEN uid 0; 127.0.0.1:11434 ESTABLISHED uid 999
@@ -26,7 +26,7 @@ TCP6 = HEADER + (
 
 
 def fake_pw(uid):
-    names = {0: "root", 999: "cybertron", 1000: "bot-alpha", 1001: "bot-beta", 1002: "bot-imposter"}
+    names = {0: "root", 999: "spencetron", 1000: "bot-alpha", 1001: "bot-beta", 1002: "bot-imposter"}
     if uid not in names:
         raise KeyError(uid)
     return pwd.struct_passwd((names[uid], "x", uid, uid, "", "/", "/bin/sh"))
@@ -47,7 +47,7 @@ class PortGuardTests(unittest.TestCase):
             with open(path, "w") as handle:
                 handle.write(text)
         for target, fake in (("pwd.getpwuid", fake_pw), ("grp.getgrnam", fake_gr)):
-            patcher = mock.patch("cybertron.portguard." + target, side_effect=fake)
+            patcher = mock.patch("spencetron.portguard." + target, side_effect=fake)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -75,11 +75,11 @@ class PortGuardTests(unittest.TestCase):
             handle.write("127.0.1.1 grid-vm grid-vm.lan  # comment\n192.168.5.15 me.internal\n203.0.113.9 far.example\n")
         own = {"192.168.5.15", "fd00::15"}
         with mock.patch.object(portguard, "is_own_address", side_effect=lambda ip: str(ip) in own), \
-                mock.patch.object(portguard.socket, "gethostname", return_value="lima-cybertron"):
+                mock.patch.object(portguard.socket, "gethostname", return_value="lima-spencetron"):
             for url in ("http://0.0.0.0:11434/v1", "http://[::]:11434/v1", "http://localhost.:11434/v1",
                         "http://127.1:11434/v1", "http://2130706433:11434/v1", "http://0x7f.1:11434/v1",
                         "http://[::ffff:127.0.0.1]:11434/v1", "http://192.168.5.15:11434/v1",
-                        "http://[fd00::15]:11434/v1", "http://LIMA-cybertron:11434/v1", "http://grid-vm.lan:11434/v1",
+                        "http://[fd00::15]:11434/v1", "http://LIMA-spencetron:11434/v1", "http://grid-vm.lan:11434/v1",
                         "http://me.internal.:11434/v1"):
                 self.assertEqual(portguard.loopback_port(url, hosts), 11434, url)
             for url in ("http://192.168.5.2:11434/v1", "http://far.example:11434/v1", "http://1.2.3.4:11434/v1",

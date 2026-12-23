@@ -1,0 +1,20 @@
+[Unit]
+Description=Spencetron firewall (nft table inet spencetron) and bot isolation rules
+Documentation=file:///opt/spencetron/README.md
+# nftables.service flushes the whole ruleset when it starts: load ours after
+# it, and again whenever it is restarted or reloaded. (Anything else that
+# flushes the ruleset is caught by spencetron-firewall-check.timer.)
+After=nftables.service network-pre.target
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+Before=spencetron.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/spencetron/vm/gridctl firewall-sync
+ExecReload=/opt/spencetron/vm/gridctl firewall-sync
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

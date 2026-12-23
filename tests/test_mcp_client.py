@@ -1,4 +1,4 @@
-"""The hand-written MCP client (cybertron/mcp.py) against scripts/mock_mcp.py over both
+"""The hand-written MCP client (spencetron/mcp.py) against scripts/mock_mcp.py over both
 transports: Streamable HTTP (plain JSON and SSE replies) and stdio through the botd supervisor."""
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ import aiohttp
 from aiohttp import web
 
 import mock_mcp
-from cybertron import mcp
-from cybertron.botd_client import BotdClient
+from spencetron import mcp
+from spencetron.botd_client import BotdClient
 
 ROOT = Path(__file__).resolve().parents[1]
 MOCK = str(ROOT / "scripts" / "mock_mcp.py")
@@ -71,7 +71,7 @@ class HttpJsonTests(HttpBase):
         init = self.mock.log[0]
         self.assertEqual(init["jsonrpc"], "2.0")
         self.assertEqual(init["params"]["protocolVersion"], "2025-11-25")
-        self.assertEqual(init["params"]["clientInfo"]["name"], "cybertron")
+        self.assertEqual(init["params"]["clientInfo"]["name"], "spencetron")
         self.assertEqual(init["params"]["capabilities"], {})
         self.assertNotIn("id", self.mock.log[1])
 

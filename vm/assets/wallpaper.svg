@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Cybertron bot desktop wallpaper: dark sky, horizon glow, receding grid floor.
+<!-- Spencetron bot desktop wallpaper: dark sky, horizon glow, receding grid floor.
      vm/provision.sh renders it to wallpaper.png (rsvg-convert); XFCE can also use it directly. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1200" viewBox="0 0 1920 1200">
   <defs>
@@ -58,7 +58,7 @@
     <circle r="5" fill="#ff8a00" stroke="none"/>
   </g>
   <text x="960" y="430" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="30"
-        letter-spacing="18" fill="#cfefff" fill-opacity="0.85">CYBERTRON</text>
+        letter-spacing="18" fill="#cfefff" fill-opacity="0.85">SPENCETRON</text>
   <text x="960" y="466" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="13"
         letter-spacing="8" fill="#7896a8">PROGRAM WORKSPACE</text>
 </svg>

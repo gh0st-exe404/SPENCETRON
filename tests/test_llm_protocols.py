@@ -18,11 +18,11 @@ import test_runtime_support as S  # noqa: E402
 from aiohttp import web  # noqa: E402
 
 import mock_llm  # noqa: E402
-from cybertron import llm, llm_anthropic as A  # noqa: E402
-from cybertron.db import Database  # noqa: E402
-from cybertron.llm import LLMClient, LLMError, ProviderConfig  # noqa: E402
-from cybertron import runtime as runtime_module  # noqa: E402
-from cybertron.runtime import Runtime, is_context_overflow  # noqa: E402
+from spencetron import llm, llm_anthropic as A  # noqa: E402
+from spencetron.db import Database  # noqa: E402
+from spencetron.llm import LLMClient, LLMError, ProviderConfig  # noqa: E402
+from spencetron import runtime as runtime_module  # noqa: E402
+from spencetron.runtime import Runtime, is_context_overflow  # noqa: E402
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 TOOLS = [{"type": "function", "function": {
@@ -994,7 +994,7 @@ class OpenAIQuirkStubTests(unittest.IsolatedAsyncioTestCase):
 class MigrationTests(unittest.TestCase):
     def test_existing_providers_become_openai_and_reopening_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "cybertron.db")
+            path = os.path.join(tmp, "spencetron.db")
             old = sqlite3.connect(path)
             old.executescript(
                 "CREATE TABLE providers(id INTEGER PRIMARY KEY, name TEXT, base_url TEXT, api_key TEXT, model TEXT, "
@@ -1086,7 +1086,7 @@ if __name__ == "__main__":
 try:
     import aiohttp
     from aiohttp.test_utils import TestClient, TestServer
-    from cybertron.app import create_app
+    from spencetron.app import create_app
     HAVE_APP = True
 except Exception:                               # pragma: no cover
     HAVE_APP = False
@@ -1112,7 +1112,7 @@ class AnthropicServerTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
 
     async def call(self, method, path, body=None, expect=200):
-        resp = await self.client.request(method, path, headers={"X-Cybertron": "1"},
+        resp = await self.client.request(method, path, headers={"X-Spencetron": "1"},
                                          **({"json": body} if body is not None else {}))
         text = await resp.text()
         self.assertEqual(resp.status, expect, "%s %s -> %s" % (method, path, text[:400]))

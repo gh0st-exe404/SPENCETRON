@@ -21,9 +21,9 @@ from test_foundation_support import H, PASSWORD, TOKEN, Harness  # noqa: E402
 import aiohttp  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from cybertron import auth, botd_client, hostcheck, peercred  # noqa: E402
-from cybertron.botd_client import BotdClient, BotdError, FileStream, make_png  # noqa: E402
-from cybertron.db import Database  # noqa: E402
+from spencetron import auth, botd_client, hostcheck, peercred  # noqa: E402
+from spencetron.botd_client import BotdClient, BotdError, FileStream, make_png  # noqa: E402
+from spencetron.db import Database  # noqa: E402
 
 HAVE_PEERCRED = peercred.supported() and hasattr(socket, "AF_UNIX")
 
@@ -158,7 +158,7 @@ class BotdPeerTests(unittest.IsolatedAsyncioTestCase):
     async def test_own_daemon_is_accepted_and_slug_header_is_sent(self):
         self.assertEqual(await self.botd.health("alpha"),
                          {"ok": True, "slug": "alpha", "display": ":10", "browser": "down"})
-        self.assertEqual(self.a.seen[-1].headers["X-Cybertron-Slug"], "alpha")
+        self.assertEqual(self.a.seen[-1].headers["X-Spencetron-Slug"], "alpha")
         self.assertEqual(self.events, [])
 
     async def test_socket_served_by_another_uid_is_refused_everywhere(self):
@@ -577,7 +577,7 @@ class HostHeaderApiTests(unittest.IsolatedAsyncioTestCase):
             status, text, resp = await self._get(path, f"rebind.attacker.example:{port}")
             self.assertEqual(status, 421, path)
             self.assertNotIn("Set-Cookie", resp.headers)
-            self.assertIn("CYBERTRON_ALLOWED_HOSTS", text)
+            self.assertIn("SPENCETRON_ALLOWED_HOSTS", text)
         # a rebound page is "same-origin" with its own Host: this used to pass the Origin check
         evil = f"rebind.attacker.example:{port}"
         resp = await self.h.client.post("/api/login", json={"password": PASSWORD},
@@ -609,7 +609,7 @@ class HostHeaderApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self._get("/api/auth", "other.example.com"))[0], 421)
 
     async def test_env_var_feeds_the_policy(self):
-        from cybertron.app import create_app
+        from spencetron.app import create_app
         old = os.environ.get(hostcheck.ENV_VAR)
         os.environ[hostcheck.ENV_VAR] = "grid.example.com, .corp.example"
         tmp = tempfile.mkdtemp(prefix="ngh-")
@@ -677,7 +677,7 @@ class SessionKeyTests(unittest.IsolatedAsyncioTestCase):
         out = await self._login()
         self.assertNotIn("session_key", out)
         await self.h.call("GET", "/api/state")
-        self.h.ctx.auth.require_session_key = True          # CYBERTRON_SESSION_KEY=required
+        self.h.ctx.auth.require_session_key = True          # SPENCETRON_SESSION_KEY=required
         await self.h.call("GET", "/api/state", expect=401)  # old cookie-only sessions stop working
         out = await self._login()                           # and every new session is bound
         await self.h.call("GET", "/api/state", expect=401)
@@ -686,17 +686,17 @@ class SessionKeyTests(unittest.IsolatedAsyncioTestCase):
     async def test_required_mode_from_environment(self):
         db = Database(":memory:")
         tmp = tempfile.mkdtemp(prefix="nga-")
-        old = os.environ.get("CYBERTRON_SESSION_KEY")
+        old = os.environ.get("SPENCETRON_SESSION_KEY")
         try:
-            os.environ["CYBERTRON_SESSION_KEY"] = "required"
+            os.environ["SPENCETRON_SESSION_KEY"] = "required"
             self.assertTrue(auth.Auth(db, tmp).require_session_key)
-            os.environ["CYBERTRON_SESSION_KEY"] = ""
+            os.environ["SPENCETRON_SESSION_KEY"] = ""
             self.assertFalse(auth.Auth(db, tmp).require_session_key)
         finally:
             if old is None:
-                os.environ.pop("CYBERTRON_SESSION_KEY", None)
+                os.environ.pop("SPENCETRON_SESSION_KEY", None)
             else:
-                os.environ["CYBERTRON_SESSION_KEY"] = old
+                os.environ["SPENCETRON_SESSION_KEY"] = old
             shutil.rmtree(tmp, ignore_errors=True)
 
     async def test_setup_and_password_change_issue_keys(self):

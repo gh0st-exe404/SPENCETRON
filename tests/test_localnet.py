@@ -1,5 +1,5 @@
 """Local network access (SPEC Deviations "Local network"): the entry rules of the server
-(cybertron_common.localnet) and of gridctl agree, gridctl's bot-localnet command and the
+(spencetron_common.localnet) and of gridctl agree, gridctl's bot-localnet command and the
 bot_lan chain, and the API that stores a program's list."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_foundation_api import ApiCase  # noqa: E402
 from test_vm_gridctl import GridctlCase, bot, load_module  # noqa: E402
 
-from cybertron_common import localnet  # noqa: E402
+from spencetron_common import localnet  # noqa: E402
 
 GOOD = {
     "192.168.1.20": "192.168.1.20",
@@ -72,7 +72,7 @@ class EntryRules(unittest.TestCase):
     def test_messages_say_what_is_wrong(self):
         cases = {"192.168.1.5/24": "192.168.1.0/24", "8.8.8.8": "not a local network address",
                  "127.0.0.1": "loopback", "10.0.0.0/7": "not a local network", "224.0.0.0/4": "too wide",
-                 "192.168.1.1:11434": "local model port", "192.168.1.1:7717": "Cybertron itself",
+                 "192.168.1.1:11434": "local model port", "192.168.1.1:7717": "Spencetron itself",
                  "0.0.0.0": "this machine itself"}
         for raw, words in cases.items():
             with self.assertRaises(localnet.LocalNetError) as caught:
@@ -135,12 +135,12 @@ class BotLocalnetCommand(GridctlCase):
         self.assertEqual(self.run_ctl("bot-localnet", "scout", "x", stdin="")[0], 2)
 
     def test_custom_server_port_is_refused(self):
-        (self.root / "etc/cybertron/cybertron.env").write_text("CYBERTRON_PORT=8123\n")
+        (self.root / "etc/spencetron/spencetron.env").write_text("SPENCETRON_PORT=8123\n")
         self.assertEqual(self.run_ctl("bot-localnet", "scout", stdin="192.168.1.2:8123")[0], 2)
         self.ok("bot-localnet", "scout", stdin="192.168.1.2:7717")
 
     def test_a_bad_entry_in_the_conf_file_allows_nothing_and_keeps_the_bot(self):
-        path = self.root / "etc/cybertron/bots/scout.conf"
+        path = self.root / "etc/spencetron/bots/scout.conf"
         path.write_text(path.read_text() + "LOCALNET=8.8.8.8,0.0.0.0/0,192.168.1.20,junk\n")
         data = self.ok("firewall-sync")
         self.assertEqual(data["bots"], 2)
@@ -167,7 +167,7 @@ class BotLocalnetCommand(GridctlCase):
         # the conf is written before the units start
         commands = data["commands"]
         write = next(i for i, c in enumerate(commands) if c.startswith("write") and c.endswith("quiet.conf (mode 0644)"))
-        self.assertLess(write, commands.index("systemctl start cybertron-desktop@quiet.service"))
+        self.assertLess(write, commands.index("systemctl start spencetron-desktop@quiet.service"))
         self.assertEqual(self.run_ctl("bot-create", "other", "13", "maybe")[0], 2)
         self.assertEqual(self.ok("bot-create", "quiet", "12")["internet"], "off")       # kept on a re-run
         self.assertEqual(self.ok("bot-create", "quiet", "12", "on")["internet"], "on")
@@ -339,8 +339,8 @@ class Migration(unittest.TestCase):
         import sqlite3
         import tempfile
 
-        from cybertron import serialize
-        from cybertron.db import Database
+        from spencetron import serialize
+        from spencetron.db import Database
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "grid.db")
             conn = sqlite3.connect(path)

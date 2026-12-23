@@ -1,9 +1,9 @@
 #!/bin/bash
-# Wrapper for cybertron-botd@<slug>.service: waits for the bot's desktop, joins
+# Wrapper for spencetron-botd@<slug>.service: waits for the bot's desktop, joins
 # its X display and D-Bus session, then execs the tool daemon.
 # DISPLAY_NUM/CDP_PORT/GEOMETRY are already in the environment (EnvironmentFile=
 # in the unit). The bot's resource variables are not: botd reads
-# /etc/cybertron/bots/<slug>.env itself and gives them to shell commands only.
+# /etc/spencetron/bots/<slug>.env itself and gives them to shell commands only.
 set -u
 
 slug="${1:-}"
@@ -14,7 +14,7 @@ case "${DISPLAY_NUM:-}" in
     ""|*[!0-9]*) echo "botd-run: DISPLAY_NUM missing for ${slug}" >&2; exit 78 ;;
 esac
 
-run_dir="/run/cybertron/${slug}"
+run_dir="/run/spencetron/${slug}"
 session_env="${run_dir}/session.env"
 
 # The desktop unit is "started" as soon as its script is exec'd; wait for X and
@@ -54,13 +54,13 @@ export XAUTHORITY="${HOME}/.Xauthority"
 export XDG_CURRENT_DESKTOP=XFCE
 export XDG_SESSION_TYPE=x11
 export NO_AT_BRIDGE=1
-export CYBERTRON_SLUG="$slug"
-export PYTHONPATH=/opt/cybertron/common:/opt/cybertron/server:/opt/cybertron/botd
+export SPENCETRON_SLUG="$slug"
+export PYTHONPATH=/opt/spencetron/common:/opt/spencetron/server:/opt/spencetron/botd
 export PYTHONUNBUFFERED=1
 export PYTHONDONTWRITEBYTECODE=1
 
-mkdir -p "${HOME}/.cybertron/inbox" "${HOME}/.cybertron/chrome-profile"
-touch "${HOME}/.cybertron/terminal.log"
+mkdir -p "${HOME}/.spencetron/inbox" "${HOME}/.spencetron/chrome-profile"
+touch "${HOME}/.spencetron/terminal.log"
 rm -f "${run_dir}/botd.sock"
 cd "$HOME" || exit 78
-exec /usr/bin/python3 -m cybertron_botd --slug "$slug"
+exec /usr/bin/python3 -m spencetron_botd --slug "$slug"

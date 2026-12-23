@@ -3,8 +3,8 @@
 
 // One hint line when the grid machine runs short, worded for where it runs.
 export const PRESSURE_HINTS = {
-  lima: 'Give the grid more: run `cybertron resources` in Terminal on your Mac.',
-  wsl: 'Give the grid more: raise memory= or processors= in %UserProfile%\\.wslconfig on Windows, then run `wsl --shutdown` and start Cybertron again.',
+  lima: 'Give the grid more: run `spencetron resources` in Terminal on your Mac.',
+  wsl: 'Give the grid more: raise memory= or processors= in %UserProfile%\\.wslconfig on Windows, then run `wsl --shutdown` and start Spencetron again.',
   linux: 'Give the grid more memory, processors or disk on the machine it runs on, or run fewer programs at once.',
 };
 

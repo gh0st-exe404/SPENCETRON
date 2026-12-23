@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the CYBERTRON Android APK and copies it to dist\Cybertron-Android-1.0.1.apk.
+    Builds the SPENCETRON Android APK and copies it to dist\Spencetron-Android-1.0.1.apk.
 
 .DESCRIPTION
     Needs JDK 17 and the Android SDK (platforms;android-35, build-tools;35.0.0). Override the
@@ -64,6 +64,6 @@ if (-not (Test-Path $apk)) { throw "APK not found at $apk" }
 
 $dist = Join-Path $repoRoot 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$target = Join-Path $dist 'Cybertron-Android-1.0.2.apk'
+$target = Join-Path $dist 'Spencetron-Android-1.0.2.apk'
 Copy-Item -Path $apk -Destination $target -Force
 Write-Host "APK written to $target ($([math]::Round((Get-Item $target).Length / 1KB, 1)) KB)"

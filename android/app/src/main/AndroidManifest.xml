@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The grid UI is served by the user's own CYBERTRON control server over the local network. -->
+    <!-- The grid UI is served by the user's own SPENCETRON control server over the local network. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only needed to save downloaded files into Downloads/ on Android 8-9 (API 26-28). -->

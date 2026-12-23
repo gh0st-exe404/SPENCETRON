@@ -23,11 +23,11 @@ from test_foundation_support import H, FakeRuntime, Harness  # noqa: E402
 import aiohttp  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from cybertron import brain_import, brain_review  # noqa: E402
-from cybertron.app import create_app  # noqa: E402
-from cybertron.brain import BUDGET_CHARS, MAX_FILE_CHARS, BrainStore, valid_name  # noqa: E402
-from cybertron.db import Database  # noqa: E402
-from cybertron.runtime import Runtime  # noqa: E402
+from spencetron import brain_import, brain_review  # noqa: E402
+from spencetron.app import create_app  # noqa: E402
+from spencetron.brain import BUDGET_CHARS, MAX_FILE_CHARS, BrainStore, valid_name  # noqa: E402
+from spencetron.db import Database  # noqa: E402
+from spencetron.runtime import Runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -321,7 +321,7 @@ class ImportTests(StoreCase):
         return mock.patch.object(self.store, "list", side_effect=listing)
 
     def test_store_create_only_never_replaces(self):
-        from cybertron.brain import BrainExists
+        from spencetron.brain import BrainExists
         self.store.write(self.bot, "Notes.md", "mine", create_only=True)
         with self.assertRaises(BrainExists):
             self.store.write(self.bot, "Notes.md", "other", create_only=True)
@@ -331,7 +331,7 @@ class ImportTests(StoreCase):
         leftovers = [p.name for p in self.store.bot_dir("scout").rglob(".tmp-*")]
         self.assertEqual(leftovers, [])
         # Without hard links the name is claimed exclusively instead.
-        with mock.patch("cybertron.brain.os.link", side_effect=OSError("no links here")):
+        with mock.patch("spencetron.brain.os.link", side_effect=OSError("no links here")):
             self.store.write(self.bot, "Linkless.md", "one", create_only=True)
             with self.assertRaises(BrainExists):
                 self.store.write(self.bot, "Linkless.md", "two", create_only=True)
@@ -563,7 +563,7 @@ class ImportRouteTests(ApiCase):
         data = make_zip([("a.md", "x")])
         zip_type = {"Content-Type": "application/zip"}
         for path in (f"/api/bots/{bot['id']}/brain/import", "/api/brain/shared/import"):
-            await self.post_zip(path, data, headers=zip_type, expect=403)                         # no X-Cybertron
+            await self.post_zip(path, data, headers=zip_type, expect=403)                         # no X-Spencetron
             await self.post_zip(path, data, headers={**H, **zip_type, "Origin": "https://evil.example"}, expect=403)
             resp = await self.h.client.post(path, data=data, headers={**H, **zip_type, "Host": "evil.example"})
             self.assertEqual(resp.status, 421)                                                   # Host allow-list
@@ -798,7 +798,7 @@ class DeleteRaceTests(ApiCase):
         self.assertEqual([(c[1], c[3]) for c in self.submits()], [(again["id"], "system")])
 
     async def test_a_failed_delete_leaves_the_review_owed(self):
-        from cybertron.gridctl import GridctlError
+        from spencetron.gridctl import GridctlError
         bid = await self.pending_busy_bot()
         with self.slow_gridctl(bid, error=GridctlError("desktop will not go")):
             await self.call("DELETE", f"/api/bots/{bid}", expect=502)

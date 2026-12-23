@@ -1,4 +1,4 @@
-"""Static and dry checks for the macOS launcher (mac/cybertron, mac/lima.yaml.in).
+"""Static and dry checks for the macOS launcher (mac/spencetron, mac/lima.yaml.in).
 
 Nothing here starts a VM. The CLI is run against a stub `limactl` with HOME pointed at a
 temporary directory, so argument handling, the guard rails, the generated plists and the
@@ -21,7 +21,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 MAC = REPO / "mac"
-CLI = MAC / "cybertron"
+CLI = MAC / "spencetron"
 YAML = MAC / "lima.yaml.in"
 BASH = shutil.which("bash")
 IS_MAC = sys.platform == "darwin"
@@ -119,10 +119,10 @@ class TestCliFile(unittest.TestCase):
         # the version probe is the only other place a limactl binary is executed
         self.assertIn('limactl_version_of() { "$1" --version', text)
 
-    def test_everything_written_lives_under_cybertron_home(self):
+    def test_everything_written_lives_under_spencetron_home(self):
         text = cli_text()
-        self.assertIn('CT_HOME="${CYBERTRON_HOME:-$DEFAULT_HOME}"', text)
-        self.assertIn('DEFAULT_HOME="$(clean_path "$HOME")/.cybertron"', text)
+        self.assertIn('CT_HOME="${SPENCETRON_HOME:-$DEFAULT_HOME}"', text)
+        self.assertIn('DEFAULT_HOME="$(clean_path "$HOME")/.spencetron"', text)
         # The real app and LaunchAgent locations are used only for the default home.
         block = re.search(r'if \[ "\$CT_HOME" = "\$DEFAULT_HOME" \]; then\n(.*?)\nfi\n', text, flags=re.S).group(1)
         self.assertIn('APP_DIR="$HOME/Applications"', block)
@@ -152,11 +152,11 @@ class TestCliFile(unittest.TestCase):
                      "--no-same-owner", "--exclude .git", "--exclude .venv", "--exclude __pycache__",
                      "--exclude ./docs/screenshots"):
             self.assertIn(flag, body)
-        self.assertIn("/opt/cybertron-src", cli_text())
+        self.assertIn("/opt/spencetron-src", cli_text())
 
     def test_code_copy_leaves_secrets_and_data_behind(self):
         """The .gitignore patterns that hold secrets or data never reach the VM, where bots can
-        read /opt; the copy in the VM is root-only, and provision.sh's copy to /opt/cybertron
+        read /opt; the copy in the VM is root-only, and provision.sh's copy to /opt/spencetron
         drops the same patterns (it serves the Windows and Linux installs as well)."""
         body = function_body(cli_text(), "copy_code")
         patterns = (".env", "'.env.*'", "'*.db'", "'*.db-wal'", "'*.db-shm'", "'*.log'")
@@ -199,7 +199,7 @@ class TestCliFile(unittest.TestCase):
         self.assertNotEqual(yaml_constant("UBUNTU_DIGEST_ARM64"), yaml_constant("UBUNTU_DIGEST_AMD64"))
 
     def test_identifiers(self):
-        self.assertEqual(yaml_constant("ID_PREFIX"), "io.github.mrlazerus.cybertron")
+        self.assertEqual(yaml_constant("ID_PREFIX"), "io.github.mrlazerus.spencetron")
         self.assertEqual(yaml_constant("DEFAULT_PORT"), "7717")
 
     def test_no_local_paths_or_names(self):
@@ -225,7 +225,7 @@ class TestLimaTemplate(unittest.TestCase):
             "networkOpts:\n  hostLoopback: false", "vmType: vz",
         ):
             self.assertIn(needle, self.body)
-        self.assertRegex(self.body, r'user:\n  name: grid\n  comment: "Cybertron"')
+        self.assertRegex(self.body, r'user:\n  name: grid\n  comment: "Spencetron"')
         self.assertNotIn("timezone:", self.body)
 
     def test_minimum_lima_version(self):
@@ -318,7 +318,7 @@ class TestCliDry(unittest.TestCase):
         stub.write_text(STUB_LIMACTL)
         stub.chmod(0o755)
         self.log = Path(self.tmp.name) / "calls.log"
-        self.ct_home = self.home / ".cybertron-test"
+        self.ct_home = self.home / ".spencetron-test"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -327,10 +327,10 @@ class TestCliDry(unittest.TestCase):
         env = {
             "HOME": str(self.home),
             "PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % self.bin,
-            "CYBERTRON_HOME": str(self.ct_home),
+            "SPENCETRON_HOME": str(self.ct_home),
             "STUB_LOG": str(self.log),
-            "CYBERTRON_NO_OPEN": "1",
-            "CYBERTRON_LIMA_FALLBACKS": "",      # never fall back to a real Homebrew Lima
+            "SPENCETRON_NO_OPEN": "1",
+            "SPENCETRON_LIMA_FALLBACKS": "",      # never fall back to a real Homebrew Lima
         }
         env.update(extra)
         return env
@@ -340,9 +340,9 @@ class TestCliDry(unittest.TestCase):
                               text=True, stdin=subprocess.DEVNULL, timeout=60)
 
     def fake_install(self, port=7717):
-        inst = self.ct_home / "lima" / "cybertron"
+        inst = self.ct_home / "lima" / "spencetron"
         inst.mkdir(parents=True)
-        (inst / "lima.yaml").write_text("# Cybertron grid VM (stub)\n")
+        (inst / "lima.yaml").write_text("# Spencetron grid VM (stub)\n")
         (self.ct_home / "config").write_text("PORT=%d\nLIMACTL=%s\nVERSION=0.0.0\nINSTALLED_AT=2026-01-01T00:00:00Z\n"
                                              % (port, self.bin / "limactl"))
 
@@ -394,7 +394,7 @@ class TestCliDry(unittest.TestCase):
         proc = self.run_cli("resources", "--cpus", "2", "--disk", "24", "--yes")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         edits = [c for c in self.calls() if c.startswith("edit")]
-        self.assertEqual(edits, ["edit --tty=false --cpus 2 --disk 24 cybertron"])
+        self.assertEqual(edits, ["edit --tty=false --cpus 2 --disk 24 spencetron"])
         self.assertFalse([c for c in self.calls() if c.startswith(("stop", "start"))])
 
     def test_resize_running_vm_needs_confirmation(self):
@@ -427,36 +427,36 @@ class TestCliDry(unittest.TestCase):
         lint = subprocess.run(["plutil", "-lint", str(plists[0])], capture_output=True, text=True)
         self.assertEqual(lint.returncode, 0, lint.stdout)
         data = plistlib.loads(plists[0].read_bytes())
-        self.assertEqual(data["Label"], "io.github.mrlazerus.cybertron.grid.cybertron-test")
+        self.assertEqual(data["Label"], "io.github.mrlazerus.spencetron.grid.spencetron-test")
         self.assertEqual(data["ProgramArguments"][0], "/bin/bash")
         self.assertEqual(data["ProgramArguments"][2:], ["start", "--no-open", "--quiet"])
         self.assertTrue(data["RunAtLoad"])
         self.assertTrue(data["AbandonProcessGroup"])
         self.assertNotIn("KeepAlive", data)
-        self.assertEqual(data["EnvironmentVariables"], {"CYBERTRON_HOME": str(self.ct_home)})
+        self.assertEqual(data["EnvironmentVariables"], {"SPENCETRON_HOME": str(self.ct_home)})
         self.assertIn("on", self.run_cli("autostart", "status").stdout)
         self.assertEqual(self.run_cli("autostart", "off").returncode, 0)
         self.assertEqual(list((self.ct_home / "LaunchAgents").glob("*.plist")), [])
 
     @unittest.skipUnless(IS_MAC and shutil.which("plutil"), "plutil is macOS only")
     def test_app_bundle(self):
-        bundle = Path(self.tmp.name) / "Cybertron.app"
+        bundle = Path(self.tmp.name) / "Spencetron.app"
         script = 'source "%s"; write_app_files "%s" "1.2.3"' % (CLI, bundle)
         proc = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(), capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         info = bundle / "Contents" / "Info.plist"
         self.assertEqual(subprocess.run(["plutil", "-lint", str(info)], capture_output=True).returncode, 0)
         data = plistlib.loads(info.read_bytes())
-        self.assertEqual(data["CFBundleIdentifier"], "io.github.mrlazerus.cybertron.launcher.cybertron-test")
-        self.assertEqual(data["CFBundleExecutable"], "Cybertron")
-        self.assertEqual(data["CFBundleIconFile"], "cybertron")
+        self.assertEqual(data["CFBundleIdentifier"], "io.github.mrlazerus.spencetron.launcher.spencetron-test")
+        self.assertEqual(data["CFBundleExecutable"], "Spencetron")
+        self.assertEqual(data["CFBundleIconFile"], "spencetron")
         self.assertEqual(data["CFBundleShortVersionString"], "1.2.3")
         self.assertTrue(data["LSUIElement"])
-        main = bundle / "Contents" / "MacOS" / "Cybertron"
+        main = bundle / "Contents" / "MacOS" / "Spencetron"
         self.assertTrue(main.stat().st_mode & stat.S_IXUSR)
         text = main.read_text()
         self.assertIn("start --quiet", text)
-        self.assertIn("CYBERTRON_HOME=%s" % self.ct_home, text)
+        self.assertIn("SPENCETRON_HOME=%s" % self.ct_home, text)
         self.assertEqual(subprocess.run([SYSTEM_BASH, "-n", str(main)]).returncode, 0)
 
     def test_open_prefers_an_app_window(self):
@@ -470,7 +470,7 @@ class TestCliDry(unittest.TestCase):
         fake = Path(self.tmp.name) / "lima.tar.gz"
         fake.write_bytes(b"not lima")
         dest = Path(self.tmp.name) / "dist"
-        proc = self.run_cli("fetch-lima", str(dest), CYBERTRON_LIMA_URL=fake.as_uri())
+        proc = self.run_cli("fetch-lima", str(dest), SPENCETRON_LIMA_URL=fake.as_uri())
         self.assertEqual(proc.returncode, 3, proc.stderr)
         self.assertIn("does not match its pinned checksum", proc.stderr)
         self.assertFalse(dest.exists())
@@ -480,29 +480,29 @@ class TestCliDry(unittest.TestCase):
         foreign = self.home / "Documents"
         foreign.mkdir()
         (foreign / "keep.txt").write_text("x")
-        proc = self.run_cli("uninstall", "--yes", CYBERTRON_HOME=str(foreign))
+        proc = self.run_cli("uninstall", "--yes", SPENCETRON_HOME=str(foreign))
         self.assertEqual(proc.returncode, 1)
         self.assertTrue((foreign / "keep.txt").exists())
-        proc = self.run_cli("uninstall", "--yes", CYBERTRON_HOME=str(self.home))
+        proc = self.run_cli("uninstall", "--yes", SPENCETRON_HOME=str(self.home))
         self.assertEqual(proc.returncode, 1)
 
     def test_uninstall_keep_vm_keeps_only_the_vm(self):
         self.fake_install()
         (self.ct_home / "bin").mkdir()
-        (self.ct_home / "bin" / "cybertron").write_text("#")
+        (self.ct_home / "bin" / "spencetron").write_text("#")
         proc = self.run_cli("uninstall", "--keep-vm", "--yes")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue((self.ct_home / "lima" / "cybertron" / "lima.yaml").exists())
+        self.assertTrue((self.ct_home / "lima" / "spencetron" / "lima.yaml").exists())
         self.assertFalse((self.ct_home / "bin").exists())
         self.assertFalse((self.ct_home / "config").exists())
         self.assertFalse([c for c in self.calls() if c.startswith("delete")])
         proc = self.run_cli("uninstall", "--yes")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("delete --force cybertron", self.calls())
+        self.assertIn("delete --force spencetron", self.calls())
         self.assertFalse(self.ct_home.exists())
 
-    def test_uninstall_deletes_only_a_cybertron_folder(self):
-        """A mistyped CYBERTRON_HOME is refused: a folder with a `config` file or a `bin/`
+    def test_uninstall_deletes_only_a_spencetron_folder(self):
+        """A mistyped SPENCETRON_HOME is refused: a folder with a `config` file or a `bin/`
         is not enough, and neither $HOME (however it is spelled) nor a parent of it is ever
         deleted, even when it carries a marker."""
         ssh = self.home / ".ssh"
@@ -517,27 +517,27 @@ class TestCliDry(unittest.TestCase):
         (self.home / "keep.txt").write_text("x")
         for target in (ssh, local, "%s///" % self.home, "%s/./" % self.home, "%s/x/.." % self.home,
                        self.home, self.home.parent):
-            proc = self.run_cli("uninstall", "--yes", CYBERTRON_HOME=str(target))
+            proc = self.run_cli("uninstall", "--yes", SPENCETRON_HOME=str(target))
             self.assertIn(proc.returncode, (1, 2), "%s: %s" % (target, proc.stdout))
             for path in (ssh / "id_test", local / "share" / "important" / "file", self.home / "keep.txt"):
                 self.assertTrue(path.exists(), "%s deleted %s" % (target, path))
         # a marker does not make $HOME deletable
-        (self.home / ".cybertron-home").write_text("x")
-        self.assertEqual(self.run_cli("uninstall", "--yes", CYBERTRON_HOME="%s//" % self.home).returncode, 1)
+        (self.home / ".spencetron-home").write_text("x")
+        self.assertEqual(self.run_cli("uninstall", "--yes", SPENCETRON_HOME="%s//" % self.home).returncode, 1)
         self.assertTrue((self.home / "keep.txt").exists())
         # the launcher's own folder: by its marker
-        mine = self.home / ".cybertron-other"
+        mine = self.home / ".spencetron-other"
         (mine / "bin").mkdir(parents=True)
-        (mine / ".cybertron-home").write_text("x")
-        self.assertEqual(self.run_cli("uninstall", "--yes", CYBERTRON_HOME=str(mine)).returncode, 0)
+        (mine / ".spencetron-home").write_text("x")
+        self.assertEqual(self.run_cli("uninstall", "--yes", SPENCETRON_HOME=str(mine)).returncode, 0)
         self.assertFalse(mine.exists())
 
     def test_install_refuses_a_foreign_folder(self):
         foreign = self.home / "project"
         (foreign / "bin").mkdir(parents=True)
-        proc = self.run_cli("install", "--no-open", "--yes", CYBERTRON_HOME=str(foreign))
+        proc = self.run_cli("install", "--no-open", "--yes", SPENCETRON_HOME=str(foreign))
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertIn("not a Cybertron folder", proc.stderr)
+        self.assertIn("not a Spencetron folder", proc.stderr)
         self.assertEqual(sorted(p.name for p in foreign.iterdir()), ["bin"])
 
     def test_numbers_too_big_for_bash_are_usage_errors(self):
@@ -562,13 +562,13 @@ class TestCliDry(unittest.TestCase):
         self.assertFalse([c for c in self.calls() if c.startswith("stop")])
         proc = self.run_cli("stop", "--force", STUB_STATE="Broken")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("stop --force cybertron", self.calls())
+        self.assertIn("stop --force spencetron", self.calls())
         # also without the launcher's config (after uninstall --keep-vm, or a half install)
         (self.ct_home / "config").unlink()
         self.log.unlink()
         proc = self.run_cli("stop", "--force", STUB_STATE="Broken", PATH="%s:/usr/bin:/bin" % self.bin)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("stop --force cybertron", self.calls())
+        self.assertIn("stop --force spencetron", self.calls())
         self.assertIn("stop --force", self.run_cli("start", STUB_STATE="Broken").stderr + "stop --force")
         self.assertEqual(self.run_cli("stop", STUB_STATE="Stopped").returncode, 0)
 
@@ -579,7 +579,7 @@ class TestCliDry(unittest.TestCase):
             proc = self.run_cli(*args)
             self.assertEqual(proc.returncode, 6, proc.stderr)
             self.assertIn("did not finish", proc.stderr)
-            self.assertIn("bash mac/cybertron install", proc.stderr)
+            self.assertIn("bash mac/spencetron install", proc.stderr)
         self.assertFalse([c for c in self.calls() if c.startswith("start")])
 
     @unittest.skipUnless(IS_MAC, "install preflight reads macOS tools")
@@ -596,11 +596,11 @@ class TestCliDry(unittest.TestCase):
             sock.close()
         self.assertEqual(proc.returncode, 4, proc.stderr)
         self.assertFalse((self.ct_home / "bin").exists())
-        self.assertNotIn("/bin/cybertron", proc.stderr)
+        self.assertNotIn("/bin/spencetron", proc.stderr)
         self.assertIn("bash ", proc.stderr)
-        self.assertIn("mac/cybertron", proc.stderr)
+        self.assertIn("mac/spencetron", proc.stderr)
         self.assertIn("install --port <N>", proc.stderr)
-        self.assertTrue((self.ct_home / ".cybertron-home").exists())
+        self.assertTrue((self.ct_home / ".spencetron-home").exists())
 
     @unittest.skipUnless(IS_MAC, "install preflight reads macOS tools")
     def test_reinstall_of_a_kept_vm_keeps_its_port(self):
@@ -631,21 +631,21 @@ class TestCliDry(unittest.TestCase):
     def test_install_log_hides_the_setup_token(self):
         """provision.sh prints the setup token in its summary; the log on the Mac never has it."""
         self.ct_home.mkdir(parents=True)
-        script = ('source "%s"; OPT_QUIET=1; guest() { printf "%%s\\n" "[cybertron] done" '
+        script = ('source "%s"; OPT_QUIET=1; guest() { printf "%%s\\n" "[spencetron] done" '
                   '"  Setup token:  Zq3-Ab_9xY12kLmN0pQrStUv" "                (asked once)"; }; provision --skip-packages'
                   % CLI)
         proc = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(), capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         log = (self.ct_home / "logs" / "install.log").read_text()
         self.assertNotIn("Zq3-Ab_9xY12kLmN0pQrStUv", log + proc.stdout + proc.stderr)
-        self.assertIn("Setup token:  (hidden; it is in /etc/cybertron/setup-token inside the VM)", log)
-        self.assertIn("[cybertron] done", log)
+        self.assertIn("Setup token:  (hidden; it is in /etc/spencetron/setup-token inside the VM)", log)
+        self.assertIn("[spencetron] done", log)
         self.assertIn('-e "$TOKEN_MASK" | tee -a "$log"', function_body(cli_text(), "provision"))
 
     def test_vm_logs_follow_with_a_space_in_the_home(self):
-        self.ct_home = self.home / "Cybertron dev"
+        self.ct_home = self.home / "Spencetron dev"
         self.fake_install()
-        inst = self.ct_home / "lima" / "cybertron"
+        inst = self.ct_home / "lima" / "spencetron"
         for name in ("ha.stderr.log", "serial.log", "serialv.log"):
             (inst / name).write_text("x\n")
         (self.ct_home / "logs").mkdir()
@@ -666,10 +666,10 @@ class TestCliDry(unittest.TestCase):
 
     def fake_hostagent(self):
         """A process that looks like Lima's host agent, its pid in the instance's ha.pid."""
-        agent = subprocess.Popen(["limactl hostagent --pidfile ha.pid cybertron", "60"], executable="/bin/sleep")
+        agent = subprocess.Popen(["limactl hostagent --pidfile ha.pid spencetron", "60"], executable="/bin/sleep")
         self.addCleanup(agent.wait)
         self.addCleanup(agent.kill)
-        (self.ct_home / "lima" / "cybertron" / "ha.pid").write_text("%d\n" % agent.pid)
+        (self.ct_home / "lima" / "spencetron" / "ha.pid").write_text("%d\n" % agent.pid)
         return agent
 
     def test_uninstall_keep_vm_without_lima_refuses_while_the_vm_runs(self):
@@ -677,14 +677,14 @@ class TestCliDry(unittest.TestCase):
         (self.ct_home / "config").write_text("PORT=7717\nLIMACTL=%s\nINSTALLED_AT=x\n" % (self.bin / "gone"))
         (self.bin / "limactl").unlink()           # Lima was uninstalled meanwhile
         (self.ct_home / "bin").mkdir()
-        (self.ct_home / "bin" / "cybertron").write_text("#")
+        (self.ct_home / "bin" / "spencetron").write_text("#")
         agent = self.fake_hostagent()
         proc = self.run_cli("uninstall", "--keep-vm", "--yes")
         self.assertEqual(proc.returncode, 3, proc.stderr)
         self.assertIn("still running", proc.stderr)
         self.assertIn("Nothing was removed", proc.stderr)
         self.assertTrue((self.ct_home / "config").exists())
-        self.assertTrue((self.ct_home / "bin" / "cybertron").exists())
+        self.assertTrue((self.ct_home / "bin" / "spencetron").exists())
         # without --keep-vm it is refused as before, also before anything is removed
         proc = self.run_cli("uninstall", "--yes")
         self.assertEqual(proc.returncode, 3, proc.stderr)
@@ -695,17 +695,17 @@ class TestCliDry(unittest.TestCase):
         other = subprocess.Popen(["/bin/sleep", "60"])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
-        (self.ct_home / "lima" / "cybertron" / "ha.pid").write_text("%d\n" % other.pid)
+        (self.ct_home / "lima" / "spencetron" / "ha.pid").write_text("%d\n" % other.pid)
         proc = self.run_cli("uninstall", "--keep-vm", "--yes")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue((self.ct_home / "lima" / "cybertron" / "lima.yaml").exists())
+        self.assertTrue((self.ct_home / "lima" / "spencetron" / "lima.yaml").exists())
         self.assertFalse((self.ct_home / "config").exists())
 
     def test_uninstall_keep_vm_with_lima_stops_a_running_vm(self):
         self.fake_install()
         proc = self.run_cli("uninstall", "--keep-vm", "--yes", STUB_STATE="Running")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("stop cybertron", self.calls())
+        self.assertIn("stop spencetron", self.calls())
 
     def test_open_print_with_the_browsers_own_profile(self):
         (self.home / "Applications" / "Chromium.app").mkdir(parents=True)   # some Chromium browser is there
@@ -723,10 +723,10 @@ class TestCliDry(unittest.TestCase):
             % self.ct_home), proc.stdout)
         # one argument each, also with a space in the path
         script = 'source "%s"; open_command http://127.0.0.1:7727/' % CLI
-        spaced = self.home / "Cybertron dev"
+        spaced = self.home / "Spencetron dev"
         spaced.mkdir()
         (spaced / "config").write_text("BROWSER_PROFILE=own\n")
-        out = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(CYBERTRON_HOME=str(spaced)),
+        out = subprocess.run([SYSTEM_BASH, "-c", script], env=self.env(SPENCETRON_HOME=str(spaced)),
                              capture_output=True, text=True).stdout.splitlines()
         self.assertIn("--user-data-dir=%s/browser-profile" % spaced, out)
         self.assertEqual(self.run_cli("install", "--browser-profile", "mine").returncode, 2)
@@ -758,7 +758,7 @@ class TestCliDry(unittest.TestCase):
         self.assertFalse((self.ct_home / "browser-profile").exists())
 
     def test_relative_home_is_rejected(self):
-        self.assertEqual(self.run_cli("status", CYBERTRON_HOME="relative/dir").returncode, 2)
+        self.assertEqual(self.run_cli("status", SPENCETRON_HOME="relative/dir").returncode, 2)
 
 
 @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed")
@@ -771,7 +771,7 @@ class TestShellcheck(unittest.TestCase):
 
 class TestIcon(unittest.TestCase):
     def test_icns_committed(self):
-        data = (MAC / "cybertron.icns").read_bytes()
+        data = (MAC / "spencetron.icns").read_bytes()
         self.assertEqual(data[:4], b"icns")
         self.assertEqual(int.from_bytes(data[4:8], "big"), len(data))
         self.assertIn(b"ic10", data)       # the 1024 px (512@2x) entry

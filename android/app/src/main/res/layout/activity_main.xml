@@ -6,7 +6,7 @@
     android:layout_height="match_parent"
     tools:ignore="MergeRootFrame">
 
-    <!-- The CYBERTRON web UI served by the user's control server (port 7717). -->
+    <!-- The SPENCETRON web UI served by the user's control server (port 7717). -->
     <WebView
         android:id="@+id/webview"
         android:layout_width="match_parent"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cybertron VM provisioning. Run as root on Ubuntu 24.04 (server or desktop
+# Spencetron VM provisioning. Run as root on Ubuntu 24.04 (server or desktop
 # image, bare VM or WSL2 with systemd; amd64 or arm64):
 #
 #     sudo bash vm/provision.sh [options]
@@ -7,12 +7,12 @@
 # Idempotent and non-interactive: safe to re-run after every update.
 #
 # Upgrading from NeonGrid (the product's old name): run this script from the
-# Cybertron folder on the machine that has NeonGrid installed. It notices the
+# Spencetron folder on the machine that has NeonGrid installed. It notices the
 # old installation and migrates it in place before provisioning (bots, their
 # accounts and homes, browser profiles, database, brain files, settings, sudo
 # and internet switches are kept; see vm/legacy-migrate and the README). It
 # refuses, without touching anything, when the machine has both a NeonGrid and
-# a Cybertron installation with data, when a directory it would have to rename
+# a Spencetron installation with data, when a directory it would have to rename
 # is a mount point, or when it is started from inside a bot's desktop.
 #
 # Options
@@ -20,7 +20,7 @@
 #   --bind ADDR         bind address (kept on re-runs). Default: 127.0.0.1 under
 #                       WSL (Windows reaches it through localhost forwarding),
 #                       0.0.0.0 on any other VM.
-#                       Lima guest (macOS launcher, mac/cybertron): always
+#                       Lima guest (macOS launcher, mac/spencetron): always
 #                       --bind 127.0.0.1; Lima forwards only that port to the
 #                       Mac's 127.0.0.1.
 #   --auth MODE         none (default) | password. none = the UI has no login and
@@ -29,7 +29,7 @@
 #                       admin password + setup token of earlier versions, for
 #                       people who open the UI to a LAN. Kept on re-runs.
 #   --allow-from LIST   comma separated IPs / CIDRs that may reach the UI besides
-#                       this machine itself (CYBERTRON_ALLOW_FROM; enforced by the
+#                       this machine itself (SPENCETRON_ALLOW_FROM; enforced by the
 #                       nft table and by the server). Only matters when the bind
 #                       address is not loopback. Default on the first run: the
 #                       SSH client this is run from (the Windows host installing
@@ -50,22 +50,22 @@
 #   --no-start          install everything but do not (re)start any service
 #   --allow-no-sandbox  let bots run their browser with --no-sandbox when the
 #                       browser sandbox cannot start (creates
-#                       /etc/cybertron/allow-no-sandbox; delete the file to undo)
+#                       /etc/spencetron/allow-no-sandbox; delete the file to undo)
 #   --wsl-keep-windows-drives
 #                       WSL only, NOT recommended: keep Windows interop and the
 #                       Windows drives (/mnt/c). Every bot can then read and
 #                       write your Windows files and run Windows programs as you.
 #                       Without it /etc/wsl.conf gets [interop] enabled=false,
 #                       appendWindowsPath=false and [automount] enabled=false.
-#   --uninstall         remove Cybertron from this machine: all bots (accounts
+#   --uninstall         remove Spencetron from this machine: all bots (accounts
 #                       and homes), the server and its data, units and rules,
 #                       and whatever a NeonGrid installation (the old name)
 #                       left behind, migrated or not.
 #                       apt packages and /etc/wsl.conf are left alone.
 #                       Refuses, without touching anything, when the machine has
-#                       both a NeonGrid and a Cybertron installation with data.
+#                       both a NeonGrid and a Spencetron installation with data.
 #   --uninstall-both    like --uninstall, for exactly that machine: removes the
-#                       NeonGrid AND the Cybertron installation, with every bot
+#                       NeonGrid AND the Spencetron installation, with every bot
 #                       of either. Cannot be undone.
 #   --allow-unsupported continue on something other than Ubuntu 24.04
 #   -h, --help
@@ -86,10 +86,10 @@ export LC_ALL=C
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 022
 
-INSTALL_DIR=/opt/cybertron
-ETC_DIR=/etc/cybertron
-DATA_DIR=/var/lib/cybertron
-ENV_FILE="$ETC_DIR/cybertron.env"
+INSTALL_DIR=/opt/spencetron
+ETC_DIR=/etc/spencetron
+DATA_DIR=/var/lib/spencetron
+ENV_FILE="$ETC_DIR/spencetron.env"
 
 OPT_PORT=""
 OPT_BIND=""
@@ -108,12 +108,12 @@ OPT_ALLOW_FROM=""
 OPT_ALLOW_FROM_SET=0
 OPT_ALLOW_HINT=""
 
-log()  { printf '\033[1;36m[cybertron]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[cybertron] WARNING:\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[1;31m[cybertron] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+log()  { printf '\033[1;36m[spencetron]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[spencetron] WARNING:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[spencetron] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 on_err() {
     local status=$?
-    printf '\033[1;31m[cybertron] ERROR:\033[0m provisioning failed at line %s (exit %s): %s\n' \
+    printf '\033[1;31m[spencetron] ERROR:\033[0m provisioning failed at line %s (exit %s): %s\n' \
         "$1" "$status" "$2" >&2
     exit "$status"
 }
@@ -173,8 +173,8 @@ case "$OPT_BROWSER" in auto|chrome|chromium|none) ;; *) die "--browser must be a
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash $0"
 
 # >>> legacy_migration
-# Cybertron used to be called NeonGrid. vm/legacy-migrate (python3, next to
-# this script) moves an installed NeonGrid to the Cybertron names; this is the
+# Spencetron used to be called NeonGrid. vm/legacy-migrate (python3, next to
+# this script) moves an installed NeonGrid to the Spencetron names; this is the
 # glue. Three calls, all of them no-ops on a machine that never had NeonGrid:
 #   legacy_migration check             before anything is touched
 #   legacy_migration run --src DIR     right before section 2 (old services are
@@ -186,7 +186,7 @@ case "$OPT_BROWSER" in auto|chrome|chromium|none) ;; *) die "--browser must be a
 # --uninstall uses uninstall_guard (two installations with data are not
 # removed without --uninstall-both) and the two user-manager-mask helpers.
 LEGACY_TOOL="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd -P)/legacy-migrate"
-LEGACY_STATE_DIR=/var/lib/cybertron-migration
+LEGACY_STATE_DIR=/var/lib/spencetron-migration
 
 # Is there anything of a NeonGrid installation (or an unfinished migration)?
 # Plain file tests: a fresh machine may not even have python3 yet.
@@ -217,7 +217,7 @@ legacy_migration() {
     legacy_traces || return 0
     command -v python3 >/dev/null 2>&1 \
         || die "a NeonGrid installation was found, but python3 (needed to migrate it) is missing: apt-get install python3, then run this again"
-    [ -f "$LEGACY_TOOL" ] || die "a NeonGrid installation was found, but $LEGACY_TOOL (needed to migrate it) is missing from this copy of Cybertron"
+    [ -f "$LEGACY_TOOL" ] || die "a NeonGrid installation was found, but $LEGACY_TOOL (needed to migrate it) is missing from this copy of Spencetron"
     # progress and errors arrive on stderr; the JSON summary is for tools
     python3 "$LEGACY_TOOL" "$@" >/dev/null || rc=$?
     case "$rc" in
@@ -233,7 +233,7 @@ legacy_migration() {
     esac
 }
 
-# --uninstall removes NeonGrid and Cybertron alike. Two installations that both
+# --uninstall removes NeonGrid and Spencetron alike. Two installations that both
 # hold data are only removed when that was asked for (--uninstall-both): the
 # installer refuses to merge them, so the operator may well be here to get rid
 # of ONE of them. Changes nothing.
@@ -251,12 +251,12 @@ uninstall_guard() {
 }
 
 # The uids whose systemd user manager gridctl masked (one per line), from the
-# Cybertron record and from the one of a NeonGrid that was never migrated.
+# Spencetron record and from the one of a NeonGrid that was never migrated.
 # Read BEFORE anything is removed: the records go with their directories.
 masked_user_manager_uids() {
     local root="" file uid
     if [ "${DRY_RUN:-}" = 1 ]; then root="${LEGACY_ROOT:-}"; fi
-    for file in /etc/cybertron/masked-user-managers /etc/neongrid/masked-user-managers; do
+    for file in /etc/spencetron/masked-user-managers /etc/neongrid/masked-user-managers; do
         [ -r "${root}${file}" ] || continue
         while read -r uid || [ -n "$uid" ]; do
             case "$uid" in ""|*[!0-9]*) continue ;; esac
@@ -281,11 +281,11 @@ unmask_user_managers() {
 # --- uninstall ---------------------------------------------------------------
 do_uninstall() {
     local conf slug unit link masked_uids
-    log "removing Cybertron from this machine"
+    log "removing Spencetron from this machine"
     # (before the purge below removes /etc/neongrid with its record of them)
     masked_uids="$(masked_user_manager_uids)"
-    systemctl disable --now cybertron-firewall-check.timer >/dev/null 2>&1 || true
-    systemctl stop cybertron.service >/dev/null 2>&1 || true
+    systemctl disable --now spencetron-firewall-check.timer >/dev/null 2>&1 || true
+    systemctl stop spencetron.service >/dev/null 2>&1 || true
     # A NeonGrid installation (the old name), migrated or not: its services are
     # stopped and everything under the old names goes as well. Its bot accounts
     # (group ngbots) are removed by the loop below, like everybody else's.
@@ -305,7 +305,7 @@ do_uninstall() {
         done
     fi
     # anything gridctl could not handle (broken conf files, a missing gridctl)
-    for unit in $(systemctl list-units --all --plain --no-legend 'cybertron-desktop@*' 'cybertron-botd@*' 2>/dev/null | awk '{print $1}'); do
+    for unit in $(systemctl list-units --all --plain --no-legend 'spencetron-desktop@*' 'spencetron-botd@*' 2>/dev/null | awk '{print $1}'); do
         systemctl disable --now "$unit" >/dev/null 2>&1 || true
     done
     while IFS=: read -r slug _; do
@@ -314,17 +314,17 @@ do_uninstall() {
         pkill -KILL -U "$slug" >/dev/null 2>&1 || true
         userdel --remove "$slug" >/dev/null 2>&1 || warn "could not remove the account $slug"
     done < /etc/passwd
-    systemctl disable --now cybertron.service cybertron-firewall.service >/dev/null 2>&1 || true
-    for unit in cybertron.service cybertron-firewall.service cybertron-firewall-check.service \
-        cybertron-firewall-check.timer 'cybertron-desktop@.service' 'cybertron-botd@.service'; do
+    systemctl disable --now spencetron.service spencetron-firewall.service >/dev/null 2>&1 || true
+    for unit in spencetron.service spencetron-firewall.service spencetron-firewall-check.service \
+        spencetron-firewall-check.timer 'spencetron-desktop@.service' 'spencetron-botd@.service'; do
         rm -f "/etc/systemd/system/$unit"
     done
-    rm -f /etc/systemd/system/systemd-resolved.service.d/cybertron.conf
+    rm -f /etc/systemd/system/systemd-resolved.service.d/spencetron.conf
     rmdir /etc/systemd/system/systemd-resolved.service.d 2>/dev/null || true
     # shellcheck disable=SC2086  # one uid per word
     unmask_user_managers $masked_uids
     systemctl daemon-reload >/dev/null 2>&1 || true
-    nft delete table inet cybertron >/dev/null 2>&1 || true
+    nft delete table inet spencetron >/dev/null 2>&1 || true
     for link in /run/systemd/resolve/io.systemd.Resolve /run/snapd.socket /run/snapd-snap.socket; do
         if [ -S "$link" ] && command -v setfattr >/dev/null 2>&1; then
             setfattr -x system.posix_acl_access "$link" >/dev/null 2>&1 || true
@@ -334,14 +334,14 @@ try: os.removexattr(sys.argv[1], "system.posix_acl_access")
 except OSError: pass' "$link" >/dev/null 2>&1 || true
         fi
     done
-    if [ -f /etc/apparmor.d/cybertron-chromium ]; then
-        apparmor_parser -R /etc/apparmor.d/cybertron-chromium >/dev/null 2>&1 || true
-        rm -f /etc/apparmor.d/cybertron-chromium
+    if [ -f /etc/apparmor.d/spencetron-chromium ]; then
+        apparmor_parser -R /etc/apparmor.d/spencetron-chromium >/dev/null 2>&1 || true
+        rm -f /etc/apparmor.d/spencetron-chromium
     fi
-    rm -f /etc/sudoers.d/cybertron /etc/sudoers.d/cybertron-bot-* /etc/tmpfiles.d/cybertron.conf \
-        /etc/polkit-1/rules.d/49-cybertron.rules /etc/dbus-1/system.d/cybertron-offline.conf \
-        /etc/ssh/sshd_config.d/50-cybertron.conf \
-        /etc/opt/chrome/policies/managed/cybertron.json /etc/chromium/policies/managed/cybertron.json
+    rm -f /etc/sudoers.d/spencetron /etc/sudoers.d/spencetron-bot-* /etc/tmpfiles.d/spencetron.conf \
+        /etc/polkit-1/rules.d/49-spencetron.rules /etc/dbus-1/system.d/spencetron-offline.conf \
+        /etc/ssh/sshd_config.d/50-spencetron.conf \
+        /etc/opt/chrome/policies/managed/spencetron.json /etc/chromium/policies/managed/spencetron.json
     for link in /etc/cron.deny /etc/at.deny; do
         if [ -f "$link" ]; then
             sed -i -E '/^bot-[a-z][a-z0-9-]{0,23}$/d' "$link"
@@ -351,14 +351,14 @@ except OSError: pass' "$link" >/dev/null 2>&1 || true
     if [ -L /etc/binfmt.d/WSLInterop.conf ] && [ "$(readlink /etc/binfmt.d/WSLInterop.conf)" = /dev/null ]; then
         rm -f /etc/binfmt.d/WSLInterop.conf
     fi
-    rm -rf "$ETC_DIR" "$DATA_DIR" /var/lib/cybertron-tmp /run/cybertron "$INSTALL_DIR"
-    if id -u cybertron >/dev/null 2>&1; then
-        pkill -KILL -U cybertron >/dev/null 2>&1 || true
-        userdel cybertron >/dev/null 2>&1 || warn "could not remove the account cybertron"
+    rm -rf "$ETC_DIR" "$DATA_DIR" /var/lib/spencetron-tmp /run/spencetron "$INSTALL_DIR"
+    if id -u spencetron >/dev/null 2>&1; then
+        pkill -KILL -U spencetron >/dev/null 2>&1 || true
+        userdel spencetron >/dev/null 2>&1 || warn "could not remove the account spencetron"
     fi
-    getent group cybertron >/dev/null && { groupdel cybertron >/dev/null 2>&1 || true; }
+    getent group spencetron >/dev/null && { groupdel spencetron >/dev/null 2>&1 || true; }
     getent group ngbots >/dev/null && { groupdel ngbots >/dev/null 2>&1 || true; }
-    log "Cybertron is removed. Left in place: apt packages (desktop, VNC, browser and its apt source), /etc/wsl.conf."
+    log "Spencetron is removed. Left in place: apt packages (desktop, VNC, browser and its apt source), /etc/wsl.conf."
 }
 if [ "$OPT_UNINSTALL" -eq 1 ]; then
     uninstall_guard
@@ -371,7 +371,7 @@ fi
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 [ -f "$SRC_DIR/vm/gridctl" ] || die "cannot find vm/gridctl next to this script (SRC_DIR=$SRC_DIR)"
 
-# A NeonGrid installation next to a Cybertron one that has data of its own, a
+# A NeonGrid installation next to a Spencetron one that has data of its own, a
 # data directory that cannot simply be renamed (its own volume), a file that
 # exists under both names, a start from inside a bot's desktop: stop here,
 # before anything (even /etc/wsl.conf) is touched.
@@ -386,7 +386,7 @@ if [ "$OS_ID" != "ubuntu" ] || [ "$OS_VERSION" != "24.04" ]; then
     if [ "$OPT_ALLOW_UNSUPPORTED" -eq 1 ]; then
         warn "this is ${OS_ID:-unknown} ${OS_VERSION:-?}, not Ubuntu 24.04; continuing as requested"
     else
-        die "Cybertron targets Ubuntu 24.04 (found ${OS_ID:-unknown} ${OS_VERSION:-?}). Use --allow-unsupported to try anyway."
+        die "Spencetron targets Ubuntu 24.04 (found ${OS_ID:-unknown} ${OS_VERSION:-?}). Use --allow-unsupported to try anyway."
     fi
 fi
 
@@ -484,13 +484,13 @@ if [ "$IS_WSL" -eq 1 ]; then
     fi
 fi
 if [ ! -d /run/systemd/system ]; then
-    printf '\033[1;31m[cybertron] ERROR:\033[0m systemd is not running.\n' >&2
+    printf '\033[1;31m[spencetron] ERROR:\033[0m systemd is not running.\n' >&2
     if [ "$IS_WSL" -eq 1 ]; then
         echo "  systemd is now enabled in /etc/wsl.conf. From Windows run:" >&2
         echo "      wsl --terminate ${WSL_DISTRO_NAME:-Ubuntu-24.04}" >&2
         echo "  then start the distro and run this script again." >&2
     else
-        echo "  Cybertron needs a systemd-booted machine (not a plain container)." >&2
+        echo "  Spencetron needs a systemd-booted machine (not a plain container)." >&2
     fi
     exit 3
 fi
@@ -596,8 +596,8 @@ install_chromium_ppa() {
     # A real .deb build of Chromium (Ubuntu's own "chromium-browser" is a snap
     # shim, which does not work for per-user desktops or on WSL).
     log "installing Chromium. $CHROMIUM_PPA_NOTE"
-    cat > /etc/apt/preferences.d/cybertron-xtradeb <<'PIN'
-Explanation: Cybertron: take only Chromium from ppa:xtradeb/apps.
+    cat > /etc/apt/preferences.d/spencetron-xtradeb <<'PIN'
+Explanation: Spencetron: take only Chromium from ppa:xtradeb/apps.
 Explanation: Priority 1 = never upgrade anything else to a PPA version, but
 Explanation: still allow a PPA-only dependency of chromium to be installed.
 Package: *
@@ -649,7 +649,7 @@ write_browser_policy() {
     local dir
     for dir in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do
         install -d -m 0755 "$dir"
-        cat > "$dir/cybertron.json" <<'JSON'
+        cat > "$dir/spencetron.json" <<'JSON'
 {
   "DefaultBrowserSettingEnabled": false,
   "MetricsReportingEnabled": false,
@@ -659,7 +659,7 @@ write_browser_policy() {
   "CommandLineFlagSecurityWarningsEnabled": false
 }
 JSON
-        chmod 0644 "$dir/cybertron.json"
+        chmod 0644 "$dir/spencetron.json"
     done
 }
 
@@ -719,13 +719,13 @@ python3 -c 'import aiohttp' 2>/dev/null || die "python3-aiohttp is missing (run 
 [ -f /usr/share/novnc/core/rfb.js ] || die "noVNC is missing (/usr/share/novnc/core/rfb.js)"
 
 # ---------------------------------------------------------------------------
-# 1b. an installed NeonGrid becomes Cybertron
+# 1b. an installed NeonGrid becomes Spencetron
 # ---------------------------------------------------------------------------
 # Here and not earlier: the old installation keeps running while apt works, and
 # a machine where the packages cannot be installed is left exactly as it was.
 # From here on the old services are down until this script has finished.
 if legacy_traces; then
-    log "this machine has NeonGrid (the old name of Cybertron) installed: migrating it"
+    log "this machine has NeonGrid (the old name of Spencetron) installed: migrating it"
     legacy_migration run --src "$SRC_DIR"
 fi
 
@@ -734,20 +734,20 @@ fi
 # ---------------------------------------------------------------------------
 log "creating users and directories"
 getent group ngbots >/dev/null || groupadd --system ngbots
-getent group cybertron >/dev/null || groupadd --system cybertron
-if ! id -u cybertron >/dev/null 2>&1; then
-    useradd --system --gid cybertron --home-dir "$DATA_DIR" --no-create-home \
-        --shell /usr/sbin/nologin --comment "Cybertron control server" cybertron
+getent group spencetron >/dev/null || groupadd --system spencetron
+if ! id -u spencetron >/dev/null 2>&1; then
+    useradd --system --gid spencetron --home-dir "$DATA_DIR" --no-create-home \
+        --shell /usr/sbin/nologin --comment "Spencetron control server" spencetron
 fi
 
 install -d -m 0755 -o root -g root "$ETC_DIR" "$ETC_DIR/bots"
-install -d -m 0750 -o cybertron -g cybertron "$DATA_DIR" "$DATA_DIR/brain" "$DATA_DIR/brain/shared" "$DATA_DIR/bots"
+install -d -m 0750 -o spencetron -g spencetron "$DATA_DIR" "$DATA_DIR/brain" "$DATA_DIR/brain/shared" "$DATA_DIR/bots"
 
 # --- who may reach the UI ------------------------------------------------------
-# CYBERTRON_AUTH=none (default): no login. The port is the access control:
+# SPENCETRON_AUTH=none (default): no login. The port is the access control:
 #   WSL       bind 127.0.0.1 (Windows reaches it through localhost forwarding)
-#   other VM  bind 0.0.0.0 + CYBERTRON_ALLOW_FROM, enforced by `gridctl
-#             firewall-sync` (nft table inet cybertron, chain input) and again by
+#   other VM  bind 0.0.0.0 + SPENCETRON_ALLOW_FROM, enforced by `gridctl
+#             firewall-sync` (nft table inet spencetron, chain input) and again by
 #             the server itself.
 # >>> ui_access_env
 GRIDCTL_SRC="$SRC_DIR/vm/gridctl"
@@ -767,7 +767,7 @@ check_allow_from() {
 # own environment they are read from the environment of the parent processes
 # (sudo itself, the login shell: root may read /proc/<pid>/environ).
 ssh_client_ip() {
-    local conn="${SSH_CONNECTION:-${SSH_CLIENT:-}}" pid="$$" hops=0 ip proc="${CYBERTRON_PROC:-/proc}"
+    local conn="${SSH_CONNECTION:-${SSH_CLIENT:-}}" pid="$$" hops=0 ip proc="${SPENCETRON_PROC:-/proc}"
     while [ -z "$conn" ] && [ "$hops" -lt 16 ]; do
         pid="$(awk '/^PPid:/ { print $2 }' "$proc/$pid/status" 2>/dev/null || true)"
         case "$pid" in ""|0|1|*[!0-9]*) break ;; esac
@@ -799,7 +799,7 @@ private_subnets() {
         END { print list }'
 }
 
-# default_allow_from -> what CYBERTRON_ALLOW_FROM gets when nothing was configured.
+# default_allow_from -> what SPENCETRON_ALLOW_FROM gets when nothing was configured.
 default_allow_from() {
     local ip
     if [ -n "${OPT_ALLOW_HINT:-}" ]; then printf '%s' "$OPT_ALLOW_HINT"; return 0; fi
@@ -829,105 +829,105 @@ if [ ! -f "$ENV_FILE" ]; then
     NEW_AUTH="${OPT_AUTH:-none}"
     NEW_BIND="${OPT_BIND:-$DEFAULT_BIND}"
     cat > "$ENV_FILE" <<ENV
-# Cybertron control server settings (read by cybertron.service and gridctl).
-CYBERTRON_BIND=${NEW_BIND}
-CYBERTRON_PORT=${OPT_PORT:-7717}
-CYBERTRON_DATA=${DATA_DIR}
+# Spencetron control server settings (read by spencetron.service and gridctl).
+SPENCETRON_BIND=${NEW_BIND}
+SPENCETRON_PORT=${OPT_PORT:-7717}
+SPENCETRON_DATA=${DATA_DIR}
 # Extra host names the UI may be opened under (comma separated). IP addresses,
 # localhost and this machine's own host name are always accepted.
-#CYBERTRON_ALLOWED_HOSTS=
+#SPENCETRON_ALLOWED_HOSTS=
 # Login. none = no login: the UI opens straight into the grid, and whoever can
-# reach its port has full control of the bots (see CYBERTRON_ALLOW_FROM).
+# reach its port has full control of the bots (see SPENCETRON_ALLOW_FROM).
 # password = admin password, chosen on first use with the setup token; set it
-# with "sudo bash /opt/cybertron/vm/provision.sh --auth password".
-CYBERTRON_AUTH=${NEW_AUTH}
+# with "sudo bash /opt/spencetron/vm/provision.sh --auth password".
+SPENCETRON_AUTH=${NEW_AUTH}
 ENV
 else
-    [ -n "$OPT_BIND" ] && set_env CYBERTRON_BIND "$OPT_BIND"
-    [ -n "$OPT_PORT" ] && set_env CYBERTRON_PORT "$OPT_PORT"
-    grep -q '^CYBERTRON_DATA=' "$ENV_FILE" || set_env CYBERTRON_DATA "$DATA_DIR"
-    grep -q '^CYBERTRON_PORT=' "$ENV_FILE" || set_env CYBERTRON_PORT 7717
-    if ! grep -q 'CYBERTRON_ALLOWED_HOSTS' "$ENV_FILE"; then
+    [ -n "$OPT_BIND" ] && set_env SPENCETRON_BIND "$OPT_BIND"
+    [ -n "$OPT_PORT" ] && set_env SPENCETRON_PORT "$OPT_PORT"
+    grep -q '^SPENCETRON_DATA=' "$ENV_FILE" || set_env SPENCETRON_DATA "$DATA_DIR"
+    grep -q '^SPENCETRON_PORT=' "$ENV_FILE" || set_env SPENCETRON_PORT 7717
+    if ! grep -q 'SPENCETRON_ALLOWED_HOSTS' "$ENV_FILE"; then
         printf '%s\n' \
             '# Extra host names the UI may be opened under (comma separated). IP addresses,' \
             "# localhost and this machine's own host name are always accepted." \
-            '#CYBERTRON_ALLOWED_HOSTS=' >> "$ENV_FILE"
+            '#SPENCETRON_ALLOWED_HOSTS=' >> "$ENV_FILE"
     fi
-    if ! grep -q '^CYBERTRON_AUTH=' "$ENV_FILE"; then
+    if ! grep -q '^SPENCETRON_AUTH=' "$ENV_FILE"; then
         # Upgrade from a version that always had the admin login: it is off by
         # default now (--auth password keeps it).
         printf '%s\n' \
             '# Login. none = no login: whoever can reach the UI port has full control of the' \
-            '# bots (see CYBERTRON_ALLOW_FROM). password = admin password (provision.sh --auth password).' \
-            "CYBERTRON_AUTH=${OPT_AUTH:-none}" >> "$ENV_FILE"
+            '# bots (see SPENCETRON_ALLOW_FROM). password = admin password (provision.sh --auth password).' \
+            "SPENCETRON_AUTH=${OPT_AUTH:-none}" >> "$ENV_FILE"
         if [ "${OPT_AUTH:-none}" = none ]; then
             AUTH_SWITCHED_OFF=1
             # The old default was 0.0.0.0 behind a password. Without one, WSL
             # only listens on loopback.
-            if [ "$IS_WSL" -eq 1 ] && [ -z "$OPT_BIND" ]; then set_env CYBERTRON_BIND 127.0.0.1; fi
+            if [ "$IS_WSL" -eq 1 ] && [ -z "$OPT_BIND" ]; then set_env SPENCETRON_BIND 127.0.0.1; fi
         fi
     elif [ -n "$OPT_AUTH" ]; then
-        set_env CYBERTRON_AUTH "$OPT_AUTH"
+        set_env SPENCETRON_AUTH "$OPT_AUTH"
     fi
-    grep -q '^CYBERTRON_BIND=' "$ENV_FILE" || set_env CYBERTRON_BIND "$DEFAULT_BIND"
+    grep -q '^SPENCETRON_BIND=' "$ENV_FILE" || set_env SPENCETRON_BIND "$DEFAULT_BIND"
 fi
-AUTH_MODE="$(env_get CYBERTRON_AUTH)"
+AUTH_MODE="$(env_get SPENCETRON_AUTH)"
 case "$AUTH_MODE" in
     none|password) ;;
-    *) die "CYBERTRON_AUTH in $ENV_FILE must be none or password (found '$AUTH_MODE')" ;;
+    *) die "SPENCETRON_AUTH in $ENV_FILE must be none or password (found '$AUTH_MODE')" ;;
 esac
-BIND_ADDR="$(env_get CYBERTRON_BIND)"
+BIND_ADDR="$(env_get SPENCETRON_BIND)"
 
 if [ "$AUTH_MODE" = password ]; then
-    if ! grep -q 'CYBERTRON_SESSION_KEY' "$ENV_FILE"; then
+    if ! grep -q 'SPENCETRON_SESSION_KEY' "$ENV_FILE"; then
         # Password mode: sessions are bound to a session key. A commented-out
         # line is an operator's choice and is left alone.
         printf '%s\n' \
             '# Password mode: every session needs its session key in addition to the cookie (see README).' \
-            'CYBERTRON_SESSION_KEY=required' >> "$ENV_FILE"
+            'SPENCETRON_SESSION_KEY=required' >> "$ENV_FILE"
     fi
 else
     # No login, no sessions: the line written by earlier versions means nothing
     # now. It is removed (not just ignored) so the file says what is in force.
     sed -i \
-        -e '/^CYBERTRON_SESSION_KEY=/d' \
+        -e '/^SPENCETRON_SESSION_KEY=/d' \
         -e '/^# Every session needs its session key/d' \
         -e '/^# origin-scoped storage) in addition to the cookie/d' \
         -e '/^# web servers a bot starts on other ports\. Remove only/d' \
-        -e '/^# cannot send the X-Cybertron-Key header\.$/d' \
+        -e '/^# cannot send the X-Spencetron-Key header\.$/d' \
         -e '/^# Password mode: every session needs its session key/d' "$ENV_FILE"
 fi
 
-# CYBERTRON_ALLOW_FROM: --allow-from always wins; an existing line (even an empty
+# SPENCETRON_ALLOW_FROM: --allow-from always wins; an existing line (even an empty
 # one) is never touched otherwise; a default is only computed where it matters
 # (no login, not bound to loopback).
 if [ "$OPT_ALLOW_FROM_SET" -eq 1 ]; then
-    grep -q '^CYBERTRON_ALLOW_FROM=' "$ENV_FILE" || printf '%s\n' \
+    grep -q '^SPENCETRON_ALLOW_FROM=' "$ENV_FILE" || printf '%s\n' \
         '# Addresses (IPs / CIDRs, comma separated) that may reach the UI besides this machine.' >> "$ENV_FILE"
-    set_env CYBERTRON_ALLOW_FROM "$OPT_ALLOW_FROM"
-elif ! grep -q '^CYBERTRON_ALLOW_FROM=' "$ENV_FILE"; then
+    set_env SPENCETRON_ALLOW_FROM "$OPT_ALLOW_FROM"
+elif ! grep -q '^SPENCETRON_ALLOW_FROM=' "$ENV_FILE"; then
     if [ "$AUTH_MODE" = none ] && ! is_loopback_addr "$BIND_ADDR"; then
         ALLOW_DEFAULT="$(check_allow_from "$(default_allow_from)")"
         printf '%s\n' \
             '# Addresses (IPs / CIDRs, comma separated) that may reach the UI besides this machine.' \
             '# There is no login: everything listed here has full control of the bots. Enforced by' \
             '# the firewall (gridctl firewall-sync) and by the server. After editing run:' \
-            '#   sudo /opt/cybertron/vm/gridctl firewall-sync && sudo systemctl restart cybertron' \
-            "CYBERTRON_ALLOW_FROM=${ALLOW_DEFAULT}" >> "$ENV_FILE"
+            '#   sudo /opt/spencetron/vm/gridctl firewall-sync && sudo systemctl restart spencetron' \
+            "SPENCETRON_ALLOW_FROM=${ALLOW_DEFAULT}" >> "$ENV_FILE"
         if [ -z "$ALLOW_DEFAULT" ]; then
             warn "no SSH client and no private subnet found: the UI is reachable from this machine only. Re-run with --allow-from <address of your PC>."
         fi
-    elif ! grep -q 'CYBERTRON_ALLOW_FROM=' "$ENV_FILE"; then
+    elif ! grep -q 'SPENCETRON_ALLOW_FROM=' "$ENV_FILE"; then
         printf '%s\n' \
             '# Addresses (IPs / CIDRs, comma separated) that may reach the UI besides this machine,' \
             '# when the server is not bound to loopback. Not set: no restriction (password mode),' \
             '# or irrelevant (bound to loopback).' \
-            '#CYBERTRON_ALLOW_FROM=' >> "$ENV_FILE"
+            '#SPENCETRON_ALLOW_FROM=' >> "$ENV_FILE"
     fi
 fi
 # <<< ui_access_env
 chown root:root "$ENV_FILE"; chmod 0644 "$ENV_FILE"
-PORT="$(sed -n 's/^CYBERTRON_PORT=\([0-9][0-9]*\)$/\1/p' "$ENV_FILE" | head -n 1)"
+PORT="$(sed -n 's/^SPENCETRON_PORT=\([0-9][0-9]*\)$/\1/p' "$ENV_FILE" | head -n 1)"
 PORT="${PORT:-7717}"
 
 # The setup token only exists where there is a password to set.
@@ -936,7 +936,7 @@ if [ "$AUTH_MODE" = password ]; then
         ( umask 077; head -c 18 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' > "$ETC_DIR/setup-token.new"; echo >> "$ETC_DIR/setup-token.new" )
         mv -f "$ETC_DIR/setup-token.new" "$ETC_DIR/setup-token"
     fi
-    chown root:cybertron "$ETC_DIR/setup-token"; chmod 0640 "$ETC_DIR/setup-token"
+    chown root:spencetron "$ETC_DIR/setup-token"; chmod 0640 "$ETC_DIR/setup-token"
 fi
 
 # Browser choice for botd (single line: absolute path).
@@ -959,7 +959,7 @@ fi
 # Runs on every provisioning (existing installations get it too); nothing to do
 # where AppArmor or the restriction is absent (WSL kernels, containers).
 install_chromium_apparmor() {
-    local elf="" candidate profile=/etc/apparmor.d/cybertron-chromium other
+    local elf="" candidate profile=/etc/apparmor.d/spencetron-chromium other
     [ -d /sys/kernel/security/apparmor ] || return 0
     [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] || return 0
     # the profile must name the real ELF: /usr/bin/chromium is a shell wrapper
@@ -975,33 +975,33 @@ install_chromium_apparmor() {
         return 0
     fi
     # two profiles attached to one binary break its exec: defer to a distro/PPA one
-    other="$(find /etc/apparmor.d -maxdepth 1 -type f ! -name cybertron-chromium \
+    other="$(find /etc/apparmor.d -maxdepth 1 -type f ! -name spencetron-chromium \
         -exec grep -lE "(^|[[:space:]])${elf}[[:space:]]+(flags=[^{]*)?\{" {} + 2>/dev/null | head -n 1 || true)"
     if [ -n "$other" ]; then
         log "AppArmor: $elf is already covered by $other"
         rm -f "$profile"
         return 0
     fi
-    cat > "$profile.cybertron-new" <<PROFILE
-# Cybertron: lets the sandbox of the bots' Chromium create user namespaces
+    cat > "$profile.spencetron-new" <<PROFILE
+# Spencetron: lets the sandbox of the bots' Chromium create user namespaces
 # (kernel.apparmor_restrict_unprivileged_userns=1). Like the stock "chrome"
 # profile this allows everything and only gives the binary a name.
-# Written by /opt/cybertron/vm/provision.sh; local additions: local/cybertron-chromium
+# Written by /opt/spencetron/vm/provision.sh; local additions: local/spencetron-chromium
 
 abi <abi/4.0>,
 include <tunables/global>
 
-profile cybertron-chromium ${elf} flags=(unconfined) {
+profile spencetron-chromium ${elf} flags=(unconfined) {
   userns,
 
   # Site-specific additions and overrides. See local/README for details.
-  include if exists <local/cybertron-chromium>
+  include if exists <local/spencetron-chromium>
 }
 PROFILE
-    mv -f "$profile.cybertron-new" "$profile"
+    mv -f "$profile.spencetron-new" "$profile"
     chmod 0644 "$profile"
     if apparmor_parser -r "$profile" >/dev/null 2>&1; then
-        log "AppArmor: profile cybertron-chromium loaded (browser sandbox for $elf)"
+        log "AppArmor: profile spencetron-chromium loaded (browser sandbox for $elf)"
     else
         warn "AppArmor refused $profile (apparmor_parser -r $profile shows why); the Chromium sandbox may not start"
         rm -f "$profile"
@@ -1023,9 +1023,9 @@ fi
 browser_sandbox_selftest() {
     local browser="$1" dir rc=0
     command -v runuser >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 0
-    dir="$(mktemp -d /tmp/cybertron-sandbox-test.XXXXXX)" || return 0
-    chown cybertron:cybertron "$dir"
-    runuser -u cybertron -- env -i HOME="$dir" PATH=/usr/bin:/bin timeout 60 "$browser" \
+    dir="$(mktemp -d /tmp/spencetron-sandbox-test.XXXXXX)" || return 0
+    chown spencetron:spencetron "$dir"
+    runuser -u spencetron -- env -i HOME="$dir" PATH=/usr/bin:/bin timeout 60 "$browser" \
         --headless --disable-gpu --no-first-run --user-data-dir="$dir/profile" \
         --dump-dom about:blank >/dev/null 2>"$dir/stderr" || rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -1050,7 +1050,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 3. code -> /opt/cybertron
+# 3. code -> /opt/spencetron
 # ---------------------------------------------------------------------------
 if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
     log "installing code to $INSTALL_DIR"
@@ -1101,39 +1101,39 @@ fi
 log "installing sudoers rule, tmpfiles entry and systemd units"
 sudoers_tmp="$(mktemp)"
 cat > "$sudoers_tmp" <<'SUDOERS'
-# Cybertron: the control server may run the root helper, and nothing else.
-Defaults:cybertron !requiretty, !lecture, env_reset
-cybertron ALL=(root) NOPASSWD: /opt/cybertron/vm/gridctl
+# Spencetron: the control server may run the root helper, and nothing else.
+Defaults:spencetron !requiretty, !lecture, env_reset
+spencetron ALL=(root) NOPASSWD: /opt/spencetron/vm/gridctl
 SUDOERS
 visudo -cf "$sudoers_tmp" >/dev/null || { rm -f "$sudoers_tmp"; die "generated sudoers rule failed validation"; }
-install -m 0440 -o root -g root "$sudoers_tmp" /etc/sudoers.d/cybertron
+install -m 0440 -o root -g root "$sudoers_tmp" /etc/sudoers.d/spencetron
 rm -f "$sudoers_tmp"
-visudo -c >/dev/null || { rm -f /etc/sudoers.d/cybertron; die "sudoers validation failed after install; rule removed"; }
+visudo -c >/dev/null || { rm -f /etc/sudoers.d/spencetron; die "sudoers validation failed after install; rule removed"; }
 
-cat > /etc/tmpfiles.d/cybertron.conf <<'TMPFILES'
-# Cybertron runtime directory; per-bot subdirectories are created by
+cat > /etc/tmpfiles.d/spencetron.conf <<'TMPFILES'
+# Spencetron runtime directory; per-bot subdirectories are created by
 # `gridctl session-prep` when a desktop starts.
-d /run/cybertron 0755 root root -
+d /run/spencetron 0755 root root -
 # Private /tmp of every bot (<dir>/<slug>, bind-mounted over /tmp in its
 # units). "D": emptied at boot like /tmp; gridctl recreates the subdirectories.
-D /var/lib/cybertron-tmp 0700 root root -
+D /var/lib/spencetron-tmp 0700 root root -
 TMPFILES
-systemd-tmpfiles --create /etc/tmpfiles.d/cybertron.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/spencetron.conf
 
 # polkit never authorises anything for a bot account. This closes, among
 # others, `loginctl enable-linger` (a user manager that outlives the desktop),
 # reboot/power-off and PackageKit actions. Bots with "allow sudo" use sudo.
 if [ -d /etc/polkit-1/rules.d ]; then
-    cat > /etc/polkit-1/rules.d/49-cybertron.rules <<'POLKIT'
-// Cybertron: bot accounts (group ngbots) get nothing through polkit.
+    cat > /etc/polkit-1/rules.d/49-spencetron.rules <<'POLKIT'
+// Spencetron: bot accounts (group ngbots) get nothing through polkit.
 polkit.addRule(function(action, subject) {
     if (subject.isInGroup("ngbots")) {
         return polkit.Result.NO;
     }
 });
 POLKIT
-    chown root:root /etc/polkit-1/rules.d/49-cybertron.rules
-    chmod 0644 /etc/polkit-1/rules.d/49-cybertron.rules
+    chown root:root /etc/polkit-1/rules.d/49-spencetron.rules
+    chmod 0644 /etc/polkit-1/rules.d/49-spencetron.rules
 fi
 
 # No ssh logins for bot accounts. A bot could put a key into its own
@@ -1141,14 +1141,14 @@ fi
 # outside its units (their cgroup, ProtectProc=, private /tmp). Only when
 # this machine runs an OpenSSH server with a drop-in directory (Lima does).
 if [ -d /etc/ssh/sshd_config.d ]; then
-    cat > /etc/ssh/sshd_config.d/50-cybertron.conf <<'SSHD'
-# Cybertron: bot accounts (group ngbots) never log in over ssh.
+    cat > /etc/ssh/sshd_config.d/50-spencetron.conf <<'SSHD'
+# Spencetron: bot accounts (group ngbots) never log in over ssh.
 DenyGroups ngbots
 SSHD
-    chmod 0644 /etc/ssh/sshd_config.d/50-cybertron.conf
+    chmod 0644 /etc/ssh/sshd_config.d/50-spencetron.conf
     if command -v sshd >/dev/null 2>&1 && ! sshd -t >/dev/null 2>&1; then
-        warn "sshd rejects its configuration with /etc/ssh/sshd_config.d/50-cybertron.conf; removing it"
-        rm -f /etc/ssh/sshd_config.d/50-cybertron.conf
+        warn "sshd rejects its configuration with /etc/ssh/sshd_config.d/50-spencetron.conf; removing it"
+        rm -f /etc/ssh/sshd_config.d/50-spencetron.conf
     elif [ "$OPT_NO_START" -eq 0 ]; then
         systemctl reload ssh.service >/dev/null 2>&1 || systemctl reload sshd.service >/dev/null 2>&1 || true
     fi
@@ -1157,22 +1157,22 @@ fi
 # A restarted systemd-resolved has a fresh API socket: close it again for
 # INTERNET=off bots right away ("+" = as root, "-" = never fail the resolver).
 install -d -m 0755 /etc/systemd/system/systemd-resolved.service.d
-cat > /etc/systemd/system/systemd-resolved.service.d/cybertron.conf <<'DROPIN'
+cat > /etc/systemd/system/systemd-resolved.service.d/spencetron.conf <<'DROPIN'
 [Service]
-ExecStartPost=+-/opt/cybertron/vm/gridctl resolver-sync
+ExecStartPost=+-/opt/spencetron/vm/gridctl resolver-sync
 DROPIN
-chmod 0644 /etc/systemd/system/systemd-resolved.service.d/cybertron.conf
+chmod 0644 /etc/systemd/system/systemd-resolved.service.d/spencetron.conf
 
 # Sandbox settings of a unit apply when it starts: remember whether running
 # desktops would need a restart to get this version's settings.
 BOT_UNITS_CHANGED=0
-for unit in 'cybertron-desktop@.service' 'cybertron-botd@.service'; do
+for unit in 'spencetron-desktop@.service' 'spencetron-botd@.service'; do
     if [ -f "/etc/systemd/system/$unit" ] && ! cmp -s "$INSTALL_DIR/vm/systemd/$unit" "/etc/systemd/system/$unit"; then
         BOT_UNITS_CHANGED=1
     fi
 done
-for unit in cybertron.service cybertron-firewall.service cybertron-firewall-check.service \
-    cybertron-firewall-check.timer 'cybertron-desktop@.service' 'cybertron-botd@.service'; do
+for unit in spencetron.service spencetron-firewall.service spencetron-firewall-check.service \
+    spencetron-firewall-check.timer 'spencetron-desktop@.service' 'spencetron-botd@.service'; do
     install -m 0644 -o root -g root "$INSTALL_DIR/vm/systemd/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
@@ -1183,22 +1183,22 @@ if [ "$IS_WSL" -eq 0 ]; then
 fi
 
 # Host firewall, if the admin enabled one. This only keeps ufw out of the way:
-# who may actually connect is decided by our own nft table (CYBERTRON_ALLOW_FROM).
+# who may actually connect is decided by our own nft table (SPENCETRON_ALLOW_FROM).
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    ufw allow "${PORT}/tcp" comment 'Cybertron UI' >/dev/null 2>&1 || warn "could not open port $PORT in ufw"
+    ufw allow "${PORT}/tcp" comment 'Spencetron UI' >/dev/null 2>&1 || warn "could not open port $PORT in ufw"
 fi
 
-systemctl enable cybertron-firewall.service cybertron.service >/dev/null 2>&1 \
-    || die "could not enable the Cybertron services"
+systemctl enable spencetron-firewall.service spencetron.service >/dev/null 2>&1 \
+    || die "could not enable the Spencetron services"
 
 # Loads the nft table and every other per-bot isolation rule. Desktops only
 # Wants= this unit, so restarting it does not touch running bots; but they fail
 # closed: `gridctl session-prep` refuses to start a desktop without its rules.
-if ! systemctl restart cybertron-firewall.service; then
-    warn "the firewall rules could not be loaded (journalctl -u cybertron-firewall -n 30). Bot desktops will REFUSE TO START until this is fixed, and bots that are running now are not isolated from each other's browser ports."
+if ! systemctl restart spencetron-firewall.service; then
+    warn "the firewall rules could not be loaded (journalctl -u spencetron-firewall -n 30). Bot desktops will REFUSE TO START until this is fixed, and bots that are running now are not isolated from each other's browser ports."
 fi
-systemctl enable --now cybertron-firewall-check.timer >/dev/null 2>&1 \
-    || warn "could not enable cybertron-firewall-check.timer (the firewall watchdog)"
+systemctl enable --now spencetron-firewall-check.timer >/dev/null 2>&1 \
+    || warn "could not enable spencetron-firewall-check.timer (the firewall watchdog)"
 
 WSL_EXPOSURE=""
 if [ "$IS_WSL" -eq 1 ] && [ "$OPT_WSL_KEEP" -eq 0 ]; then
@@ -1217,11 +1217,11 @@ fi
 if [ "$OPT_NO_START" -eq 0 ]; then
     if [ "$OPT_RESTART_BOTS" -eq 0 ]; then
         log "restarting the tool daemons of running bots (desktops and browsers keep running)"
-        systemctl try-restart 'cybertron-botd@*.service' \
-            || warn "not every tool daemon restarted cleanly (systemctl list-units 'cybertron-botd@*')"
+        systemctl try-restart 'spencetron-botd@*.service' \
+            || warn "not every tool daemon restarted cleanly (systemctl list-units 'spencetron-botd@*')"
     fi
     log "starting the control server"
-    systemctl restart cybertron.service || warn "cybertron.service failed to start (journalctl -u cybertron -n 50)"
+    systemctl restart spencetron.service || warn "spencetron.service failed to start (journalctl -u spencetron -n 50)"
     if [ "$OPT_RESTART_BOTS" -eq 1 ]; then
         for conf in "$ETC_DIR"/bots/*.conf; do
             [ -f "$conf" ] || continue
@@ -1234,7 +1234,7 @@ if [ "$OPT_NO_START" -eq 0 ]; then
         for conf in "$ETC_DIR"/bots/*.conf; do
             [ -f "$conf" ] || continue
             slug="$(basename "$conf" .conf)"
-            if systemctl is-active --quiet "cybertron-desktop@${slug}.service"; then running="$running $slug"; fi
+            if systemctl is-active --quiet "spencetron-desktop@${slug}.service"; then running="$running $slug"; fi
         done
         if [ -n "$running" ]; then
             warn "this update changes the sandbox of the bot desktops. Desktops that are running now keep the OLD settings until they are restarted (this closes their browsers):$running. Restart them from the UI, with 'gridctl desktop-restart <slug>', or re-run with --restart-bots."
@@ -1246,7 +1246,7 @@ if [ "$OPT_NO_START" -eq 0 ]; then
     legacy_migration finish
 else
     legacy_migration finish --no-start
-    warn "--no-start: nothing was restarted. Running bots keep the OLD code until 'systemctl try-restart \"cybertron-botd@*\"' (or a desktop restart), the server until 'systemctl restart cybertron'."
+    warn "--no-start: nothing was restarted. Running bots keep the OLD code until 'systemctl try-restart \"spencetron-botd@*\"' (or a desktop restart), the server until 'systemctl restart spencetron'."
 fi
 
 # ---------------------------------------------------------------------------
@@ -1263,7 +1263,7 @@ fi
 
 echo
 echo "=============================================================="
-echo " CYBERTRON is installed"
+echo " SPENCETRON is installed"
 echo "=============================================================="
 ACCESS_JSON="$("$INSTALL_DIR/vm/gridctl" access 2>/dev/null || true)"
 ACCESS_SUMMARY="$(printf '%s' "$ACCESS_JSON" | sed -n 's/.*"summary": *"\([^"]*\)".*/\1/p')"
@@ -1279,12 +1279,12 @@ if ! is_loopback_addr "$BIND_ADDR"; then
     done
 fi
 if [ "$OPT_NO_START" -eq 1 ]; then
-    echo "  Server:       not started (--no-start); systemctl start cybertron"
+    echo "  Server:       not started (--no-start); systemctl start spencetron"
 elif [ -z "$auth_json" ]; then
-    echo "  Server:       NOT RESPONDING yet - check: journalctl -u cybertron -n 50"
+    echo "  Server:       NOT RESPONDING yet - check: journalctl -u spencetron -n 50"
 fi
 if [ "$AUTH_MODE" = none ]; then
-    echo "  Login:        none - the UI opens straight into the grid (CYBERTRON_AUTH=none)"
+    echo "  Login:        none - the UI opens straight into the grid (SPENCETRON_AUTH=none)"
     echo "  UI reachable from: ${ACCESS_SUMMARY:-unknown (run: sudo $INSTALL_DIR/vm/gridctl access)}"
     echo "                Anything that can connect from there has full control of the bots."
     if ! is_loopback_addr "$BIND_ADDR"; then
@@ -1295,7 +1295,7 @@ if [ "$AUTH_MODE" = none ]; then
         echo "                (This update removed the admin login; the old password is no longer asked for.)"
     fi
 else
-    echo "  Login:        admin password (CYBERTRON_AUTH=password)"
+    echo "  Login:        admin password (SPENCETRON_AUTH=password)"
     echo "  UI reachable from: ${ACCESS_SUMMARY:-unknown}"
     if printf '%s' "$auth_json" | grep -q '"setup_required"[[:space:]]*:[[:space:]]*false'; then
         echo "  Admin:        password already set (log in with it)"
@@ -1313,7 +1313,7 @@ if [ -n "$WSL_EXPOSURE" ]; then
     echo "  /etc/wsl.conf now switches this off, which applies when the distribution"
     echo "  restarts. From Windows (PowerShell):"
     echo "      wsl --terminate ${WSL_DISTRO_NAME:-<distro>}      (or: wsl --shutdown)"
-    echo "  then start Cybertron again. Bot desktops refuse to start until then."
+    echo "  then start Spencetron again. Bot desktops refuse to start until then."
 fi
-echo "  Logs:         journalctl -u cybertron -f"
+echo "  Logs:         journalctl -u spencetron -f"
 echo "=============================================================="

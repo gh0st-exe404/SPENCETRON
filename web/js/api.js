@@ -1,6 +1,6 @@
 // Fetch wrapper for the control server API (SPEC §4.3).
 // - JSON in/out, errors surface as ApiError with the server's {"error": "..."} message.
-// - Every mutating request carries X-Cybertron: 1 (CSRF header).
+// - Every mutating request carries X-Spencetron: 1 (CSRF header).
 // - Login mode (SPEC §4.1) comes from GET /api/auth, see fetchAuth():
 //     "none" (the default)  there is no login. No cookie, no session key, no storage use,
 //                           never a redirect to the login page.
@@ -9,7 +9,7 @@
 // - Session key (password mode): the cookie alone is not the session. Browsers send cookies to
 //   every port of the host, so a web server started by a program on another port would receive
 //   it. Login returns a second secret, kept in this origin's storage (scoped to host AND port),
-//   which goes into X-Cybertron-Key on every request. URLs that cannot carry a header (the VNC
+//   which goes into X-Spencetron-Key on every request. URLs that cannot carry a header (the VNC
 //   WebSocket, downloads) get a one-time ticket; images are fetched and shown as blob: URLs.
 
 import { storage } from './dom.js';
@@ -24,8 +24,8 @@ export class ApiError extends Error {
 }
 
 const LOGIN_URL = '/login.html';
-const KEY_STORE = 'cybertron.session-key';
-const KEY_HEADER = 'X-Cybertron-Key';
+const KEY_STORE = 'spencetron.session-key';
+const KEY_HEADER = 'X-Spencetron-Key';
 let memoryKey = null; // fallback when storage is blocked: lasts until the page is left
 let mode = null; // null until fetchAuth() has asked the server: 'none' | 'password'
 
@@ -128,7 +128,7 @@ async function parseBody(res) {
 export async function request(method, path, options = {}) {
   const headers = { Accept: 'application/json' };
   const init = { method, headers, credentials: 'same-origin', cache: 'no-store' };
-  if (method !== 'GET' && method !== 'HEAD') headers['X-Cybertron'] = '1';
+  if (method !== 'GET' && method !== 'HEAD') headers['X-Spencetron'] = '1';
   const sentKey = sessionKey();
   if (sentKey) headers[KEY_HEADER] = sentKey;
   if (options.json !== undefined) {
@@ -226,7 +226,7 @@ export function upload(path, blob, { onProgress, signal, method = 'PUT', content
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, path);
-    xhr.setRequestHeader('X-Cybertron', '1');
+    xhr.setRequestHeader('X-Spencetron', '1');
     const sentKey = sessionKey();
     if (sentKey) xhr.setRequestHeader(KEY_HEADER, sentKey);
     xhr.setRequestHeader('Content-Type', contentType);

@@ -5,17 +5,17 @@ plugins {
 // Release signing. The keystore in ../keystore is a self-signed, project-local key generated for
 // this app (documented in README.md). Override any value with environment variables to sign with
 // your own key.
-def signingStoreFile = System.getenv('CYBERTRON_KEYSTORE') ?: "${rootProject.projectDir}/keystore/cybertron-release.jks"
-def signingStorePassword = System.getenv('CYBERTRON_KEYSTORE_PASSWORD') ?: 'cybertron'
-def signingKeyAlias = System.getenv('CYBERTRON_KEY_ALIAS') ?: 'cybertron'
-def signingKeyPassword = System.getenv('CYBERTRON_KEY_PASSWORD') ?: 'cybertron'
+def signingStoreFile = System.getenv('SPENCETRON_KEYSTORE') ?: "${rootProject.projectDir}/keystore/spencetron-release.jks"
+def signingStorePassword = System.getenv('SPENCETRON_KEYSTORE_PASSWORD') ?: 'spencetron'
+def signingKeyAlias = System.getenv('SPENCETRON_KEY_ALIAS') ?: 'spencetron'
+def signingKeyPassword = System.getenv('SPENCETRON_KEY_PASSWORD') ?: 'spencetron'
 
 android {
-    namespace 'com.cybertron.app'
+    namespace 'com.spencetron.app'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.cybertron.app'
+        applicationId 'com.spencetron.app'
         minSdk 26
         targetSdk 35
         versionCode 3

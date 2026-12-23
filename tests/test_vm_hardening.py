@@ -20,11 +20,11 @@ class UnitTests(unittest.TestCase):
         lines were accepted and ignored. Any change to these two files makes provision.sh tell the
         user to restart every desktop (closing their browsers), for nothing. The local model port
         is guarded by the server (portguard.py) instead."""
-        for name in ("cybertron-botd@.service", "cybertron-desktop@.service"):
+        for name in ("spencetron-botd@.service", "spencetron-desktop@.service"):
             self.assertNotIn("SocketBindDeny", (VM / "systemd" / name).read_text(), name)
 
     def test_server_unit_is_not_restricted(self):
-        text = (VM / "systemd" / "cybertron.service").read_text()
+        text = (VM / "systemd" / "spencetron.service").read_text()
         self.assertNotIn("SocketBindDeny", text)
 
 
@@ -49,7 +49,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_bot_accounts_cannot_log_in_over_ssh(self):
         self.assertIn("DenyGroups ngbots", self.text)
-        self.assertIn("/etc/ssh/sshd_config.d/50-cybertron.conf", self.text)
+        self.assertIn("/etc/ssh/sshd_config.d/50-spencetron.conf", self.text)
         self.assertIn("sshd -t", self.text)
 
 

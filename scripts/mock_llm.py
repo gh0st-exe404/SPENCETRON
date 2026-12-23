@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mock_llm — a scripted fake LLM for CYBERTRON tests: OpenAI-compatible Chat Completions and
+"""mock_llm — a scripted fake LLM for SPENCETRON tests: OpenAI-compatible Chat Completions and
 the Anthropic Messages API, from one server and one script language.
 
     python3 scripts/mock_llm.py [--host 127.0.0.1] [--port 8099] [--api-key KEY]
@@ -559,7 +559,7 @@ async def handle_models(request: web.Request) -> web.Response:
     if denied is not None:
         return denied
     return web.json_response({"object": "list", "data": [
-        {"id": MODEL_ID, "object": "model", "created": 1700000000, "owned_by": "cybertron"}]})
+        {"id": MODEL_ID, "object": "model", "created": 1700000000, "owned_by": "spencetron"}]})
 
 
 def check_auth(request: web.Request) -> web.Response | None:
@@ -940,7 +940,7 @@ async def handle_reset(request: web.Request) -> web.Response:
 
 
 async def handle_root(request: web.Request) -> web.Response:
-    return web.json_response({"service": "cybertron mock_llm", "models": [MODEL_ID]})
+    return web.json_response({"service": "spencetron mock_llm", "models": [MODEL_ID]})
 
 
 def create_app(api_key: str = "", reject_max_tokens: bool = False,

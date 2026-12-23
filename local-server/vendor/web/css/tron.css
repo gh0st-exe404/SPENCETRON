@@ -1,4 +1,4 @@
-/* CYBERTRON — Tron look: tokens, base elements, shared components.
+/* SPENCETRON — Tron look: tokens, base elements, shared components.
    CSS only; the CSP forbids inline styles (style-src 'self'). */
 @property --angle {
   syntax: "<angle>";

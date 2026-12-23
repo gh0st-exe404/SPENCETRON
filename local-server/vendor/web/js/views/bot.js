@@ -79,7 +79,7 @@ export function mountBot(container, botId, tab, ctx) {
     alertEl.title = alerts.join('\n\n');
     alertEl.setAttribute('aria-label', alerts.length ? `Security warning: ${alerts.join(' ')}` : 'No warnings');
     alertEl.querySelector('.head-alert-label').textContent = alerts.length > 1 ? `${alerts.length} warnings` : 'Warning';
-    document.title = `${bot.name} · CYBERTRON`;
+    document.title = `${bot.name} · SPENCETRON`;
     const pending = pendingApprovals(id).length;
     const chatTab = tabLinks.get('chat');
     chatTab.querySelector('.count')?.remove();

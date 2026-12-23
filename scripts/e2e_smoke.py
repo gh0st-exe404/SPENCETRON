@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test for a running CYBERTRON control server.
+"""End-to-end smoke test for a running SPENCETRON control server.
 
     python3 scripts/e2e_smoke.py --base http://host:7717 \
         [--password X [--setup-token TOKEN]] [--llm http://host:8099/v1] [--keep] [--lenient]
@@ -20,9 +20,9 @@ It drives the public HTTP API only (SPEC 4.3 / 4.4):
 
 Every step prints PASS or FAIL; the exit status is 0 only when nothing failed.
 
-``--llm`` is resolved by the *server*, so ``127.0.0.1`` there means the machine CYBERTRON
+``--llm`` is resolved by the *server*, so ``127.0.0.1`` there means the machine SPENCETRON
 runs on. ``--lenient`` downgrades checks on the *content* of tool results (and the desktop
-thumbnail) to warnings, for servers started with CYBERTRON_FAKE=1 whose fake tools do not
+thumbnail) to warnings, for servers started with SPENCETRON_FAKE=1 whose fake tools do not
 really run anything.
 """
 from __future__ import annotations
@@ -37,11 +37,11 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
-CSRF_HEADERS = {"X-Cybertron": "1"}
+CSRF_HEADERS = {"X-Spencetron": "1"}
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8"
-PAGE_MARKER = "CYBERTRON SMOKE PAGE"
-DEFAULT_PAGE = "data:text/html,<title>cybertron-smoke</title><h1>%s</h1>" % PAGE_MARKER.replace(" ", "%20")
+PAGE_MARKER = "SPENCETRON SMOKE PAGE"
+DEFAULT_PAGE = "data:text/html,<title>spencetron-smoke</title><h1>%s</h1>" % PAGE_MARKER.replace(" ", "%20")
 
 
 class Fail(Exception):
@@ -242,8 +242,8 @@ class Smoke:
             if parsed is not None:
                 if isinstance(parsed, dict) and isinstance(parsed.get("session_key"), str):
                     # The session is bound to this key (SPEC 4.1): it goes into every later
-                    # request as X-Cybertron-Key, the way the web UI does it.
-                    self.auth_headers["X-Cybertron-Key"] = parsed["session_key"]
+                    # request as X-Spencetron-Key, the way the web UI does it.
+                    self.auth_headers["X-Spencetron-Key"] = parsed["session_key"]
                 return parsed
             if True:
                 raise Fail("%s %s returned non-JSON: %s"
@@ -256,7 +256,7 @@ class Smoke:
         if not isinstance(auth, dict) or "setup_required" not in auth:
             raise Fail("unexpected /api/auth body: %s" % clip(auth))
         self.auth = auth
-        # Servers from before CYBERTRON_AUTH have no "auth" field: they always had a login.
+        # Servers from before SPENCETRON_AUTH have no "auth" field: they always had a login.
         self.auth_mode = auth.get("auth") if auth.get("auth") in ("none", "password") else "password"
         return "auth=%s setup_required=%s" % (self.auth_mode, str(bool(auth["setup_required"])).lower())
 
@@ -273,12 +273,12 @@ class Smoke:
     async def s_login(self) -> str:
         if self.auth.get("setup_required") and not self.args.setup_token:
             raise Fail("the server still needs first-run setup; pass --setup-token "
-                       "(content of /etc/cybertron/setup-token)")
+                       "(content of /etc/spencetron/setup-token)")
         if not self.args.password:
-            raise Fail("this server has a login (CYBERTRON_AUTH=password); pass --password")
+            raise Fail("this server has a login (SPENCETRON_AUTH=password); pass --password")
         reply = await self.api("POST", "/api/login", {"password": self.args.password, "session_key": True})
         if not reply.get("session_key"):
-            self.auth_headers.pop("X-Cybertron-Key", None)       # an older server: cookie-only session
+            self.auth_headers.pop("X-Spencetron-Key", None)       # an older server: cookie-only session
         auth = await self.api("GET", "/api/auth")
         if not auth.get("authenticated"):
             raise Fail("login returned success but /api/auth says authenticated=false "
@@ -625,10 +625,10 @@ class Smoke:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="End-to-end smoke test against a running CYBERTRON server.")
+        description="End-to-end smoke test against a running SPENCETRON server.")
     parser.add_argument("--base", required=True, help="server URL, e.g. http://192.168.64.5:7717")
     parser.add_argument("--password", default="",
-                        help="admin password; only for servers with CYBERTRON_AUTH=password "
+                        help="admin password; only for servers with SPENCETRON_AUTH=password "
                              "(the default, auth none, has no login)")
     parser.add_argument("--setup-token", default="",
                         help="password mode: run first-run setup with this token if still needed")
@@ -646,7 +646,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--keep", action="store_true",
                         help="leave the smoke bot and provider in place")
     parser.add_argument("--lenient", action="store_true",
-                        help="tool-result content checks only warn (for CYBERTRON_FAKE=1 servers)")
+                        help="tool-result content checks only warn (for SPENCETRON_FAKE=1 servers)")
     args = parser.parse_args(argv)
     if not args.base.startswith(("http://", "https://")):
         parser.error("--base must start with http:// or https://")

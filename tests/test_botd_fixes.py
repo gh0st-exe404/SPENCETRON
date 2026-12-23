@@ -25,17 +25,17 @@ for sub in ("common", "botd"):
 import aiohttp  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from cybertron_botd import browser as browser_mod  # noqa: E402
-from cybertron_botd import config as config_mod  # noqa: E402
-from cybertron_botd import files as files_mod  # noqa: E402
-from cybertron_botd import shell as shell_mod  # noqa: E402
-from cybertron_botd.browser import PortSquatted, listener_uids  # noqa: E402
-from cybertron_botd.config import Config, load_config  # noqa: E402
-from cybertron_botd.result import ToolError  # noqa: E402
-from cybertron_botd.server import serve  # noqa: E402
-from cybertron_botd.shell import ShellManager  # noqa: E402
-from cybertron_botd.tools import ToolRunner  # noqa: E402
-from cybertron_common import paths  # noqa: E402
+from spencetron_botd import browser as browser_mod  # noqa: E402
+from spencetron_botd import config as config_mod  # noqa: E402
+from spencetron_botd import files as files_mod  # noqa: E402
+from spencetron_botd import shell as shell_mod  # noqa: E402
+from spencetron_botd.browser import PortSquatted, listener_uids  # noqa: E402
+from spencetron_botd.config import Config, load_config  # noqa: E402
+from spencetron_botd.result import ToolError  # noqa: E402
+from spencetron_botd.server import serve  # noqa: E402
+from spencetron_botd.shell import ShellManager  # noqa: E402
+from spencetron_botd.tools import ToolRunner  # noqa: E402
+from spencetron_common import paths  # noqa: E402
 
 
 def free_port():
@@ -267,7 +267,7 @@ class SandboxTests(Base):
         port = self.cfg.cdp_port
         # as seen on the VM: Chromium's title is one space-joined string
         joined = (f"/usr/lib/chromium/chromium --enable-x --remote-debugging-port={port} "
-                  f"--user-data-dir=/home/b/.cybertron/chrome-profile --no-sandbox about:blank")
+                  f"--user-data-dir=/home/b/.spencetron/chrome-profile --no-sandbox about:blank")
         samples = {
             "100": joined.encode() + b"\0",
             "101": f"/usr/lib/chromium/chromium\0--type=renderer\0--remote-debugging-port={port}\0--no-sandbox\0".encode(),
@@ -757,8 +757,8 @@ class SecretEnvTests(Base):
 
     def test_load_config_scrubs_inherited_copies(self):
         self.write_env({"NG_SECRET": "s3cr3t", "REMOVED_LATER": "x", "PATH": "/evil"})
-        env = {"NG_SECRET": "stale", "REMOVED_LATER": "x", "CYBERTRON_BOT_ENV_FILE": str(self.cfg.env_file),
-               "CYBERTRON_BOT_HOME": str(self.home)}
+        env = {"NG_SECRET": "stale", "REMOVED_LATER": "x", "SPENCETRON_BOT_ENV_FILE": str(self.cfg.env_file),
+               "SPENCETRON_BOT_HOME": str(self.home)}
         with mock.patch.dict(os.environ, env):
             path_before = os.environ["PATH"]
             cfg = load_config("testbot")

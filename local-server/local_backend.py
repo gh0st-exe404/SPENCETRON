@@ -1,4 +1,4 @@
-"""Windows-native tool backend for CYBERTRON "local mode" (no WSL, no VM).
+"""Windows-native tool backend for SPENCETRON "local mode" (no WSL, no VM).
 
 The upstream server normally talks to a per-bot Linux tool daemon (``botd``) over a unix
 socket and to a root helper (``gridctl``) that creates Linux users and XFCE/VNC desktops. In
@@ -33,9 +33,9 @@ import time
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from cybertron_common import images as imagelib
+from spencetron_common import images as imagelib
 
-from cybertron.botd_client import BotdError, FileStream, tool_error
+from spencetron.botd_client import BotdError, FileStream, tool_error
 
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -126,8 +126,8 @@ class LocalBackend:
 
     def _ensure_home(self, slug: str) -> Path:
         home = self.home(slug)
-        (home / ".cybertron" / "inbox").mkdir(parents=True, exist_ok=True)
-        (home / ".cybertron" / "jobs").mkdir(parents=True, exist_ok=True)
+        (home / ".spencetron" / "inbox").mkdir(parents=True, exist_ok=True)
+        (home / ".spencetron" / "jobs").mkdir(parents=True, exist_ok=True)
         return home
 
     def _cwd_of(self, slug: str) -> Path:
@@ -186,11 +186,11 @@ class LocalBackend:
 
     def _load_env(self, slug: str) -> dict[str, str]:
         env = os.environ.copy()
-        env["CYBERTRON_HOME"] = str(self.home(slug))
-        env["CYBERTRON_BOT_HOME"] = str(self.home(slug))
+        env["SPENCETRON_HOME"] = str(self.home(slug))
+        env["SPENCETRON_BOT_HOME"] = str(self.home(slug))
         env["PYTHONIOENCODING"] = "utf-8"
         env["NO_COLOR"] = "1"
-        env_file = self.home(slug) / ".cybertron" / "env"
+        env_file = self.home(slug) / ".spencetron" / "env"
         try:
             for line in env_file.read_text(encoding="utf-8").splitlines():
                 if line and _ENV_LINE_RE.match(line):
@@ -201,7 +201,7 @@ class LocalBackend:
         return env
 
     def _terminal_log(self, slug: str, text: str) -> None:
-        path = self._ensure_home(slug) / ".cybertron" / "terminal.log"
+        path = self._ensure_home(slug) / ".spencetron" / "terminal.log"
         try:
             if path.exists() and path.stat().st_size > TERMINAL_LOG_ROTATE:
                 rotated = path.with_name("terminal.log.1")
@@ -498,7 +498,7 @@ class LocalBackend:
     def _shell_background(self, slug: str, command: str) -> dict:
         home = self._ensure_home(slug)
         job_id = "j" + secrets.token_hex(4)
-        out_path = home / ".cybertron" / "jobs" / f"{job_id}.log"
+        out_path = home / ".spencetron" / "jobs" / f"{job_id}.log"
         script = _PS_PREAMBLE + "\n" + command
         try:
             out_fh = open(out_path, "wb")
@@ -658,7 +658,7 @@ class LocalBackend:
         return {"ok": True, "path": str(target), "size": len(body)}
 
     def _inbox(self, slug: str) -> Path:
-        inbox = self._ensure_home(slug) / ".cybertron" / "inbox"
+        inbox = self._ensure_home(slug) / ".spencetron" / "inbox"
         inbox.mkdir(parents=True, exist_ok=True)
         return inbox
 

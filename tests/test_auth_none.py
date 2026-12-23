@@ -1,9 +1,9 @@
-"""CYBERTRON_AUTH=none, the default: there is no login (SPEC 4.1).
+"""SPENCETRON_AUTH=none, the default: there is no login (SPEC 4.1).
 
 What must work with no cookie, no key and nothing typed, and what must still be refused because
 it is now the only thing between a web page in the admin's browser and the grid: the Host
 allow-list, the Origin check (every /api request, the SSE stream, the VNC WebSocket) and the
-X-Cybertron header on every mutating request. Also the network rule that replaces the password
+X-Spencetron header on every mutating request. Also the network rule that replaces the password
 inside the server (access.py), and that the password login is still there as an opt-in.
 """
 
@@ -22,8 +22,8 @@ from aiohttp.test_utils import make_mocked_request
 
 from test_foundation_support import H, PASSWORD, TOKEN, Harness
 
-from cybertron import access, auth  # noqa: E402
-from cybertron.app import create_app  # noqa: E402
+from spencetron import access, auth  # noqa: E402
+from spencetron.app import create_app  # noqa: E402
 
 
 class NoLoginCase(unittest.IsolatedAsyncioTestCase):
@@ -173,7 +173,7 @@ class BrowserSideProtectionTests(NoLoginCase):
 
     async def test_origin_and_host_parsing_has_no_side_doors(self):
         ours, port = self.origin, self.c.port
-        csrf = "X-Cybertron: 1"
+        csrf = "X-Spencetron: 1"
         refused = {
             "two Origin headers, ours first": self.raw_post("/api/kill", csrf, f"Origin: {ours}", "Origin: http://evil.example"),
             "two Origin headers, ours last": self.raw_post("/api/kill", csrf, "Origin: http://evil.example", f"Origin: {ours}"),
@@ -182,8 +182,8 @@ class BrowserSideProtectionTests(NoLoginCase):
             "our address as a prefix": self.raw_post("/api/kill", csrf, f"Origin: {ours}.evil.example"),
             "Origin without scheme": self.raw_post("/api/kill", csrf, f"Origin: {self.c.host}:{port}"),
             "browser says same-site": self.raw_post("/api/kill", csrf, f"Origin: {ours}", "Sec-Fetch-Site: same-site"),
-            "CSRF header with another value": self.raw_post("/api/kill", "X-Cybertron: true"),
-            "CSRF header twice": self.raw_post("/api/kill", "X-Cybertron: 0", "X-Cybertron: 1"),
+            "CSRF header with another value": self.raw_post("/api/kill", "X-Spencetron: true"),
+            "CSRF header twice": self.raw_post("/api/kill", "X-Spencetron: 0", "X-Spencetron: 1"),
             # the path the middleware sees is the path the router sees
             "encoded path, no CSRF header": self.raw_post("/%61pi/kill"),
             "doubled slash, no CSRF header": self.raw_post("/api//kill"),
@@ -209,10 +209,10 @@ class BrowserSideProtectionTests(NoLoginCase):
         self.assertEqual((await self.h.call("GET", "/api/state"))["kill"], True)
 
     async def test_no_cors_headers_and_no_preflight(self):
-        """A foreign page can only add X-Cybertron after a successful CORS preflight. There is none."""
+        """A foreign page can only add X-Spencetron after a successful CORS preflight. There is none."""
         resp = await self.c.request("OPTIONS", "/api/kill", headers={
             "Origin": "https://evil.example", "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "x-cybertron"})
+            "Access-Control-Request-Headers": "x-spencetron"})
         await resp.read()
         self.assertGreaterEqual(resp.status, 400)
         for r in (resp, await self.c.get("/api/state"), await self.c.get("/api/state", headers={"Origin": self.origin})):
@@ -225,7 +225,7 @@ class BrowserSideProtectionTests(NoLoginCase):
         """GET is the one method a foreign page can send without Origin (an <img>, a link) to a
         plain-http address, where browsers send no Sec-Fetch-Site either. So every route that
         changes state must be POST/PUT/DELETE, and those all need the CSRF header."""
-        from cybertron import auth as auth_mod
+        from spencetron import auth as auth_mod
         handlers_by_method: dict = {}
         for route in self.h.app.router.routes():
             info = route.resource.get_info() if route.resource is not None else {}
@@ -247,7 +247,7 @@ class BrowserSideProtectionTests(NoLoginCase):
                                    ("POST", f"/api/bots/{bot['id']}/messages", {"text": "hi"}),
                                    ("POST", "/api/ticket", {"path": "/api/state"}),
                                    ("POST", "/api/logout", {}), ("POST", "/api/password", {})):
-            for headers in ({}, {"X-Cybertron": "0"}, {"Origin": self.origin}):
+            for headers in ({}, {"X-Spencetron": "0"}, {"Origin": self.origin}):
                 self.assertEqual(await self.status(method, path, json=body, headers=headers), 403, (method, path))
         # a form post (no custom header possible without CORS preflight) from the right origin: still no
         resp = await self.c.post("/api/kill", data={"on": "true"}, headers={"Origin": self.origin})
@@ -449,7 +449,7 @@ class AccessPolicyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await middleware(request_from("127.0.0.1"), handler)).status, 200)
         resp = await middleware(request_from("192.168.64.2"), handler)
         self.assertEqual(resp.status, 403)
-        self.assertIn("CYBERTRON_ALLOW_FROM", resp.text)
+        self.assertIn("SPENCETRON_ALLOW_FROM", resp.text)
         self.assertEqual(reached, ["192.168.64.1", "127.0.0.1"])
 
     async def test_policy_is_wired_into_the_app_and_reported(self):
@@ -479,7 +479,7 @@ class AccessPolicyTests(unittest.IsolatedAsyncioTestCase):
                 policy = app["ctx"].access
                 self.assertEqual((policy.mode, policy.bind, policy.allow_from), ("none", "0.0.0.0", ["192.168.7.7"]))
                 app["ctx"].db.close()
-                # the address actually listened on (python -m cybertron --bind) wins over the env
+                # the address actually listened on (python -m spencetron --bind) wins over the env
                 app = create_app(data_dir=os.path.join(tmp, "d2"), web_dir=tmp, novnc_dir=tmp, fake=True,
                                  runtime_factory=lambda ctx: None, bind="127.0.0.1")
                 self.assertTrue(app["ctx"].access.loopback_only)
@@ -493,12 +493,12 @@ if __name__ == "__main__":
 
 
 class ListenAddressTests(unittest.TestCase):
-    """`python3 -m cybertron` on 127.0.0.1 also holds [::1]: otherwise any local user (a bot) could
+    """`python3 -m spencetron` on 127.0.0.1 also holds [::1]: otherwise any local user (a bot) could
     listen there and BE http://localhost:<port> for a browser that tries IPv6 first."""
 
     def setUp(self):
         import socket
-        from cybertron import __main__ as entry
+        from spencetron import __main__ as entry
         self.socket, self.entry = socket, entry
         try:
             probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
@@ -520,7 +520,7 @@ class ListenAddressTests(unittest.TestCase):
         self.addCleanup(squatter.close)
         squatter.bind(("::1", self.port))
         squatter.listen(1)
-        with self.assertLogs("cybertron", level="ERROR") as logs:
+        with self.assertLogs("spencetron", level="ERROR") as logs:
             self.assertEqual(self.entry.listen_hosts("127.0.0.1", self.port), ["127.0.0.1"])
         self.assertIn("[::1]:%d" % self.port, logs.output[0])
         self.assertIn("http://127.0.0.1:%d/" % self.port, logs.output[0])

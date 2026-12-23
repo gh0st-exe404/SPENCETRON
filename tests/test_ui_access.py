@@ -1,5 +1,5 @@
 """The network restriction that replaces the admin login (SPEC 4.1): gridctl's nft rules for the
-UI port, what provision.sh writes to cybertron.env, and the Windows / dev scripts and docs that go
+UI port, what provision.sh writes to spencetron.env, and the Windows / dev scripts and docs that go
 with it. Runs on macOS/Linux without root (gridctl in DRY_RUN mode, provision.sh by excerpt).
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ class UiPolicyTests(unittest.TestCase):
         cls.m = load_module()
 
     def policy(self, **env):
-        return self.m.ui_policy({"CYBERTRON_" + k.upper(): v for k, v in env.items()}, 7717)
+        return self.m.ui_policy({"SPENCETRON_" + k.upper(): v for k, v in env.items()}, 7717)
 
     def test_no_login_on_a_network_address_is_restricted(self):
         ui = self.policy(bind="0.0.0.0")
@@ -53,7 +53,7 @@ class UiPolicyTests(unittest.TestCase):
             ui = self.policy(bind=bind, allow_from="10.0.0.0/8")
             self.assertTrue(ui["loopback_only"], bind)
             self.assertFalse(ui["restricted"], bind)
-        # no CYBERTRON_BIND at all: the server's own default is loopback
+        # no SPENCETRON_BIND at all: the server's own default is loopback
         self.assertFalse(self.m.ui_policy({}, 7717)["restricted"])
         # anything that is not clearly loopback is treated as a network address
         for bind in ("0.0.0.0", "::", "192.168.1.5", "garbage", "127.0.0.1.evil"):
@@ -79,7 +79,7 @@ class UiPolicyTests(unittest.TestCase):
     def test_tag_follows_port_and_list(self):
         a = self.policy(bind="0.0.0.0", allow_from="10.0.0.1")
         b = self.policy(bind="0.0.0.0", allow_from="10.0.0.2")
-        c = self.m.ui_policy({"CYBERTRON_BIND": "0.0.0.0", "CYBERTRON_ALLOW_FROM": "10.0.0.1"}, 7718)
+        c = self.m.ui_policy({"SPENCETRON_BIND": "0.0.0.0", "SPENCETRON_ALLOW_FROM": "10.0.0.1"}, 7718)
         same = self.policy(bind="0.0.0.0", allow_from=" 10.0.0.1 ,10.0.0.1")
         self.assertEqual(len({a["tag"], b["tag"], c["tag"]}), 3)
         self.assertEqual(a["tag"], same["tag"])
@@ -99,7 +99,7 @@ class UiRulesetTests(unittest.TestCase):
         cls.m = load_module()
 
     def ui(self, allow="192.168.64.1", bind="0.0.0.0", auth="none", port=7717):
-        return self.m.ui_policy({"CYBERTRON_BIND": bind, "CYBERTRON_AUTH": auth, "CYBERTRON_ALLOW_FROM": allow}, port)
+        return self.m.ui_policy({"SPENCETRON_BIND": bind, "SPENCETRON_AUTH": auth, "SPENCETRON_ALLOW_FROM": allow}, port)
 
     def input_chain(self, rules):
         return [line.strip() for line in rules.split("chain input {", 1)[1].splitlines()
@@ -143,7 +143,7 @@ class UiRulesetTests(unittest.TestCase):
         self.assertIn("meta skuid { 1001, 1002 } fib daddr type local tcp dport 7717 reject with tcp reset", rules)
         # ... and from that port on any other address: a port forward on the host (NAT forwarding,
         # netsh portproxy) would hand the connection back with the host's address as its source,
-        # which CYBERTRON_ALLOW_FROM lets in. In every mode and for every bind address.
+        # which SPENCETRON_ALLOW_FROM lets in. In every mode and for every bind address.
         anywhere = 'meta skuid { 1001, 1002 } tcp dport 7717 reject with tcp reset comment "ui-port any"'
         self.assertIn(anywhere, rules)
         for ui in (self.ui(bind="127.0.0.1"), self.ui("", auth="password"), None):
@@ -160,7 +160,7 @@ class UiRulesetTests(unittest.TestCase):
         missing = self.m.live_rules_missing
         self.assertEqual(missing(listing, bots, 7717, ui), [])
         self.assertEqual(missing(listing, bots, 7717), [])                      # callers that only ask about bots
-        # the list was edited in cybertron.env but not loaded yet
+        # the list was edited in spencetron.env but not loaded yet
         self.assertEqual(missing(listing, bots, 7717, self.ui("192.168.64.2")), [self.m.UI_MARK])
         # the port changed
         self.assertIn(self.m.UI_MARK, missing(listing, bots, 7717, self.ui("192.168.64.1", port=7718)))
@@ -175,19 +175,19 @@ class UiRulesetTests(unittest.TestCase):
         self.assertEqual(missing(nft_style, bots, 7717, ui), [])
 
     def test_example_file_shows_the_ui_rules(self):
-        text = (VM / "nft/cybertron.example.nft").read_text()
+        text = (VM / "nft/spencetron.example.nft").read_text()
         ui = self.ui("192.168.64.1")
         self.assertIn('tcp dport 7717 drop comment "%s"' % ui["tag"], text)
-        self.assertIn("CYBERTRON_ALLOW_FROM", text)
+        self.assertIn("SPENCETRON_ALLOW_FROM", text)
 
 
 class GridctlAccessCommandTests(GridctlCase):
     def env(self, text):
-        (self.root / "etc/cybertron/cybertron.env").write_text(text)
+        (self.root / "etc/spencetron/spencetron.env").write_text(text)
 
     def test_firewall_sync_loads_the_ui_rules_from_the_env_file(self):
-        self.env("CYBERTRON_BIND=0.0.0.0\nCYBERTRON_PORT=7717\nCYBERTRON_AUTH=none\n"
-                 "CYBERTRON_ALLOW_FROM=192.168.64.1,bogus\n")
+        self.env("SPENCETRON_BIND=0.0.0.0\nSPENCETRON_PORT=7717\nSPENCETRON_AUTH=none\n"
+                 "SPENCETRON_ALLOW_FROM=192.168.64.1,bogus\n")
         self.ok("bot-create", "scout", "10")
         code, data, err = self.run_ctl("firewall-sync")
         self.assertEqual(code, 0)
@@ -202,14 +202,14 @@ class GridctlAccessCommandTests(GridctlCase):
         self.assertEqual(data["ui"]["summary"], "this machine, 192.168.64.1")
 
     def test_wsl_style_env_has_no_ui_rules(self):
-        self.env("CYBERTRON_BIND=127.0.0.1\nCYBERTRON_AUTH=none\n")
+        self.env("SPENCETRON_BIND=127.0.0.1\nSPENCETRON_AUTH=none\n")
         data = self.ok("firewall-sync")
         self.assertNotIn("7717 drop", data["ruleset"])
         self.assertEqual(data["ui"]["summary"], "this machine only (bound to 127.0.0.1)")
 
     def test_env_file_is_parsed_not_sourced(self):
-        self.env('CYBERTRON_BIND="0.0.0.0"\n# CYBERTRON_ALLOW_FROM=1.1.1.1\n'
-                 "CYBERTRON_ALLOW_FROM='10.0.0.9'; flush ruleset\nCYBERTRON_AUTH=none # comment\n")
+        self.env('SPENCETRON_BIND="0.0.0.0"\n# SPENCETRON_ALLOW_FROM=1.1.1.1\n'
+                 "SPENCETRON_ALLOW_FROM='10.0.0.9'; flush ruleset\nSPENCETRON_AUTH=none # comment\n")
         data = self.ok("firewall-sync")
         self.assertNotIn("flush", data["ruleset"])
         self.assertNotIn("1.1.1.1", data["ruleset"])
@@ -218,12 +218,12 @@ class GridctlAccessCommandTests(GridctlCase):
         self.assertEqual(data["ui"]["auth"], "none")
 
     def test_access_command(self):
-        self.env("CYBERTRON_BIND=0.0.0.0\nCYBERTRON_PORT=7800\nCYBERTRON_ALLOW_FROM=10.0.0.0/24\n")
+        self.env("SPENCETRON_BIND=0.0.0.0\nSPENCETRON_PORT=7800\nSPENCETRON_ALLOW_FROM=10.0.0.0/24\n")
         data = self.ok("access")
         self.assertEqual((data["auth"], data["bind"], data["port"], data["restricted"], data["allow_from"]),
                          ("none", "0.0.0.0", 7800, True, ["10.0.0.0/24"]))
         self.assertEqual(data["commands"], [])                    # read-only
-        self.env("CYBERTRON_BIND=0.0.0.0\nCYBERTRON_AUTH=password\n")
+        self.env("SPENCETRON_BIND=0.0.0.0\nSPENCETRON_AUTH=password\n")
         self.assertFalse(self.ok("access")["restricted"])
 
     def test_allow_from_check_command(self):
@@ -247,18 +247,18 @@ class GridctlAccessCommandTests(GridctlCase):
             self.assertEqual(module.firewall_state("scout"), "missing")
 
 
-OLD_ENV = """# Cybertron control server settings (read by cybertron.service and gridctl).
-CYBERTRON_BIND=0.0.0.0
-CYBERTRON_PORT=7717
-CYBERTRON_DATA=/var/lib/cybertron
+OLD_ENV = """# Spencetron control server settings (read by spencetron.service and gridctl).
+SPENCETRON_BIND=0.0.0.0
+SPENCETRON_PORT=7717
+SPENCETRON_DATA=/var/lib/spencetron
 # Extra host names the UI may be opened under (comma separated). IP addresses,
 # localhost and this machine's own host name are always accepted.
-#CYBERTRON_ALLOWED_HOSTS=
+#SPENCETRON_ALLOWED_HOSTS=
 # Every session needs its session key (kept by the web UI in the browser's
 # origin-scoped storage) in addition to the cookie, which browsers also send to
 # web servers a bot starts on other ports. Remove only for API clients that
-# cannot send the X-Cybertron-Key header.
-CYBERTRON_SESSION_KEY=required
+# cannot send the X-Spencetron-Key header.
+SPENCETRON_SESSION_KEY=required
 """
 
 FAKE_IP = """#!/bin/sh
@@ -275,7 +275,7 @@ ROUTES
 
 @unittest.skipUnless(BASH and shutil.which("awk") and shutil.which("sed"), "bash/awk/sed not available")
 class ProvisionEnvFileTests(unittest.TestCase):
-    """Runs the cybertron.env part of provision.sh (between the ui_access_env markers) for real,
+    """Runs the spencetron.env part of provision.sh (between the ui_access_env markers) for real,
     against a temp file, with a fake `ip` and gridctl in dry-run mode."""
 
     @classmethod
@@ -292,7 +292,7 @@ class ProvisionEnvFileTests(unittest.TestCase):
         ip = self.tmp / "bin" / "ip"
         ip.write_text(FAKE_IP)
         ip.chmod(0o755)
-        self.env_file = self.tmp / "cybertron.env"
+        self.env_file = self.tmp / "spencetron.env"
 
     def run_block(self, *, wsl=0, ssh=None, routes=True, expect=0, before="", **opts):
         settings = {"OPT_PORT": "", "OPT_BIND": "", "OPT_AUTH": "", "OPT_ALLOW_FROM": "", "OPT_ALLOW_FROM_SET": "0",
@@ -307,9 +307,9 @@ class ProvisionEnvFileTests(unittest.TestCase):
             'if ! sed --version >/dev/null 2>&1; then sed() { if [ "$1" = -i ]; then shift; command sed -i "" "$@"; '
             'else command sed "$@"; fi; }; fi',
             'python3() { "%s" "$@"; }' % sys.executable,
-            'SRC_DIR="%s"' % REPO, 'ENV_FILE="%s"' % self.env_file, "DATA_DIR=/var/lib/cybertron", "IS_WSL=%d" % wsl,
+            'SRC_DIR="%s"' % REPO, 'ENV_FILE="%s"' % self.env_file, "DATA_DIR=/var/lib/spencetron", "IS_WSL=%d" % wsl,
             # never the real /proc: on a Linux dev box the test run itself may sit in an ssh session
-            'CYBERTRON_PROC="%s"' % (self.tmp / "proc"),
+            'SPENCETRON_PROC="%s"' % (self.tmp / "proc"),
         ] + ['%s="%s"' % item for item in settings.items()] + [before]
         script = "\n".join(prelude) + "\n" + self.block + '\nprintf "AUTH=%s BIND=%s\\n" "$AUTH_MODE" "$BIND_ADDR"\n'
         env = {"PATH": (str(self.tmp / "bin") + os.pathsep if routes else "") + "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -327,16 +327,16 @@ class ProvisionEnvFileTests(unittest.TestCase):
         out = {}
         if self.env_file.exists():
             for line in self.env_file.read_text().splitlines():
-                m = re.match(r"^(CYBERTRON_[A-Z_]+)=(.*)$", line)
+                m = re.match(r"^(SPENCETRON_[A-Z_]+)=(.*)$", line)
                 if m:
-                    out[m.group(1)[len("CYBERTRON_"):]] = m.group(2)
+                    out[m.group(1)[len("SPENCETRON_"):]] = m.group(2)
         return out
 
     def gridctl_view(self):
         """What gridctl makes of the file that was written."""
         root = self.tmp / "root"
-        (root / "etc/cybertron/bots").mkdir(parents=True, exist_ok=True)
-        shutil.copy(self.env_file, root / "etc/cybertron/cybertron.env")
+        (root / "etc/spencetron/bots").mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.env_file, root / "etc/spencetron/spencetron.env")
         proc = subprocess.run([sys.executable, str(VM / "gridctl"), "access"], stdout=subprocess.PIPE,
                               universal_newlines=True, env={"DRY_RUN": "1", "GRIDCTL_ROOT": str(root), "PATH": os.environ["PATH"]})
         return json.loads(proc.stdout)
@@ -344,7 +344,7 @@ class ProvisionEnvFileTests(unittest.TestCase):
     # -- first install ---------------------------------------------------------------------------
     def test_new_vm_over_ssh_lets_the_installing_pc_in(self):
         v = self.run_block(ssh="192.168.64.1 51234 192.168.64.5 22")
-        self.assertEqual(v, {"BIND": "0.0.0.0", "PORT": "7717", "DATA": "/var/lib/cybertron", "AUTH": "none",
+        self.assertEqual(v, {"BIND": "0.0.0.0", "PORT": "7717", "DATA": "/var/lib/spencetron", "AUTH": "none",
                              "ALLOW_FROM": "192.168.64.1"})
         self.assertNotIn("SESSION_KEY", self.env_file.read_text())
         self.assertIn("--auth password", self.env_file.read_text())     # the comment says how to get a login
@@ -365,13 +365,13 @@ class ProvisionEnvFileTests(unittest.TestCase):
     def test_ssh_client_is_found_behind_sudo(self):
         """sudo resets the environment: SSH_CONNECTION is read from an ancestor's /proc entry."""
         fake_proc = "\n".join([
-            'mkdir -p "$CYBERTRON_PROC/$$" "$CYBERTRON_PROC/4242" "$CYBERTRON_PROC/4243"',
-            'printf "Name:\\tbash\\nPPid:\\t4242\\n" > "$CYBERTRON_PROC/$$/status"',
-            'printf "PATH=/usr/bin\\0SUDO_USER=grid\\0" > "$CYBERTRON_PROC/4242/environ"',          # sudo's child
-            'printf "Name:\\tsudo\\nPPid:\\t4243\\n" > "$CYBERTRON_PROC/4242/status"',
+            'mkdir -p "$SPENCETRON_PROC/$$" "$SPENCETRON_PROC/4242" "$SPENCETRON_PROC/4243"',
+            'printf "Name:\\tbash\\nPPid:\\t4242\\n" > "$SPENCETRON_PROC/$$/status"',
+            'printf "PATH=/usr/bin\\0SUDO_USER=grid\\0" > "$SPENCETRON_PROC/4242/environ"',          # sudo's child
+            'printf "Name:\\tsudo\\nPPid:\\t4243\\n" > "$SPENCETRON_PROC/4242/status"',
             'printf "HOME=/home/grid\\0SSH_CLIENT=10.7.7.7 50000 22\\0SSH_CONNECTION=10.7.7.7 50000 10.7.7.1 22\\0" '
-            '> "$CYBERTRON_PROC/4243/environ"',                                                      # the login shell
-            'printf "Name:\\tbash\\nPPid:\\t1\\n" > "$CYBERTRON_PROC/4243/status"',
+            '> "$SPENCETRON_PROC/4243/environ"',                                                      # the login shell
+            'printf "Name:\\tbash\\nPPid:\\t1\\n" > "$SPENCETRON_PROC/4243/status"',
         ])
         v = self.run_block(before=fake_proc)
         self.assertEqual(v["ALLOW_FROM"], "10.7.7.7")
@@ -387,7 +387,7 @@ class ProvisionEnvFileTests(unittest.TestCase):
         v = self.run_block(wsl=1, ssh="192.168.64.1 5 192.168.64.5 22")
         self.assertEqual((v["AUTH"], v["BIND"]), ("none", "127.0.0.1"))
         self.assertNotIn("ALLOW_FROM", v)
-        self.assertIn("#CYBERTRON_ALLOW_FROM=", self.env_file.read_text())
+        self.assertIn("#SPENCETRON_ALLOW_FROM=", self.env_file.read_text())
         self.assertEqual(self.gridctl_view()["summary"], "this machine only (bound to 127.0.0.1)")
 
     def test_explicit_options_win(self):
@@ -420,22 +420,22 @@ class ProvisionEnvFileTests(unittest.TestCase):
         self.assertEqual(v["ALLOW_FROM"], "192.168.64.1")
         self.assertEqual(self.env_file.read_text(), before)           # idempotent, byte for byte
         # an operator's empty list is a choice too
-        self.env_file.write_text(before.replace("CYBERTRON_ALLOW_FROM=192.168.64.1", "CYBERTRON_ALLOW_FROM="))
+        self.env_file.write_text(before.replace("SPENCETRON_ALLOW_FROM=192.168.64.1", "SPENCETRON_ALLOW_FROM="))
         self.assertEqual(self.run_block(ssh="10.0.0.99 5 192.168.64.5 22")["ALLOW_FROM"], "")
         # only --allow-from replaces it
         v = self.run_block(opt_allow_from="10.0.0.99", opt_allow_from_set=1)
         self.assertEqual(v["ALLOW_FROM"], "10.0.0.99")
-        self.assertEqual(self.env_file.read_text().count("CYBERTRON_ALLOW_FROM="), 1)
+        self.assertEqual(self.env_file.read_text().count("SPENCETRON_ALLOW_FROM="), 1)
 
     def test_upgrade_of_a_password_install_on_a_vm(self):
         self.env_file.write_text(OLD_ENV)
         v = self.run_block(ssh="192.168.64.1 5 192.168.64.5 22")
-        self.assertEqual(v, {"BIND": "0.0.0.0", "PORT": "7717", "DATA": "/var/lib/cybertron", "AUTH": "none",
+        self.assertEqual(v, {"BIND": "0.0.0.0", "PORT": "7717", "DATA": "/var/lib/spencetron", "AUTH": "none",
                              "ALLOW_FROM": "192.168.64.1"})
         text = self.env_file.read_text()
         self.assertNotIn("SESSION_KEY", text)
-        self.assertNotIn("X-Cybertron-Key", text)                      # its comment went with it
-        self.assertIn("#CYBERTRON_ALLOWED_HOSTS=", text)
+        self.assertNotIn("X-Spencetron-Key", text)                      # its comment went with it
+        self.assertIn("#SPENCETRON_ALLOWED_HOSTS=", text)
         again = self.run_block(ssh="192.168.64.1 5 192.168.64.5 22")
         self.assertEqual((again, self.env_file.read_text()), (v, text))
 
@@ -450,7 +450,7 @@ class ProvisionEnvFileTests(unittest.TestCase):
         self.env_file.write_text(OLD_ENV)
         v = self.run_block(wsl=1, opt_auth="password")
         self.assertEqual((v["AUTH"], v["BIND"], v["SESSION_KEY"]), ("password", "0.0.0.0", "required"))
-        self.assertEqual(self.env_file.read_text().count("CYBERTRON_SESSION_KEY=required"), 1)
+        self.assertEqual(self.env_file.read_text().count("SPENCETRON_SESSION_KEY=required"), 1)
         # a later plain run keeps that choice
         v = self.run_block(wsl=1)
         self.assertEqual((v["AUTH"], v["SESSION_KEY"]), ("password", "required"))
@@ -465,9 +465,9 @@ class ProvisionEnvFileTests(unittest.TestCase):
         self.assertEqual(v["ALLOW_FROM"], "192.168.64.1")
 
     def test_a_broken_auth_value_stops_provisioning(self):
-        self.env_file.write_text(OLD_ENV + "CYBERTRON_AUTH=pasword\n")
+        self.env_file.write_text(OLD_ENV + "SPENCETRON_AUTH=pasword\n")
         self.run_block(expect=1)
-        self.assertIn("CYBERTRON_AUTH", self.last.stderr)
+        self.assertIn("SPENCETRON_AUTH", self.last.stderr)
 
 
 class ProvisionTextTests(unittest.TestCase):
@@ -502,16 +502,16 @@ class ProvisionTextTests(unittest.TestCase):
     def test_ssh_client_survives_sudo(self):
         """sudo's env_reset drops SSH_CONNECTION: provision.sh reads it from its ancestors."""
         self.assertIn('"$proc/$pid/environ"', self.text)
-        self.assertIn('proc="${CYBERTRON_PROC:-/proc}"', self.text)
+        self.assertIn('proc="${SPENCETRON_PROC:-/proc}"', self.text)
         self.assertIn("SSH_CONNECTION", self.text)
         dev = (REPO / "scripts/dev-parallels.sh").read_text()
         self.assertIn('--allow-from-default \\"\\${SSH_CLIENT%% *}\\"', dev)
 
     def test_firewall_is_loaded_before_the_server_starts(self):
-        self.assertLess(self.text.index("systemctl restart cybertron-firewall.service"),
-                        self.text.index("systemctl restart cybertron.service"))
-        unit = (VM / "systemd/cybertron.service").read_text()
-        self.assertIn("After=network.target cybertron-firewall.service", unit)
+        self.assertLess(self.text.index("systemctl restart spencetron-firewall.service"),
+                        self.text.index("systemctl restart spencetron.service"))
+        unit = (VM / "systemd/spencetron.service").read_text()
+        self.assertIn("After=network.target spencetron-firewall.service", unit)
 
 
 class WindowsAndDocsTests(unittest.TestCase):
@@ -519,18 +519,18 @@ class WindowsAndDocsTests(unittest.TestCase):
         return (REPO / rel).read_text(encoding="utf-8")
 
     def test_launcher_never_fetches_a_token_without_a_login(self):
-        text = self.read("windows/Start-Cybertron.ps1")
+        text = self.read("windows/Start-Spencetron.ps1")
         self.assertIn("function Get-AuthMode($Auth)", text)
         main = text[text.index("$authMode = Get-AuthMode $ready.auth"):]
         none_branch = main[main.index("if ($authMode -eq 'none') {"):main.index("elseif ($setupRequired -or $ShowToken)")]
         self.assertNotIn("Show-SetupToken", none_branch)
         self.assertNotIn("setup-token", none_branch)
-        self.assertIn("Cybertron has no login", none_branch)
+        self.assertIn("Spencetron has no login", none_branch)
         self.assertEqual(text.count("Show-SetupToken $config"), 1)
-        self.assertIn("CYBERTRON_ALLOW_FROM", text)                    # the failure help explains the allow-list
+        self.assertIn("SPENCETRON_ALLOW_FROM", text)                    # the failure help explains the allow-list
 
     def test_installer_never_fetches_a_token(self):
-        text = self.read("windows/Install-Cybertron.ps1")
+        text = self.read("windows/Install-Spencetron.ps1")
         self.assertNotIn("setup-token", text)
         self.assertNotIn("Setup token", text)
         self.assertNotIn("token = ''", text)
@@ -538,7 +538,7 @@ class WindowsAndDocsTests(unittest.TestCase):
         self.assertNotIn("setup-token", self.read("windows/tests/Test-InstallFlow.ps1"))
 
     def test_ssh_install_hands_the_pc_address_to_provision(self):
-        text = self.read("windows/Install-Cybertron.ps1")
+        text = self.read("windows/Install-Spencetron.ps1")
         self.assertIn("return '--allow-from-default=${SSH_CLIENT%% *}'", text)
         self.assertIn("return '--allow-from=${SSH_CLIENT%% *}'", text)
         self.assertIn("' + $allowOption + ' '", text)
@@ -560,12 +560,12 @@ class WindowsAndDocsTests(unittest.TestCase):
     def test_docs_state_the_model_and_the_residual_risk(self):
         readme = self.read("README.md")
         section = " ".join(readme[readme.index("## Security model"):].split())      # ignore line wrapping
-        for needle in ("CYBERTRON_AUTH", "CYBERTRON_ALLOW_FROM", "no login", "full control", "--auth password",
+        for needle in ("SPENCETRON_AUTH", "SPENCETRON_ALLOW_FROM", "no login", "full control", "--auth password",
                        "any local process", "gridctl access"):
             self.assertIn(needle, section, needle)
         spec = self.read("SPEC.md")
         auth = " ".join(spec[spec.index("### 4.1 Auth"):spec.index("### 4.2")].split())
-        for needle in ('CYBERTRON_AUTH', '"auth":"none"', "CYBERTRON_ALLOW_FROM", "X-Cybertron: 1", "Origin", "409"):
+        for needle in ('SPENCETRON_AUTH', '"auth":"none"', "SPENCETRON_ALLOW_FROM", "X-Spencetron: 1", "Origin", "409"):
             self.assertIn(needle, auth, needle)
         self.assertIn("No login by default", spec[spec.index("## Deviations"):])
         windows = self.read("windows/README.md")
@@ -581,7 +581,7 @@ class WindowsAndDocsTests(unittest.TestCase):
         self.assertIn('if self.auth_mode == "none":', source)
         makefile = self.read("Makefile")
         self.assertIn("AUTH ?= none", makefile)
-        self.assertIn("CYBERTRON_AUTH=$(AUTH)", makefile)
+        self.assertIn("SPENCETRON_AUTH=$(AUTH)", makefile)
 
 
 if __name__ == "__main__":

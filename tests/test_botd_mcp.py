@@ -15,8 +15,8 @@ import aiohttp
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_botd_tools import make_config  # noqa: E402
 
-from cybertron_botd.mcp import McpBadRequest, McpGone, McpLimit, McpSupervisor  # noqa: E402
-from cybertron_botd.server import serve  # noqa: E402
+from spencetron_botd.mcp import McpBadRequest, McpGone, McpLimit, McpSupervisor  # noqa: E402
+from spencetron_botd.server import serve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MOCK = str(ROOT / "scripts" / "mock_mcp.py")
@@ -270,8 +270,8 @@ class RealBackendTests(HttpTests):
         pass
 
     async def test_session_over_the_socket(self):
-        from cybertron import mcp
-        from cybertron.botd_client import BotdClient, BotdError
+        from spencetron import mcp
+        from spencetron.botd_client import BotdClient, BotdError
 
         botd = BotdClient(fake=False, peer_uid=lambda slug: os.getuid(), socket_path=lambda slug: str(self.cfg.socket_path))
         try:

@@ -15,8 +15,8 @@ import { getBot, botList, on, emit } from './store.js';
 import { openModal, confirmDialog, toast, toastError } from './modal.js';
 
 const NOVNC_URL = '/novnc/core/rfb.js';
-const KEY_WIDTH = 'cybertron.pane.width';
-const KEY_OPEN = 'cybertron.pane.open';
+const KEY_WIDTH = 'spencetron.pane.width';
+const KEY_OPEN = 'spencetron.pane.open';
 const MIN_WIDTH = 380; // below this the pane header cannot hold its controls (see app.css @container pane)
 const MIN_CENTRE = 400;
 const SIDEBAR = 260;
@@ -397,7 +397,7 @@ export function initComputerPane(pane, app) {
       setLive('off', 'Refused');
       showOverlay('error', {
         heading: 'Desktop asked for a password',
-        text: 'Cybertron desktops run without VNC authentication on a private socket. Restart the desktop to restore its configuration.',
+        text: 'Spencetron desktops run without VNC authentication on a private socket. Restart the desktop to restore its configuration.',
         actions: [button('Restart desktop', { icon: 'restart', onClick: () => desktopAction('restart', restartBtn) })],
       });
     });

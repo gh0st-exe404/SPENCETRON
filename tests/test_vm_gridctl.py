@@ -2,7 +2,7 @@
 config files and the generated nft ruleset. Runs on macOS/Linux without root.
 
 DRY_RUN=1 makes gridctl print the commands it would run (JSON "commands") instead of running
-them; GRIDCTL_ROOT relocates /etc/cybertron, /run/cybertron and /etc/sudoers.d into a temp dir.
+them; GRIDCTL_ROOT relocates /etc/spencetron, /run/spencetron and /etc/sudoers.d into a temp dir.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class GridctlCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        (self.root / "etc/cybertron/bots").mkdir(parents=True)
+        (self.root / "etc/spencetron/bots").mkdir(parents=True)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -75,7 +75,7 @@ class GridctlCase(unittest.TestCase):
         return data["error"]
 
     def conf(self, slug):
-        text = (self.root / "etc/cybertron/bots" / (slug + ".conf")).read_text()
+        text = (self.root / "etc/spencetron/bots" / (slug + ".conf")).read_text()
         return dict(line.split("=", 1) for line in text.splitlines())
 
 
@@ -90,7 +90,7 @@ class TestValidation(GridctlCase):
                 code, data, _ = self.run_ctl(*cmd, stdin="")
                 self.assertEqual(code, 2, "%r accepted by %s" % (slug, cmd[0]))
                 self.assertIn("error", data)
-        self.assertEqual(list((self.root / "etc/cybertron/bots").iterdir()), [])
+        self.assertEqual(list((self.root / "etc/spencetron/bots").iterdir()), [])
 
     def test_longest_valid_slug(self):
         slug = "a" + "b" * 23
@@ -147,26 +147,26 @@ class TestBotLifecycle(GridctlCase):
         self.assertTrue(data["dry_run"])
         self.assertEqual(self.conf("scout"),
                          {"DISPLAY_NUM": "12", "CDP_PORT": "9312", "GEOMETRY": "1440x900", "INTERNET": "on"})
-        conf_path = self.root / "etc/cybertron/bots/scout.conf"
-        env_path = self.root / "etc/cybertron/bots/scout.env"
+        conf_path = self.root / "etc/spencetron/bots/scout.conf"
+        env_path = self.root / "etc/spencetron/bots/scout.env"
         self.assertEqual(stat.S_IMODE(conf_path.stat().st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(env_path.stat().st_mode), 0o640)
         self.assertEqual(env_path.read_text(), "")
-        run_dir = self.root / "run/cybertron/scout"
+        run_dir = self.root / "run/spencetron/scout"
         self.assertTrue(run_dir.is_dir())
         self.assertEqual(stat.S_IMODE(run_dir.stat().st_mode), 0o2770)
 
         joined = "\n".join(data["commands"])
         self.assertIn("useradd --create-home --home-dir /home/bot-scout --shell /bin/bash --groups ngbots", joined)
         self.assertIn("runuser -u bot-scout --", joined)
-        self.assertIn("/opt/cybertron/vm/session/bot-defaults.sh", joined)
-        self.assertIn("systemctl enable cybertron-desktop@scout.service cybertron-botd@scout.service", joined)
-        self.assertIn("systemctl start cybertron-desktop@scout.service", joined)
-        self.assertIn("systemctl start cybertron-botd@scout.service", joined)
+        self.assertIn("/opt/spencetron/vm/session/bot-defaults.sh", joined)
+        self.assertIn("systemctl enable spencetron-desktop@scout.service spencetron-botd@scout.service", joined)
+        self.assertIn("systemctl start spencetron-desktop@scout.service", joined)
+        self.assertIn("systemctl start spencetron-botd@scout.service", joined)
         self.assertIn("nft -f -", joined)
         order = [c for c in data["commands"] if c.startswith("systemctl start")]
-        self.assertEqual(order, ["systemctl start cybertron-desktop@scout.service",
-                                 "systemctl start cybertron-botd@scout.service"])
+        self.assertEqual(order, ["systemctl start spencetron-desktop@scout.service",
+                                 "systemctl start spencetron-botd@scout.service"])
 
     def test_create_is_idempotent_and_keeps_settings(self):
         self.ok("bot-create", "scout", "10")
@@ -176,24 +176,24 @@ class TestBotLifecycle(GridctlCase):
         self.assertFalse(again["created"])
         self.assertNotIn("useradd", "\n".join(again["commands"]))
         self.assertEqual(self.conf("scout")["INTERNET"], "off")
-        self.assertEqual((self.root / "etc/cybertron/bots/scout.env").read_text(), "API_KEY=abc\n")
+        self.assertEqual((self.root / "etc/spencetron/bots/scout.env").read_text(), "API_KEY=abc\n")
 
     def test_display_conflicts(self):
         self.ok("bot-create", "scout", "10")
         self.assertIn("already used", self.fails("bot-create", "vault", "10"))
         self.assertIn("already exists on display 10", self.fails("bot-create", "scout", "11"))
-        self.assertFalse((self.root / "etc/cybertron/bots/vault.conf").exists())
+        self.assertFalse((self.root / "etc/spencetron/bots/vault.conf").exists())
 
     def test_delete_removes_everything_and_is_idempotent(self):
         self.ok("bot-create", "scout", "10")
         self.ok("bot-sudo", "scout", "on")
         data = self.ok("bot-delete", "scout")
         joined = "\n".join(data["commands"])
-        self.assertIn("systemctl disable cybertron-botd@scout.service cybertron-desktop@scout.service", joined)
+        self.assertIn("systemctl disable spencetron-botd@scout.service spencetron-desktop@scout.service", joined)
         self.assertIn("userdel --remove bot-scout", joined)
         self.assertIn("pkill -KILL -U bot-scout", joined)
-        for rel in ("etc/cybertron/bots/scout.conf", "etc/cybertron/bots/scout.env",
-                    "etc/sudoers.d/cybertron-bot-scout", "run/cybertron/scout", "var/lib/cybertron-tmp/scout"):
+        for rel in ("etc/spencetron/bots/scout.conf", "etc/spencetron/bots/scout.env",
+                    "etc/sudoers.d/spencetron-bot-scout", "run/spencetron/scout", "var/lib/spencetron-tmp/scout"):
             self.assertFalse((self.root / rel).exists(), rel)
         self.assertNotIn("bot-scout", (self.root / "etc/cron.deny").read_text())
         self.ok("bot-delete", "scout")
@@ -202,23 +202,23 @@ class TestBotLifecycle(GridctlCase):
     def test_desktop_commands(self):
         self.ok("bot-create", "scout", "10")
         start = self.ok("desktop-start", "scout")["commands"]
-        self.assertLess(start.index("systemctl start cybertron-desktop@scout.service"),
-                        start.index("systemctl start cybertron-botd@scout.service"))
+        self.assertLess(start.index("systemctl start spencetron-desktop@scout.service"),
+                        start.index("systemctl start spencetron-botd@scout.service"))
         stop = self.ok("desktop-stop", "scout")["commands"]
-        self.assertLess(stop.index("systemctl stop cybertron-botd@scout.service"),
-                        stop.index("systemctl stop cybertron-desktop@scout.service"))
+        self.assertLess(stop.index("systemctl stop spencetron-botd@scout.service"),
+                        stop.index("systemctl stop spencetron-desktop@scout.service"))
         # stop is uid-wide: whatever the bot started outside the two units dies too, but only
         # after both units are down (a kill before that would just trigger Restart=on-failure)
         for sweep in ("loginctl terminate-user bot-scout", "loginctl disable-linger bot-scout",
                       "pkill -KILL -U bot-scout"):
-            self.assertLess(stop.index("systemctl stop cybertron-desktop@scout.service"), stop.index(sweep))
+            self.assertLess(stop.index("systemctl stop spencetron-desktop@scout.service"), stop.index(sweep))
         restart = self.ok("desktop-restart", "scout")["commands"]
-        self.assertLess(restart.index("systemctl stop cybertron-desktop@scout.service"),
-                        restart.index("systemctl start cybertron-desktop@scout.service"))
-        self.assertLess(restart.index("systemctl start cybertron-desktop@scout.service"),
-                        restart.index("systemctl start cybertron-botd@scout.service"))
+        self.assertLess(restart.index("systemctl stop spencetron-desktop@scout.service"),
+                        restart.index("systemctl start spencetron-desktop@scout.service"))
+        self.assertLess(restart.index("systemctl start spencetron-desktop@scout.service"),
+                        restart.index("systemctl start spencetron-botd@scout.service"))
         self.assertLess(restart.index("pkill -KILL -U bot-scout"),
-                        restart.index("systemctl start cybertron-desktop@scout.service"))
+                        restart.index("systemctl start spencetron-desktop@scout.service"))
 
     def test_status_and_list_shapes(self):
         self.ok("bot-create", "scout", "10")
@@ -236,7 +236,7 @@ class TestBotLifecycle(GridctlCase):
 
     def test_list_ignores_junk_conf_files(self):
         self.ok("bot-create", "scout", "10")
-        bots = self.root / "etc/cybertron/bots"
+        bots = self.root / "etc/spencetron/bots"
         (bots / "Bad Name.conf").write_text("DISPLAY_NUM=11\n")
         (bots / "broken.conf").write_text("DISPLAY_NUM=11; rm -rf /\n")
         (bots / "range.conf").write_text("DISPLAY_NUM=4\n")
@@ -244,7 +244,7 @@ class TestBotLifecycle(GridctlCase):
 
     def test_session_prep(self):
         self.ok("bot-create", "scout", "10")
-        run_dir = self.root / "run/cybertron/scout"
+        run_dir = self.root / "run/spencetron/scout"
         (run_dir / "vnc.sock").write_text("stale")
         (run_dir / "session.env").write_text("stale")
         data = self.ok("session-prep", "scout")
@@ -255,7 +255,7 @@ class TestBotLifecycle(GridctlCase):
 
     def test_private_tmp_is_created_with_the_bot(self):
         self.ok("bot-create", "scout", "10")
-        base = self.root / "var/lib/cybertron-tmp"
+        base = self.root / "var/lib/spencetron-tmp"
         self.assertEqual(stat.S_IMODE(base.stat().st_mode), 0o700)  # other bots cannot even traverse
         for path in (base / "scout", base / "scout/.X11-unix"):
             self.assertTrue(path.is_dir())
@@ -265,7 +265,7 @@ class TestBotLifecycle(GridctlCase):
         """A directory, a symlink or a foreign file at the lock/socket path must all go
         (the old code skipped directories, so `mkdir /tmp/.X10-lock` blocked the desktop)."""
         self.ok("bot-create", "scout", "10")
-        tmp = self.root / "var/lib/cybertron-tmp/scout"
+        tmp = self.root / "var/lib/spencetron-tmp/scout"
         outside = self.root / "outside"
         outside.mkdir()
         (outside / "keep").write_text("keep")
@@ -284,7 +284,7 @@ class TestBotLifecycle(GridctlCase):
 
     def test_private_tmp_cannot_be_redirected_by_a_planted_symlink(self):
         self.ok("bot-create", "scout", "10")
-        tmp = self.root / "var/lib/cybertron-tmp/scout"
+        tmp = self.root / "var/lib/spencetron-tmp/scout"
         victim = self.root / "victim"
         victim.mkdir(mode=0o700)
         os.rmdir(str(tmp / ".X11-unix"))
@@ -317,7 +317,7 @@ class TestEnvSudoInternet(GridctlCase):
     def setUp(self):
         super().setUp()
         self.ok("bot-create", "scout", "10")
-        self.env_file = self.root / "etc/cybertron/bots/scout.env"
+        self.env_file = self.root / "etc/spencetron/bots/scout.env"
 
     def test_env_replaces_file_without_restarting_botd(self):
         data = self.ok("bot-env", "scout", stdin="NAS_USER=build\nNAS_PASS=p@ss w0rd=\"x\"\n\n_X1=\n")
@@ -325,7 +325,7 @@ class TestEnvSudoInternet(GridctlCase):
         self.assertEqual(stat.S_IMODE(self.env_file.stat().st_mode), 0o640)
         self.assertEqual(data["vars"], 3)
         # botd re-reads the file per command; a restart would cut off a running tool call
-        self.assertFalse([c for c in data["commands"] if "cybertron-botd@scout" in c and "restart" in c])
+        self.assertFalse([c for c in data["commands"] if "spencetron-botd@scout" in c and "restart" in c])
         self.ok("bot-env", "scout", stdin="")
         self.assertEqual(self.env_file.read_text(), "")
 
@@ -334,7 +334,7 @@ class TestEnvSudoInternet(GridctlCase):
         bad_inputs = [
             "lower=1\n", "1ABC=x\n", "NOEQUALS\n", "A B=1\n", "export FOO=1\n", "# comment\n",
             "GOOD=1\nbad line\n", "A=1\x00\n", "A=1\x1b[0m\n", "DUP=1\nDUP=2\n",
-            "DISPLAY=:0\n", "LD_PRELOAD=/tmp/x.so\n", "PATH=/tmp\n", "CDP_PORT=1\n", "CYBERTRON_SLUG=x\n",
+            "DISPLAY=:0\n", "LD_PRELOAD=/tmp/x.so\n", "PATH=/tmp\n", "CDP_PORT=1\n", "SPENCETRON_SLUG=x\n",
             " A=1\n",
         ]
         for text in bad_inputs:
@@ -349,7 +349,7 @@ class TestEnvSudoInternet(GridctlCase):
         self.assertIn("too large", data["error"])
 
     def test_sudo_on_off(self):
-        path = self.root / "etc/sudoers.d/cybertron-bot-scout"
+        path = self.root / "etc/sudoers.d/spencetron-bot-scout"
         data = self.ok("bot-sudo", "scout", "on")
         self.assertEqual(data["sudo"], "on")
         text = path.read_text()
@@ -370,7 +370,7 @@ class TestEnvSudoInternet(GridctlCase):
         self.assertEqual(self.conf("scout")["INTERNET"], "off")
         self.assertIn("nft -f -", data["commands"])
         # the resolver API (D-Bus and varlink socket) is closed for the bot as well
-        policy = self.root / "etc/dbus-1/system.d/cybertron-offline.conf"
+        policy = self.root / "etc/dbus-1/system.d/spencetron-offline.conf"
         root = ET.fromstring(policy.read_text().split("busconfig.dtd\">", 1)[1])
         self.assertEqual([p.get("user") for p in root.findall("policy")], ["bot-scout"])
         denied = [d.get("send_destination") for d in root.find("policy").findall("deny")]
@@ -391,7 +391,7 @@ class TestFirewall(GridctlCase):
         data = self.ok("firewall-sync")
         rules = data["ruleset"]
         self.assertEqual(data["bots"], 0)
-        self.assertIn("table inet cybertron\ndelete table inet cybertron\ntable inet cybertron {", rules)
+        self.assertIn("table inet spencetron\ndelete table inet spencetron\ntable inet spencetron {", rules)
         self.assertNotIn("skuid", rules)
         self.assertEqual(rules.count("{"), rules.count("}"))
 
@@ -420,14 +420,14 @@ class TestFirewall(GridctlCase):
         self.assertLess(rules.index("udp dport { 53"), rules.index('oifname != "lo" reject'))
 
     def test_server_port_from_env_file(self):
-        (self.root / "etc/cybertron/cybertron.env").write_text("CYBERTRON_BIND=0.0.0.0\nCYBERTRON_PORT=8123\n")
+        (self.root / "etc/spencetron/spencetron.env").write_text("SPENCETRON_BIND=0.0.0.0\nSPENCETRON_PORT=8123\n")
         self.ok("bot-create", "scout", "10")
         rules = self.ok("firewall-sync")["ruleset"]
         self.assertIn("tcp dport 8123 reject", rules)
         self.assertNotIn("7717", rules)
 
     def test_bad_port_in_env_file_falls_back(self):
-        (self.root / "etc/cybertron/cybertron.env").write_text("CYBERTRON_PORT=80; flush ruleset\n")
+        (self.root / "etc/spencetron/spencetron.env").write_text("SPENCETRON_PORT=80; flush ruleset\n")
         self.ok("bot-create", "scout", "10")
         rules = self.ok("firewall-sync")["ruleset"]
         self.assertIn("tcp dport 7717 reject", rules)
@@ -443,10 +443,10 @@ class TestFirewall(GridctlCase):
                               module.parse_localnet_entry("10.8.0.0/16")]},
             ],
             7717,
-            module.ui_policy({"CYBERTRON_BIND": "0.0.0.0", "CYBERTRON_ALLOW_FROM": "192.168.64.1"}, 7717),
+            module.ui_policy({"SPENCETRON_BIND": "0.0.0.0", "SPENCETRON_ALLOW_FROM": "192.168.64.1"}, 7717),
             ["10.255.255.254"],
         )
-        example = (REPO / "vm/nft/cybertron.example.nft").read_text()
+        example = (REPO / "vm/nft/spencetron.example.nft").read_text()
 
         def body(text):
             lines = []
@@ -459,7 +459,7 @@ class TestFirewall(GridctlCase):
         self.assertEqual(body(rules), body(example))
 
 
-LISTING_ONE_OFF = """table inet cybertron {
+LISTING_ONE_OFF = """table inet spencetron {
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid 1002 fib daddr type local tcp dport 7717 reject with tcp reset
@@ -488,7 +488,7 @@ LISTING_ONE_OFF = """table inet cybertron {
 	}
 }
 """
-LISTING_TWO = """table inet cybertron {
+LISTING_TWO = """table inet spencetron {
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid { 1001, 1002 } fib daddr type local tcp dport 7717 reject with tcp reset
@@ -521,7 +521,7 @@ def bot(slug, uid, display, internet="on"):
 
 
 class TestLiveFirewallCheck(unittest.TestCase):
-    """live_rules_missing() against real `nft list table inet cybertron` output (nft 1.0.9;
+    """live_rules_missing() against real `nft list table inet spencetron` output (nft 1.0.9;
     the bot_lan chain as nft 1.0.9 on Ubuntu 24.04 prints it: 224/4 and 240/4 merged)."""
 
     @classmethod
@@ -539,7 +539,7 @@ class TestLiveFirewallCheck(unittest.TestCase):
     def test_flushed_or_foreign_table(self):
         bots = [bot("b", 1001, 10), bot("solo", 1002, 11)]
         self.assertEqual(self.missing("", bots), ["b", "solo"])
-        self.assertEqual(self.missing("table inet cybertron {\n}\n", bots), ["b", "solo"])
+        self.assertEqual(self.missing("table inet spencetron {\n}\n", bots), ["b", "solo"])
         self.assertEqual(self.missing("", []), ["*"])  # the input chain is gone too
 
     def test_bot_without_rules_is_reported(self):
@@ -593,7 +593,7 @@ class DryModuleCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        (self.root / "etc/cybertron/bots").mkdir(parents=True)
+        (self.root / "etc/spencetron/bots").mkdir(parents=True)
         self.module = load_module(self.root)
         self.addCleanup(self._tmp.cleanup)
 
@@ -637,7 +637,7 @@ class TestFailClosed(DryModuleCase):
         with mock.patch.object(module, "firewall_state", lambda slug: next(states)):
             module.cmd_desktop("start", "scout")
         log = self.commands()
-        self.assertLess(log.index("nft -f -"), log.index("systemctl start cybertron-desktop@scout.service"))
+        self.assertLess(log.index("nft -f -"), log.index("systemctl start spencetron-desktop@scout.service"))
 
     def test_bot_delete_still_cleans_up_while_nft_is_broken(self):
         module = self.module
@@ -650,7 +650,7 @@ class TestFailClosed(DryModuleCase):
             result = module.cmd_bot_delete("scout")
         self.assertTrue(result["ok"])
         self.assertTrue(result["firewall"].startswith("error:"))
-        self.assertFalse((self.root / "etc/cybertron/bots/scout.conf").exists())
+        self.assertFalse((self.root / "etc/spencetron/bots/scout.conf").exists())
 
     def test_internet_toggle_rolls_back_config_and_rules(self):
         module = self.module
@@ -856,10 +856,10 @@ class TestDisplaySquatters(DryModuleCase):
 
     def test_non_bot_holder_is_reported_not_killed(self):
         for uid, users in ((0, {0: "root"}), (1000, {1000: "grid"}), (1700, {})):
-            with self.assertRaisesRegex(self.module.GridError, "not a Cybertron bot"):
+            with self.assertRaisesRegex(self.module.GridError, "not a Spencetron bot"):
                 self.run_evict([{55: uid}], users=users)
         # "bot-" prefix alone is not enough: the account must be in the bot group
-        with self.assertRaisesRegex(self.module.GridError, "not a Cybertron bot"):
+        with self.assertRaisesRegex(self.module.GridError, "not a Spencetron bot"):
             self.run_evict([{55: 1601}], users={1601: "bot-evil"}, bot_group=())
 
     def test_squatter_that_keeps_coming_back_fails_the_start(self):

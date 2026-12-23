@@ -1,4 +1,4 @@
-"""GET /api/host and server/cybertron/hostinfo.py: memory, CPU load and disk of the grid machine.
+"""GET /api/host and server/spencetron/hostinfo.py: memory, CPU load and disk of the grid machine.
 
 Pure parsing and thresholds with fixtures; the snapshot with fake sources (including none at
 all, as on the macOS dev fake); the cache; and the route behind the same checks as every
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from test_foundation_support import H, Harness
 
-from cybertron import hostinfo  # noqa: E402
+from spencetron import hostinfo  # noqa: E402
 
 MEMINFO = """\
 MemTotal:        6050052 kB
@@ -227,7 +227,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             await h.close()
 
     def test_bots_running_counts_only_running_desktops(self):
-        from cybertron import api_core
+        from spencetron import api_core
         states = {"a": "running", "b": "stopped", "c": "running", "d": "starting"}
         ctx = SimpleNamespace(db=SimpleNamespace(q=lambda sql, params=(): [{"slug": s} for s in states]),
                               bots=SimpleNamespace(desktop_cached=lambda slug: states[slug]))

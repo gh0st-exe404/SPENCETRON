@@ -1,8 +1,8 @@
-"""Shared pytest setup for CYBERTRON.
+"""Shared pytest setup for SPENCETRON.
 
 * puts ``common/``, ``server/``, ``botd/`` and ``scripts/`` on ``sys.path``;
-* points every CYBERTRON_* directory override at a throw-away session directory and turns on
-  ``CYBERTRON_FAKE=1`` *before* any test module imports ``cybertron_common.paths`` (which reads
+* points every SPENCETRON_* directory override at a throw-away session directory and turns on
+  ``SPENCETRON_FAKE=1`` *before* any test module imports ``spencetron_common.paths`` (which reads
   the environment at import time), so no test can touch /etc, /run or /var/lib;
 * fixtures:
     ``data_dir`` / ``tmp_data_dir``  a fresh empty data directory (pathlib.Path) per test
@@ -35,18 +35,18 @@ for _sub in ("scripts", "botd", "server", "common"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-_SESSION_DIR = Path(tempfile.mkdtemp(prefix="cybertron-tests-"))
+_SESSION_DIR = Path(tempfile.mkdtemp(prefix="spencetron-tests-"))
 atexit.register(shutil.rmtree, str(_SESSION_DIR), True)
 
 for _name, _value in (
-    ("CYBERTRON_FAKE", "1"),
-    ("CYBERTRON_ROOT", str(REPO_ROOT)),
-    ("CYBERTRON_ETC", str(_SESSION_DIR / "etc")),
-    ("CYBERTRON_RUN", str(_SESSION_DIR / "run")),
-    ("CYBERTRON_DATA", str(_SESSION_DIR / "data")),
+    ("SPENCETRON_FAKE", "1"),
+    ("SPENCETRON_ROOT", str(REPO_ROOT)),
+    ("SPENCETRON_ETC", str(_SESSION_DIR / "etc")),
+    ("SPENCETRON_RUN", str(_SESSION_DIR / "run")),
+    ("SPENCETRON_DATA", str(_SESSION_DIR / "data")),
 ):
     os.environ.setdefault(_name, _value)
-for _name in ("CYBERTRON_ETC", "CYBERTRON_RUN", "CYBERTRON_DATA"):
+for _name in ("SPENCETRON_ETC", "SPENCETRON_RUN", "SPENCETRON_DATA"):
     try:
         Path(os.environ[_name]).mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -67,8 +67,8 @@ def free_port():
 
 @pytest.fixture
 def data_dir(tmp_path):
-    """A fresh, empty CYBERTRON data directory for one test."""
-    path = tmp_path / "cybertron-data"
+    """A fresh, empty SPENCETRON data directory for one test."""
+    path = tmp_path / "spencetron-data"
     path.mkdir()
     return path
 

@@ -4,9 +4,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using CybertronChat.Services;
+using SpencetronChat.Services;
 
-namespace CybertronChat.SmokeTests;
+namespace SpencetronChat.SmokeTests;
 
 /// <summary>
 /// Exercises the service layer without a real provider: a local SSE mock stands in for the API,
@@ -20,7 +20,7 @@ internal static class Program
 
     private static async Task<int> Main()
     {
-        string temp = Path.Combine(Path.GetTempPath(), "cybertron-chat-smoke-" + Guid.NewGuid().ToString("N"));
+        string temp = Path.Combine(Path.GetTempPath(), "spencetron-chat-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
 
         try
@@ -464,7 +464,7 @@ internal static class Program
             await Raw(context, "data: [DONE]\n\n", ct).ConfigureAwait(false);
         });
 
-        const string sessionId = "cybertron-test-session";
+        const string sessionId = "spencetron-test-session";
         var client = NewClient(server.BaseUrl, sessionId: sessionId);
         for (int turn = 0; turn < 2; turn++)
         {
@@ -474,12 +474,12 @@ internal static class Program
         }
 
         Check("User-Agent identifies the app, not a generic SDK",
-            agents.Count == 2 && agents.TrueForAll(a => a.StartsWith("IntersoenceCybertron/", StringComparison.Ordinal)));
+            agents.Count == 2 && agents.TrueForAll(a => a.StartsWith("IntersoenceSpencetron/", StringComparison.Ordinal)));
         Check("x-opencode-session is sent on every request",
             sessions.Count == 2 && sessions.TrueForAll(s => s == sessionId));
         Check("SessionId is exposed for reuse across turns", client.SessionId == sessionId);
         Check("a generated session id is never empty",
-            NewClient(server.BaseUrl).SessionId.StartsWith("cybertron-", StringComparison.Ordinal));
+            NewClient(server.BaseUrl).SessionId.StartsWith("spencetron-", StringComparison.Ordinal));
     }
 
     private static async Task TestRetryAfterAsync()
@@ -611,7 +611,7 @@ internal static class Program
 
     private static ChatClient NewClient(string baseUrl, bool withKey = true, string? sessionId = null)
     {
-        string path = Path.Combine(Path.GetTempPath(), "cybertron-chat-smoke-key.bin");
+        string path = Path.Combine(Path.GetTempPath(), "spencetron-chat-smoke-key.bin");
         var store = new ApiKeyStore(path);
         if (withKey)
         {

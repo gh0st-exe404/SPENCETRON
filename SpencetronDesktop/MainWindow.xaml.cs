@@ -12,17 +12,17 @@ namespace SpencetronDesktop;
 /// <summary>
 /// Desktop shell around the SPENCETRON web application: the whole SPENCETRON UI
 /// (programs, chat with attachments, brain, resources, live desktop) in its own Windows window,
-/// exactly as served at <c>http://localhost:7717</c> from the Cybertron WSL distribution.
+/// exactly as served at <c>http://localhost:7717</c> from the Spencetron WSL distribution.
 ///
-/// If the control server is not answering, the shell starts <c>cybertron.service</c> inside the
-/// WSL distribution and waits for it before loading the page. <c>CYBERTRON_URL</c> overrides the
+/// If the control server is not answering, the shell starts <c>spencetron.service</c> inside the
+/// WSL distribution and waits for it before loading the page. <c>SPENCETRON_URL</c> overrides the
 /// address for a grid on another machine.
 /// </summary>
 public partial class MainWindow : Window
 {
     private static readonly string AppUrl =
         Environment.GetEnvironmentVariable("SPENCETRON_URL") is { Length: > 0 } custom ? custom
-        : Environment.GetEnvironmentVariable("CYBERTRON_URL") is { Length: > 0 } legacy ? legacy
+        : Environment.GetEnvironmentVariable("SPENCETRON_URL") is { Length: > 0 } legacy ? legacy
         : "http://localhost:7717/";
 
     private readonly HttpClient _probe = new() { Timeout = TimeSpan.FromSeconds(2) };
@@ -162,7 +162,7 @@ public partial class MainWindow : Window
             return true;
         }
 
-        StartCybertronService();
+        StartSpencetronService();
         for (int second = 0; second < 60; second++)
         {
             await Task.Delay(1000);
@@ -194,15 +194,15 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Starts the Cybertron systemd service (and the distribution with it) without a console.</summary>
-    private static void StartCybertronService()
+    /// <summary>Starts the Spencetron systemd service (and the distribution with it) without a console.</summary>
+    private static void StartSpencetronService()
     {
         try
         {
             var info = new ProcessStartInfo
             {
                 FileName = "wsl.exe",
-                Arguments = "-d Cybertron -u root -e systemctl start cybertron",
+                Arguments = "-d Spencetron -u root -e systemctl start spencetron",
                 CreateNoWindow = true,
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden,

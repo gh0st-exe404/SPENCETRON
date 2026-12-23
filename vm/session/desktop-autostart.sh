@@ -8,8 +8,8 @@ xset s off 2>/dev/null
 xset s noblank 2>/dev/null
 xset -dpms 2>/dev/null
 
-wallpaper=/opt/cybertron/vm/assets/wallpaper.png
-[ -r "$wallpaper" ] || wallpaper=/opt/cybertron/vm/assets/wallpaper.svg
+wallpaper=/opt/spencetron/vm/assets/wallpaper.png
+[ -r "$wallpaper" ] || wallpaper=/opt/spencetron/vm/assets/wallpaper.svg
 
 if command -v xfconf-query >/dev/null 2>&1 && [ -r "$wallpaper" ]; then
     # xfdesktop names its backdrop properties after the RandR output
@@ -35,7 +35,7 @@ fi
 # xfdesktop asks before running "untrusted" launchers when gvfs metadata is
 # available; mark ours as trusted (harmless no-op without gvfs).
 if command -v gio >/dev/null 2>&1; then
-    for launcher in "${HOME}"/Desktop/cybertron-*.desktop; do
+    for launcher in "${HOME}"/Desktop/spencetron-*.desktop; do
         [ -f "$launcher" ] || continue
         sum="$(sha256sum "$launcher" | awk '{print $1}')"
         gio set -t string "$launcher" metadata::xfce-exe-checksum "$sum" 2>/dev/null

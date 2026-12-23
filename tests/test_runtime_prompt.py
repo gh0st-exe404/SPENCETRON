@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 
-from cybertron import prompt, tools_server  # noqa: E402
-from cybertron.tools_server import MEMORY_CAP, SERVER_TOOL_NAMES, SERVER_TOOLS, ServerTools  # noqa: E402
+from spencetron import prompt, tools_server  # noqa: E402
+from spencetron.tools_server import MEMORY_CAP, SERVER_TOOL_NAMES, SERVER_TOOLS, ServerTools  # noqa: E402
 
 
 class PromptTests(unittest.IsolatedAsyncioTestCase):
@@ -28,9 +28,9 @@ class PromptTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_identity_environment_and_rules(self):
         text = await self.build()
-        self.assertTrue(text.startswith("You are **Scout**, an AI agent running on CYBERTRON, working as: Research analyst."))
+        self.assertTrue(text.startswith("You are **Scout**, an AI agent running on SPENCETRON, working as: Research analyst."))
         for needle in ("Ubuntu 24.04", "`bot-scout`", "/home/bot-scout", "1440×900", "Chromium", "sudo: not available",
-                       "Internet: available", "Friday, 2026-03-13 09:30", "~/.cybertron/inbox/",
+                       "Internet: available", "Friday, 2026-03-13 09:30", "~/.spencetron/inbox/",
                        "browser_snapshot", '[12] button "Sign in"', "ask_user", "request_human", "memory_write",
                        "brain_read", "Verify, do not assume", "Never print them"):
             self.assertIn(needle, text)
@@ -133,7 +133,7 @@ class ServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(fn["description"])
             self.assertEqual(fn["parameters"]["type"], "object")
             self.assertTrue(set(fn["parameters"]["required"]) <= set(fn["parameters"]["properties"]))
-        from cybertron_common.toolspecs import BOT_TOOLS
+        from spencetron_common.toolspecs import BOT_TOOLS
         self.assertFalse(SERVER_TOOL_NAMES & {t["function"]["name"] for t in BOT_TOOLS})
 
     async def test_brain_read(self):

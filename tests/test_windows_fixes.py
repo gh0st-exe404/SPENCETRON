@@ -34,7 +34,7 @@ def function_body(text, name):
 
 
 def bootstrap_text():
-    match = re.search(r"\$BootstrapScript = @'\n(.*?)\n'@", read("Install-Cybertron.ps1"), re.S)
+    match = re.search(r"\$BootstrapScript = @'\n(.*?)\n'@", read("Install-Spencetron.ps1"), re.S)
     assert match
     return match.group(1) + "\n"
 
@@ -52,7 +52,7 @@ class TestInstallerNoWindowsDrives(unittest.TestCase):
     """#50 / #51 / #57: nothing may depend on /mnt/c or on wslpath output."""
 
     def setUp(self):
-        self.text = read("Install-Cybertron.ps1")
+        self.text = read("Install-Spencetron.ps1")
         self.code = strip_comments(self.text)
 
     def test_no_drvfs_or_wslpath_dependency(self):
@@ -66,15 +66,15 @@ class TestInstallerNoWindowsDrives(unittest.TestCase):
     def test_repository_is_streamed_over_stdin_through_cmd(self):
         body = function_body(self.text, "Send-RepoToDistro")
         self.assertIn("'tar.exe -cf - '", body)
-        self.assertIn("> \"%CYBERTRON_TAR%\"", body)
+        self.assertIn("> \"%SPENCETRON_TAR%\"", body)
         self.assertIn("'tar -xf - -C ' + $LinuxWork", body)
-        self.assertIn("< \"%CYBERTRON_TAR%\"", body)
-        self.assertIn("< \"%CYBERTRON_BOOT%\"", body)
+        self.assertIn("< \"%SPENCETRON_TAR%\"", body)
+        self.assertIn("< \"%SPENCETRON_BOOT%\"", body)
         # binary data never goes through a PowerShell pipeline
         self.assertNotRegex(body, r"\|\s*(&\s*)?'?wsl")
         self.assertIn("cmd.exe", function_body(self.text, "Invoke-CmdLine"))
         # staging area inside the VM is root-only, not the world-writable /tmp or /var/tmp
-        self.assertIn("$LinuxWork = '/opt/cybertron-src'", self.text)
+        self.assertIn("$LinuxWork = '/opt/spencetron-src'", self.text)
         self.assertNotIn("/var/tmp", self.code)
         self.assertNotIn("/tmp/", bootstrap_text())
 
@@ -93,7 +93,7 @@ class TestInstallerNoWindowsDrives(unittest.TestCase):
         self.assertIn("Complete-WslLockdown $distro $Settings", function_body(self.text, "Install-ViaWsl"))
 
     def test_console_and_wsl_encoding(self):
-        for name in ("Install-Cybertron.ps1", "Start-Cybertron.ps1"):
+        for name in ("Install-Spencetron.ps1", "Start-Spencetron.ps1"):
             text = read(name)
             self.assertIn("$env:WSL_UTF8 = '1'", text, name)
             self.assertIn("[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)", text, name)
@@ -106,12 +106,12 @@ class TestDedicatedDistro(unittest.TestCase):
     """#53"""
 
     def setUp(self):
-        self.text = read("Install-Cybertron.ps1")
+        self.text = read("Install-Spencetron.ps1")
 
     def test_default_is_a_dedicated_distribution(self):
-        self.assertIn("[string]$Distro = 'Cybertron'", self.text)
-        self.assertIn("$DefaultDistro = 'Cybertron'", self.text)
-        self.assertIn("[string](Get-Setting $raw 'distro' 'Cybertron')", read("Start-Cybertron.ps1"))
+        self.assertIn("[string]$Distro = 'Spencetron'", self.text)
+        self.assertIn("$DefaultDistro = 'Spencetron'", self.text)
+        self.assertIn("[string](Get-Setting $raw 'distro' 'Spencetron')", read("Start-Spencetron.ps1"))
         body = function_body(self.text, "New-GridDistro")
         self.assertIn("'--install', '-d', $BaseDistro, '--name', $Name, '--no-launch'", body)
         self.assertIn("Test-WslSupportsName $WslVersion", body)
@@ -133,7 +133,7 @@ class TestDedicatedDistro(unittest.TestCase):
         self.assertLess(install.index("Assert-DistroUsable $distro"), install.index("Set-DistroVersion2 $distro"))
         self.assertLess(install.index("Assert-DistroUsable $distro"), install.index("Save-GridConfig"))
         guard = function_body(self.text, "Assert-DistroUsable")
-        for needle in ("$DedicatedMarker", "'/etc/cybertron'", "if (-not $Forced) {", "-Force"):
+        for needle in ("$DedicatedMarker", "'/etc/spencetron'", "if (-not $Forced) {", "-Force"):
             self.assertIn(needle, guard)
         self.assertNotIn("Read-Host", self.text)  # fails closed, also without a console
 
@@ -144,7 +144,7 @@ class TestDedicatedDistro(unittest.TestCase):
 
     def test_uninstall_exists(self):
         for needle in ("[switch]$Uninstall", "[switch]$RemoveDistro", "'--uninstall'",
-                       "sudo bash /opt/cybertron/vm/provision.sh --uninstall"):
+                       "sudo bash /opt/spencetron/vm/provision.sh --uninstall"):
             self.assertIn(needle, self.text)
         body = function_body(self.text, "Remove-WindowsSide")
         self.assertNotIn("-Recurse", body)  # never deletes the distribution's disk below the app folder
@@ -154,7 +154,7 @@ class TestRerunKeepsSettings(unittest.TestCase):
     """#54"""
 
     def setUp(self):
-        self.text = read("Install-Cybertron.ps1")
+        self.text = read("Install-Spencetron.ps1")
 
     def test_saved_settings_are_loaded_and_explicit_options_win(self):
         self.assertIn("$PSBoundParameters", self.text)
@@ -169,7 +169,7 @@ class TestRerunKeepsSettings(unittest.TestCase):
     def test_port_is_only_forced_when_given(self):
         body = function_body(self.text, "Get-ProvisionArgs")
         self.assertIn("if ($Settings.portExplicit) { $list += @('--port', [string]$Settings.port) }", body)
-        self.assertIn("CYBERTRON_PORT", function_body(self.text, "Get-WslServerPort"))
+        self.assertIn("SPENCETRON_PORT", function_body(self.text, "Get-WslServerPort"))
 
     def test_autostart_is_not_removed_by_a_plain_rerun(self):
         self.assertIn("[switch]$NoAutostart", self.text)
@@ -180,7 +180,7 @@ class TestRerunKeepsSettings(unittest.TestCase):
         self.assertIn("if ($wantOn -or $ShortcutExists) { return 'create' }", action)
 
     def test_keepalive_records_its_distribution(self):
-        text = read("Start-Cybertron.ps1")
+        text = read("Start-Spencetron.ps1")
         start = function_body(text, "Start-KeepAlive")
         self.assertIn("-Value @([string]$process.Id, $Distro)", start)
         self.assertIn("Test-KeepAliveStale", start)
@@ -197,7 +197,7 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
                          "Get-WslServerPort", "Complete-WslLockdown", "Send-RepoToDistro", "Invoke-WslProvision")
 
     def setUp(self):
-        self.text = read("Install-Cybertron.ps1")
+        self.text = read("Install-Spencetron.ps1")
         self.code = strip_comments(self.text)
 
     def test_legacy_installation_is_described(self):
@@ -207,7 +207,7 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
             self.assertIn(needle, self.text)
         main = function_body(self.text, "Invoke-Main")
         self.assertIn("Find-LegacyInstall", main)
-        # only looked for when there is no Cybertron installation in the target of the run
+        # only looked for when there is no Spencetron installation in the target of the run
         self.assertLess(main.index("if ($null -eq $settings -or -not $settings.sameTarget) {"),
                         main.index("Find-LegacyInstall"))
         find = function_body(self.text, "Find-LegacyInstall")
@@ -272,11 +272,11 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
         self.assertLess(done.index("Move-LegacyKeepAlive"), done.index("Remove-LegacyWindowsSide"))
         self.assertLess(done.index("Remove-LegacyWindowsSide"), done.index("$Settings.upgradeFrom = ''"))
         verify = function_body(self.text, "Test-NewWindowsSide")
-        for needle in ("'Start-Cybertron.ps1'", "Read-SavedSettings $ConfigPath"):
+        for needle in ("'Start-Spencetron.ps1'", "Read-SavedSettings $ConfigPath"):
             self.assertIn(needle, verify)
         windows = function_body(self.text, "Install-WindowsSide")
         self.assertEqual(windows.count("Complete-WindowsUpgrade $Settings"), 1)
-        for earlier in ("Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-Cybertron.ps1')", "Save-GridConfig $Settings",
+        for earlier in ("Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-Spencetron.ps1')", "Save-GridConfig $Settings",
                         "New-GridShortcut $paths[$key]", "catch {"):
             self.assertLess(windows.index(earlier), windows.index("Complete-WindowsUpgrade $Settings"), earlier)
         # a failure while creating shortcuts leaves the old ones alone
@@ -318,15 +318,15 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
 
     def test_linux_paths_work_before_and_after_the_migration(self):
         # the installer's own staging area does not depend on the installed name
-        self.assertIn("$LinuxWork = '/opt/cybertron-src'", self.text)
-        self.assertIn("$LinuxBootstrap = '/opt/cybertron-bootstrap.sh'", self.text)
+        self.assertIn("$LinuxWork = '/opt/spencetron-src'", self.text)
+        self.assertIn("$LinuxBootstrap = '/opt/spencetron-bootstrap.sh'", self.text)
         port = function_body(self.text, "Get-WslServerPort")
-        for needle in ("'s/^CYBERTRON_PORT=//p', '/etc/cybertron/cybertron.env'",
+        for needle in ("'s/^SPENCETRON_PORT=//p', '/etc/spencetron/spencetron.env'",
                        "'s/^NEONGRID_PORT=//p', '/etc/neongrid/neongrid.env'"):
             self.assertIn(needle, port)
-        self.assertLess(port.index("CYBERTRON_PORT"), port.index("NEONGRID_PORT"))
+        self.assertLess(port.index("SPENCETRON_PORT"), port.index("NEONGRID_PORT"))
         lockdown = function_body(self.text, "Complete-WslLockdown")
-        self.assertIn("@('/opt/cybertron/vm/gridctl', '/opt/neongrid/vm/gridctl')", lockdown)
+        self.assertIn("@('/opt/spencetron/vm/gridctl', '/opt/neongrid/vm/gridctl')", lockdown)
         uninstall = function_body(self.text, "Uninstall-FromWsl")
         self.assertIn("foreach ($candidate in @($script, '/opt/neongrid/vm/provision.sh')) {", uninstall)
         self.assertIn("$LegacyDedicatedMarker", uninstall)
@@ -368,7 +368,7 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
         # under: the installer must find it too, and ask, before anything is copied
         probe = function_body(self.text, "Test-LegacyInsideVm")
         remote = re.search(r"\$remote = '([^']*)'", probe).group(1)
-        self.assertEqual(remote, "if test -e /etc/neongrid || test -e /opt/neongrid ; then if test -d /etc/cybertron ; "
+        self.assertEqual(remote, "if test -e /etc/neongrid || test -e /opt/neongrid ; then if test -d /etc/spencetron ; "
                                  "then exit 0 ; fi ; exit 42 ; fi ; exit 0")
         for changing in ("sudo", "rm ", "mv ", ">", '"'):         # read-only; no double quotes (5.1 mangles them)
             self.assertNotIn(changing, remote)
@@ -400,7 +400,7 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
         self.assertLess(done.index("if (Test-LegacyWindowsSideOurs $Settings) {"), done.index("Move-LegacyKeepAlive"))
         self.assertIn("if ($upgrading -and (Test-LegacyWindowsSideOurs $Settings)) {",
                       function_body(self.text, "Install-WindowsSide"))
-        # a Cybertron installation that is already known is updated without the extra look
+        # a Spencetron installation that is already known is updated without the extra look
         self.assertLess(main.index("if ($null -eq $settings -or -not $settings.sameTarget) {"), look)
 
     def test_mode_ssh_without_a_host_asks_the_neongrid_settings_before_giving_up(self):
@@ -432,7 +432,7 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
         self.assertIn("## Upgrading from NeonGrid", readme)
         section = readme.split("## Upgrading from NeonGrid", 1)[1].split("\n## ", 1)[0]
         for needle in ('wsl --export NeonGrid "$env:USERPROFILE\\NeonGrid-backup.tar"',
-                       "powershell -ExecutionPolicy Bypass -File .\\windows\\Install-Cybertron.ps1 -Force",
+                       "powershell -ExecutionPolicy Bypass -File .\\windows\\Install-Spencetron.ps1 -Force",
                        "ext4.vhdx", "-Mode ssh", "-Distro", "%LOCALAPPDATA%\\NeonGrid", "-Uninstall"):
             self.assertIn(needle, section)
 
@@ -440,13 +440,13 @@ class TestUpgradeFromNeonGrid(unittest.TestCase):
 class TestPowerShellTestScripts(unittest.TestCase):
     def test_present_ascii_and_referenced(self):
         readme = (WINDOWS / "README.md").read_text()
-        for name in ("Test-CybertronScripts.ps1", "Test-InstallFlow.ps1"):
+        for name in ("Test-SpencetronScripts.ps1", "Test-InstallFlow.ps1"):
             text = (WINDOWS / "tests" / name).read_text(encoding="ascii")
-            self.assertIn("Install-Cybertron.ps1", text)
+            self.assertIn("Install-Spencetron.ps1", text)
             self.assertIn(name, readme)
 
     def test_scripts_can_be_dot_sourced_without_running(self):
-        for name in ("Install-Cybertron.ps1", "Start-Cybertron.ps1"):
+        for name in ("Install-Spencetron.ps1", "Start-Spencetron.ps1"):
             text = read(name)
             guard = text.index("if ($MyInvocation.InvocationName -eq '.') { return }")
             exits = [m.start() for m in re.finditer(r"^\s*exit \S+\s*$", text, re.M)]
@@ -459,7 +459,7 @@ class TestPowerShellTestScripts(unittest.TestCase):
 class TestReadme(unittest.TestCase):
     def test_windows_readme_matches_the_behaviour(self):
         text = (WINDOWS / "README.md").read_text()
-        for needle in ("Cybertron", "-Force", "-KeepWindowsDrives", "-NoAutostart", "-Uninstall", "-RemoveDistro",
+        for needle in ("Spencetron", "-Force", "-KeepWindowsDrives", "-NoAutostart", "-Uninstall", "-RemoveDistro",
                        "wsl --update", "read and **write**", "config.json"):
             self.assertIn(needle, text)
         self.assertNotIn("the installer needs `/mnt/c`", text)

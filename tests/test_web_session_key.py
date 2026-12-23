@@ -49,28 +49,28 @@ api.setAuthMode('password');     // this file is about the opt-in password login
 
 // --- no key: nothing changes ---------------------------------------------------------------
 await api.api.get('/api/state');
-check('no_key_no_header', !('X-Cybertron-Key' in calls.at(-1).headers));
+check('no_key_no_header', !('X-Spencetron-Key' in calls.at(-1).headers));
 check('no_key_ticket_url_is_unchanged', await api.ticketUrl('/api/bots/3/vnc') === '/api/bots/3/vnc' && calls.length === 1);
 
 // --- a key from the login reply goes into every request ------------------------------------
 check('set_key_persists', api.setSessionKey('KEY-1') === true && api.sessionKey() === 'KEY-1');
 check('server_without_key_is_fine', api.setSessionKey(undefined) === true && api.sessionKey() === 'KEY-1');
 await api.api.get('/api/state');
-check('get_carries_key', calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-1' && !('X-Cybertron' in calls.at(-1).headers));
+check('get_carries_key', calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-1' && !('X-Spencetron' in calls.at(-1).headers));
 await api.api.post('/api/kill', { on: true });
-check('post_carries_key_and_csrf', calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-1' && calls.at(-1).headers['X-Cybertron'] === '1');
+check('post_carries_key_and_csrf', calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-1' && calls.at(-1).headers['X-Spencetron'] === '1');
 check('key_is_not_in_any_url', calls.every((c) => !c.url.includes('KEY-1')));
 
 // --- another tab signs in: the new key is picked up without a reload -------------------------
-store.set('cybertron.session-key', JSON.stringify('KEY-2'));
+store.set('spencetron.session-key', JSON.stringify('KEY-2'));
 await api.api.get('/api/state');
-check('key_is_read_per_request', calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-2');
+check('key_is_read_per_request', calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-2');
 
 // --- tickets --------------------------------------------------------------------------------
 respond = (call) => (call.url === '/api/ticket' ? json({ ticket: 'T 1/+', expires_in: 30, param: 'ticket' }) : json({}));
 const vnc = await api.ticketUrl('/api/bots/3/vnc');
 check('ticket_request', calls.at(-1).url === '/api/ticket' && calls.at(-1).method === 'POST'
-  && JSON.parse(calls.at(-1).body).path === '/api/bots/3/vnc' && calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-2');
+  && JSON.parse(calls.at(-1).body).path === '/api/bots/3/vnc' && calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-2');
 check('ticket_appended', vnc === '/api/bots/3/vnc?ticket=T%201%2F%2B', vnc);
 const file = await api.ticketUrl('/api/bots/3/file?path=%2Fhome%2Fa%20b.txt');
 check('ticket_path_has_no_query', JSON.parse(calls.at(-1).body).path === '/api/bots/3/file');
@@ -87,7 +87,7 @@ check('ticket_failure_rejects', threw);
 respond = () => new Response(new Blob([new Uint8Array(10)], { type: 'image/png' }), { status: 200 });
 const src = await api.imageUrl('/api/bots/3/screenshot?t=1');
 check('image_is_a_blob_url', src === 'blob:test/10', src);
-check('image_request_carries_key', calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-2' && calls.at(-1).url === '/api/bots/3/screenshot?t=1');
+check('image_request_carries_key', calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-2' && calls.at(-1).url === '/api/bots/3/screenshot?t=1');
 respond = () => new Response('<html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
 threw = false;
 try { await api.imageUrl('/api/bots/3/screenshot'); } catch { threw = true; }
@@ -108,7 +108,7 @@ check('image_error_rejects', threw);
   const stream = new EventStream('/api/events', { onUnauthorized: () => { sseUnauthorized += 1; } });
   stream.start();
   await new Promise((r) => setTimeout(r, 20));
-  check('sse_carries_key', calls.at(-1).url === '/api/events' && calls.at(-1).headers['X-Cybertron-Key'] === 'KEY-2'
+  check('sse_carries_key', calls.at(-1).url === '/api/events' && calls.at(-1).headers['X-Spencetron-Key'] === 'KEY-2'
     && calls.at(-1).headers.Accept === 'text/event-stream');
   check('sse_401_reports_unauthorized', sseUnauthorized === 1);
   stream.stop();
@@ -119,7 +119,7 @@ respond = () => json({ error: 'Not authenticated' }, 401);
 try { await api.api.get('/api/state'); } catch { /* expected */ }
 check('401_forgets_the_key', api.sessionKey() === null && unauthorized === 1, String(api.sessionKey()));
 api.setSessionKey('KEY-3');
-respond = () => { store.set('cybertron.session-key', JSON.stringify('KEY-4')); return json({ error: 'Not authenticated' }, 401); };
+respond = () => { store.set('spencetron.session-key', JSON.stringify('KEY-4')); return json({ error: 'Not authenticated' }, 401); };
 try { await api.api.get('/api/state'); } catch { /* expected */ }
 check('401_keeps_a_key_another_tab_just_stored', api.sessionKey() === 'KEY-4', String(api.sessionKey()));
 respond = () => json({ error: 'Not authenticated' }, 401);
@@ -128,7 +128,7 @@ check('quiet_401_keeps_the_key', api.sessionKey() === 'KEY-4');
 
 // --- logout ---------------------------------------------------------------------------------
 api.clearSessionKey();
-check('clear_removes_key', api.sessionKey() === null && !store.has('cybertron.session-key'));
+check('clear_removes_key', api.sessionKey() === null && !store.has('spencetron.session-key'));
 
 // --- storage blocked: the caller is told the key will not survive the page change ------------
 storageWorks = false;

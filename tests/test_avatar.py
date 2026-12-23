@@ -15,11 +15,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_foundation_support import Harness  # noqa: E402
 from test_pictures import GIF, JPEG, SVG, padded_png, webp  # noqa: E402
 
-from cybertron import bots as bots_mod  # noqa: E402
-from cybertron.botd_client import make_png  # noqa: E402
-from cybertron.db import Database  # noqa: E402
+from spencetron import bots as bots_mod  # noqa: E402
+from spencetron.botd_client import make_png  # noqa: E402
+from spencetron.db import Database  # noqa: E402
 
-H = {"X-Cybertron": "1"}
+H = {"X-Spencetron": "1"}
 PNG = make_png(128, 128)
 PNG2 = make_png(128, 128, accent=(255, 120, 0))
 

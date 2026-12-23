@@ -1,5 +1,5 @@
 """CDP browser tools against a real local Chrome/Chromium (headless). Skipped when no
-browser is installed. Set CYBERTRON_TEST_BROWSER to point at a specific binary."""
+browser is installed. Set SPENCETRON_TEST_BROWSER to point at a specific binary."""
 
 import asyncio
 import os
@@ -18,15 +18,15 @@ for sub in ("common", "botd"):
 
 from aiohttp import web  # noqa: E402
 
-from cybertron_botd.browser import normalize_url, parse_key  # noqa: E402
-from cybertron_botd.config import Config  # noqa: E402
-from cybertron_botd.result import ToolError  # noqa: E402
-from cybertron_botd.tools import ToolRunner  # noqa: E402
+from spencetron_botd.browser import normalize_url, parse_key  # noqa: E402
+from spencetron_botd.config import Config  # noqa: E402
+from spencetron_botd.result import ToolError  # noqa: E402
+from spencetron_botd.tools import ToolRunner  # noqa: E402
 
 
 def find_test_browser():
     candidates = [
-        os.environ.get("CYBERTRON_TEST_BROWSER", ""),
+        os.environ.get("SPENCETRON_TEST_BROWSER", ""),
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         shutil.which("google-chrome-stable") or "",

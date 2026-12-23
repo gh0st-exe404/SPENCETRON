@@ -14,7 +14,7 @@ from test_foundation_support import H, PASSWORD, TOKEN, Harness  # noqa: E402
 
 import aiohttp  # noqa: E402
 
-from cybertron import vnc  # noqa: E402
+from spencetron import vnc  # noqa: E402
 
 
 class ApiCase(unittest.IsolatedAsyncioTestCase):
@@ -86,7 +86,7 @@ class AuthTests(ApiCase):
 
     async def test_csrf_header_and_origin(self):
         await self.h.setup_and_login()
-        await self.call("POST", "/api/kill", {"on": False}, headers={}, expect=403)             # no X-Cybertron
+        await self.call("POST", "/api/kill", {"on": False}, headers={}, expect=403)             # no X-Spencetron
         await self.call("POST", "/api/kill", {"on": False}, headers={**H, "Origin": "https://evil.example"}, expect=403)
         await self.call("POST", "/api/kill", {"on": False}, headers={**H, "Origin": "null"}, expect=403)
         host = f"{self.c.host}:{self.c.port}"
@@ -553,7 +553,7 @@ class ResourceTests(ApiCase):
         url = f"/api/bots/{bot['id']}/resources"
         for res in ({"name": ""}, {"name": "x", "kind": "weird"}, {"name": "x", "env": {"lower": "v"}},
                     {"name": "x", "env": {"A": "line1\nINJECTED=1"}}, {"name": "x", "env": {"PATH": "/evil"}},
-                    {"name": "x", "env": {"LD_PRELOAD": "/x.so"}}, {"name": "x", "env": {"CYBERTRON_X": "1"}},
+                    {"name": "x", "env": {"LD_PRELOAD": "/x.so"}}, {"name": "x", "env": {"SPENCETRON_X": "1"}},
                     {"name": "x", "env": {"1BAD": "v"}}, {"name": "x", "env": ["A=1"]}, "nope"):
             await self.call("PUT", url, {"resources": [res]}, expect=400)
         await self.call("PUT", url, {"resources": "nope"}, expect=400)
@@ -600,8 +600,8 @@ class FileTests(ApiCase):
         resp = await self.c.put(f"/api/bots/{bid}/file", params={"path": "data set.bin"}, data=payload, headers=H)
         self.assertEqual(resp.status, 200, await resp.text())
         out = await resp.json()
-        self.assertEqual((out["size"], out["path"]), (200_000, "/home/bot-scout/.cybertron/inbox/data set.bin"))
-        inbox = await self.call("GET", f"/api/bots/{bid}/files?path=/home/bot-scout/.cybertron/inbox")
+        self.assertEqual((out["size"], out["path"]), (200_000, "/home/bot-scout/.spencetron/inbox/data set.bin"))
+        inbox = await self.call("GET", f"/api/bots/{bid}/files?path=/home/bot-scout/.spencetron/inbox")
         self.assertEqual([(e["name"], e["size"]) for e in inbox["entries"]], [("data set.bin", 200_000)])
         dl = await self.c.get(f"/api/bots/{bid}/file", params={"path": out["path"]})
         self.assertEqual(dl.status, 200)
@@ -618,7 +618,7 @@ class FileTests(ApiCase):
         self.assertEqual(resp.status, 403)                                            # CSRF header required
 
     async def test_upload_size_limit(self):
-        from cybertron import api_bots
+        from spencetron import api_bots
         bot = await self.h.make_bot()
         old = api_bots.MAX_UPLOAD
         api_bots.MAX_UPLOAD = 100_000
@@ -633,7 +633,7 @@ class FileTests(ApiCase):
             self.assertEqual(resp.status, 413)
         finally:
             api_bots.MAX_UPLOAD = old
-        inbox = await self.call("GET", f"/api/bots/{bot['id']}/files?path=.cybertron/inbox")
+        inbox = await self.call("GET", f"/api/bots/{bot['id']}/files?path=.spencetron/inbox")
         self.assertEqual(inbox["entries"], [])
 
 

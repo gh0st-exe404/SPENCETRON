@@ -16,18 +16,18 @@ documents, Windows `.exe`/`.dll`), and fix common problems.
 
 | Way | How |
 | --- | --- |
-| **Desktop exe (recommended)** | Double-click `dist\SPENCETRON.exe`. It opens the full Cybertron UI in a native window. |
+| **Desktop exe (recommended)** | Double-click `dist\SPENCETRON.exe`. It opens the full Spencetron UI in a native window. |
 | **Browser** | Open `http://localhost:7717` on this PC. |
 
 Notes:
 
-- The exe is self-contained (no .NET install needed). It requires the **Cybertron WSL
+- The exe is self-contained (no .NET install needed). It requires the **Spencetron WSL
   distribution** on this machine and the Microsoft Edge WebView2 Runtime (pre-installed on
   Windows 11).
-- If the Cybertron server is not running, the exe shows a splash screen, starts
-  `cybertron.service` inside WSL automatically, and loads the UI when it is ready. If it still
+- If the Spencetron server is not running, the exe shows a splash screen, starts
+  `spencetron.service` inside WSL automatically, and loads the UI when it is ready. If it still
   cannot connect, click **Retry**.
-- `CYBERTRON_URL` environment variable overrides the address (for a grid on another machine).
+- `SPENCETRON_URL` environment variable overrides the address (for a grid on another machine).
 - The exe is unsigned, so Windows may show "unknown publisher" the first time: click **More info
   → Run anyway**.
 - After an update, press **Ctrl+F5** in the window (or close and reopen the exe) to load the new
@@ -35,7 +35,7 @@ Notes:
 
 ---
 
-## 2. The Cybertron screen at a glance
+## 2. The Spencetron screen at a glance
 
 - **Top bar** — app name, grid status (PC name, number of programs, how many are working),
   **Grid View**, **Settings**, **Kill** (emergency stop for all programs).
@@ -108,14 +108,14 @@ Draft attachments appear above the message box. Documents and programs show as a
   characters per document** and **48,000 characters across all documents of one message**. Extra
   text is marked as truncated.
 - The original `.docx` is saved in the program's inbox
-  (`~/.cybertron/inbox/chat-<date>-<id>-<n>.docx`) so the program can read the rest with its own
+  (`~/.spencetron/inbox/chat-<date>-<id>-<n>.docx`) so the program can read the rest with its own
   tools (Python, shell, etc.).
 - In the chat transcript the document appears as a **chip with its name and size**; click it to
   download the original file.
 
 ### What happens to an uploaded `.exe` / `.dll` (binary analysis)
 
-- The program is **never executed**. Cybertron parses the PE header and gives the model a static
+- The program is **never executed**. Spencetron parses the PE header and gives the model a static
   analysis summary:
   - PE format (PE32 / PE32+), machine (x86 / x64 / ARM64), kind (executable / DLL), subsystem,
     compile timestamp
@@ -133,8 +133,8 @@ Draft attachments appear above the message box. Documents and programs show as a
 
 ### Large files (above 64 MB, up to 1 GB)
 
-- Files over 64 MB are stored by the Cybertron server on disk under
-  `/var/lib/cybertron/attachments/` (not in the SQLite database, which has a ~1 GB per-value
+- Files over 64 MB are stored by the Spencetron server on disk under
+  `/var/lib/spencetron/attachments/` (not in the SQLite database, which has a ~1 GB per-value
   limit). Download and deletion work exactly the same.
 - Uploading a 1 GB file over the local connection can take some seconds; the inbox copy to the
   program is allowed up to 1 GB as well.
@@ -170,7 +170,7 @@ Open **Settings → Providers** (top bar) to view and edit providers.
 - **Local server** (loopback URL such as `http://localhost:11434/v1`) needs no API key. Local
   Ollama models are installed in WSL (`qwen2.5:3b`, `qwen2.5:7b`, `qwen2.5:14b`,
   `llama3.1:8b`) and can be used when you want to work offline.
-- Keys are stored in Cybertron's database on the server and are never displayed again. Do not
+- Keys are stored in Spencetron's database on the server and are never displayed again. Do not
   paste keys into chat messages or brain files.
 
 ---
@@ -231,7 +231,7 @@ model without vision, a warning appears — the pictures still reach the program
 
 | Problem | Fix |
 | --- | --- |
-| Exe shows "Cybertron is not reachable" | Click **Retry**. If WSL was stopped, start it: `wsl.exe -d Cybertron -u root -e systemctl start cybertron`. Check status with `wsl.exe -d Cybertron -u root -e systemctl status cybertron`. |
+| Exe shows "Spencetron is not reachable" | Click **Retry**. If WSL was stopped, start it: `wsl.exe -d Spencetron -u root -e systemctl start spencetron`. Check status with `wsl.exe -d Spencetron -u root -e systemctl status spencetron`. |
 | App shows old UI after an update | Press **Ctrl+F5** in the window, or close and reopen the exe. |
 | Windows blocks the exe ("unknown publisher") | The exe is unsigned: **More info → Run anyway**, or sign it for your organisation. |
 | "X is not a PNG, JPEG, GIF or WebP image, a Word (.docx) document or a Windows (.exe/.dll) program" | Unsupported or damaged file. Save old `.doc` files as `.docx`; use PNG/JPEG/GIF/WebP for images. |
@@ -246,15 +246,15 @@ model without vision, a warning appears — the pictures still reach the program
 ### Useful commands (for admins)
 
 ```powershell
-# Start / restart the Cybertron server in WSL
-wsl.exe -d Cybertron -u root -e systemctl restart cybertron
+# Start / restart the Spencetron server in WSL
+wsl.exe -d Spencetron -u root -e systemctl restart spencetron
 
 # Server logs
-wsl.exe -d Cybertron -u root -e journalctl -u cybertron -n 80 --no-pager
+wsl.exe -d Spencetron -u root -e journalctl -u spencetron -n 80 --no-pager
 
 # Where data lives inside WSL
-#   /var/lib/cybertron/grid.db          database (providers, bots, chats, keys)
-#   /var/lib/cybertron/attachments/     chat attachments larger than 64 MB
+#   /var/lib/spencetron/grid.db          database (providers, bots, chats, keys)
+#   /var/lib/spencetron/attachments/     chat attachments larger than 64 MB
 #   /home/bot-<slug>/                   each program's desktop files and inbox
 ```
 
@@ -274,5 +274,5 @@ wsl.exe -d Cybertron -u root -e journalctl -u cybertron -n 80 --no-pager
 
 ---
 
-*For technical details see `SPEC.md` in the Cybertron repository (`/opt/cybertron` inside WSL).
+*For technical details see `SPEC.md` in the Spencetron repository (`/opt/spencetron` inside WSL).
 For the desktop exe see `README.md` in this folder.*

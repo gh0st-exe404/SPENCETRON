@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generates windows/cybertron.ico (the shortcut icon) with the standard library only.
+"""Generates windows/spencetron.ico (the shortcut icon) with the standard library only.
 
     python3 windows/make-icon.py [output.ico]
 
-The icon is the Cybertron mark: a cyan diamond with an orange core on a dark
+The icon is the Spencetron mark: a cyan diamond with an orange core on a dark
 tile. Each size is stored as a PNG entry (supported by Windows Vista and later).
 The generated file is committed; re-run this only to change the artwork.
 """
@@ -114,7 +114,7 @@ def ico(images):
 
 
 def main():
-    target = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "cybertron.ico")
+    target = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "spencetron.ico")
     images = [(size, png(size)) for size in SIZES]
     with open(target, "wb") as handle:
         handle.write(ico(images))

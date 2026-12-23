@@ -1,6 +1,6 @@
 """Registers, tests or removes the local-model provider. Runs INSIDE the grid VM.
 
-`cybertron local-llm` on the Mac pipes this file into `python3 -` in the VM (the Mac needs no
+`spencetron local-llm` on the Mac pipes this file into `python3 -` in the VM (the Mac needs no
 Python), so it talks to the control server on the VM's own loopback. Standard library only.
 
     python3 - register --port P --base-url URL --model NAME --context N --max-output N
@@ -32,7 +32,7 @@ def call(port, method, path, body=None, timeout=15):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=data, method=method)
     req.add_header("Accept", "application/json")
-    req.add_header("X-Cybertron", "1")
+    req.add_header("X-Spencetron", "1")
     if data is not None:
         req.add_header("Content-Type", "application/json")
     # no proxy: this is the VM's own loopback

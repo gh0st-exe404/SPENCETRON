@@ -1,6 +1,6 @@
 // Global settings modal (SPEC §5 "Global settings"): LLM providers, shared brain, shared
 // resources (the same editor as a program's Resources tab), audit log,
-// account (change password, logout; with CYBERTRON_AUTH=none neither exists and the tab only says
+// account (change password, logout; with SPENCETRON_AUTH=none neither exists and the tab only says
 // how the grid is reached).
 
 import { api, listOf, unwrap, errorText, setSessionKey, clearSessionKey, fetchHost } from '../api.js';

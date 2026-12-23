@@ -17,8 +17,8 @@ from test_foundation_support import H, Harness  # noqa: E402
 
 import mock_mcp  # noqa: E402
 
-from cybertron import mcp  # noqa: E402
-from cybertron.db import Database  # noqa: E402
+from spencetron import mcp  # noqa: E402
+from spencetron.db import Database  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MOCK = str(ROOT / "scripts" / "mock_mcp.py")
@@ -177,7 +177,7 @@ class ConfigTests(Case):
             http_res(ok, disabled_tools="echo"), http_res(ok, disabled_tools=[1]),
             stdio_res(command=""), stdio_res(command="a\nb"), stdio_res(args="--flag"), stdio_res(args=[1]),
             stdio_res(args=["x"] * 65), stdio_res(env={"PATH": "/evil"}), stdio_res(env={"LD_PRELOAD": "/x.so"}),
-            stdio_res(env={"lower": "v"}), stdio_res(env={"A": "1\nB=2"}), stdio_res(env={"CYBERTRON_X": "1"}),
+            stdio_res(env={"lower": "v"}), stdio_res(env={"A": "1\nB=2"}), stdio_res(env={"SPENCETRON_X": "1"}),
             stdio_res(cwd="/etc"), stdio_res(cwd="../../etc"), stdio_res(cwd="a/../../b"),
         ]
         for res in bad:
@@ -380,7 +380,7 @@ class MiddlewareTests(Case):
                   ("POST", "%s/%d/mcp/test" % (SHARED, shared["id"]), None)]
         port = self.h.client.server.port
         for method, path, body in writes:
-            # no X-Cybertron header (a cross-site form or fetch cannot set it)
+            # no X-Spencetron header (a cross-site form or fetch cannot set it)
             await self.call(method, path, body, headers={}, expect=403)
             # a foreign Origin
             await self.call(method, path, body, headers={**H, "Origin": "http://evil.example"}, expect=403)
@@ -401,7 +401,7 @@ class MiddlewareTests(Case):
 class MigrationTests(unittest.TestCase):
     def test_old_database_gains_the_mcp_columns(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "cybertron.db")
+            path = os.path.join(tmp, "spencetron.db")
             conn = sqlite3.connect(path)
             conn.executescript(
                 "CREATE TABLE resources(id INTEGER PRIMARY KEY, bot_id INTEGER, name TEXT, kind TEXT, location TEXT,"

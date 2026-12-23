@@ -15,7 +15,7 @@ export const state = {
   browser: '',
   auth: '', // 'none' (no login) | 'password'
   bind: '', // address the server listens on
-  allowFrom: [], // CYBERTRON_ALLOW_FROM: who may connect besides the grid machine itself
+  allowFrom: [], // SPENCETRON_ALLOW_FROM: who may connect besides the grid machine itself
   kill: false,
   conn: 'connecting', // connecting | live | offline
   bots: new Map(), // id → Bot

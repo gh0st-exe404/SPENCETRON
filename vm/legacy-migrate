@@ -1,17 +1,17 @@
 #!/usr/bin/python3
-"""legacy-migrate - turns an installed NeonGrid into Cybertron, in place.
+"""legacy-migrate - turns an installed NeonGrid into Spencetron, in place.
 
-Cybertron used to be called NeonGrid. Everything an installation leaves on the
+Spencetron used to be called NeonGrid. Everything an installation leaves on the
 machine carried that name: /opt/neongrid, /etc/neongrid, /var/lib/neongrid, the
 account "neongrid", the neongrid*.service units, the nft table "inet neongrid",
 sudoers and policy files. vm/provision.sh calls this tool so that installing
-Cybertron over a NeonGrid keeps every bot (account, home, browser profile,
+Spencetron over a NeonGrid keeps every bot (account, home, browser profile,
 brain files, database, providers, resources, routines, sudo and internet
 settings):
 
     legacy-migrate check              refuse early (exit 4), before anything is
                                       touched, whatever `run` would refuse later:
-                                      both a NeonGrid and a Cybertron installation
+                                      both a NeonGrid and a Spencetron installation
                                       contain data; a directory that has to be
                                       renamed is a mount point or not a directory;
                                       a file exists under both names and differs;
@@ -30,7 +30,7 @@ settings):
     legacy-migrate purge              `provision.sh --uninstall`: remove whatever
                                       is left under the old names
     legacy-migrate uninstall-check    `provision.sh --uninstall`: exit 4 when both
-                                      a NeonGrid and a Cybertron installation
+                                      a NeonGrid and a Spencetron installation
                                       contain data (read-only)
 
 Rules it follows:
@@ -43,7 +43,7 @@ Rules it follows:
     machine looked like before the first run: which desktops were enabled,
     and a copy of the old /etc/neongrid).
 
-Output: progress on stderr ("[cybertron] migrate: ..."), ONE JSON object on
+Output: progress on stderr ("[spencetron] migrate: ..."), ONE JSON object on
 stdout. Exit 0 ok, 1 error, 2 usage, 4 refused.
 
 Testing (same convention as gridctl): DRY_RUN=1 executes no command; they are
@@ -76,9 +76,9 @@ import tempfile
 import time
 
 OLD = "neongrid"
-NEW = "cybertron"
+NEW = "spencetron"
 OLD_TITLE = "NeonGrid"
-NEW_TITLE = "Cybertron"
+NEW_TITLE = "Spencetron"
 BOT_GROUP = "ngbots"          # unchanged by the rename
 SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
 
@@ -817,7 +817,7 @@ def step_units(carry_dropins: bool = True) -> None:
 
 
 def step_firewall() -> None:
-    """The old nft table goes; `gridctl firewall-sync` loads `inet cybertron`
+    """The old nft table goes; `gridctl firewall-sync` loads `inet spencetron`
     during provisioning. No bot process exists in between (step_stop)."""
     rc, _, _ = run(["nft", "list", "table", "inet", OLD], check=False, timeout=30)
     if rc != 0:
@@ -1041,7 +1041,7 @@ def split_value(rest: str) -> tuple:
 
 
 def rewrite_config_text(text: str) -> str:
-    """NEONGRID_<KEY>= becomes CYBERTRON_<KEY>= (active and commented-out
+    """NEONGRID_<KEY>= becomes SPENCETRON_<KEY>= (active and commented-out
     assignments; the value of a commented-out one is left as it is); the
     product name and its paths in other comments follow. VALUES are
     not rewritten (a host name or a secret may legitimately contain the old
@@ -1164,7 +1164,7 @@ def step_config() -> None:
 
 
 def step_homes(src: str) -> None:
-    """~/.neongrid -> ~/.cybertron and the old launchers, done BY each bot
+    """~/.neongrid -> ~/.spencetron and the old launchers, done BY each bot
     account (vm/session/home-migrate.sh), never by root inside a bot's home."""
     script = os.path.join(src or "", "vm", "session", "home-migrate.sh")
     try:
@@ -1184,7 +1184,7 @@ def step_homes(src: str) -> None:
             proc = subprocess.run(
                 ["/bin/bash", "-s"], input=body, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 universal_newlines=True,
-                env={"HOME": P(home), "PATH": "/usr/bin:/bin", "CYBERTRON_ALLOW_ROOT": "1"})
+                env={"HOME": P(home), "PATH": "/usr/bin:/bin", "SPENCETRON_ALLOW_ROOT": "1"})
             rc, out, err = proc.returncode, proc.stdout, proc.stderr
         else:
             info = user_info(user)
@@ -1275,7 +1275,7 @@ def cmd_check() -> dict:
 
 
 def cmd_uninstall_check() -> dict:
-    """provision.sh --uninstall removes NeonGrid and Cybertron alike. Two
+    """provision.sh --uninstall removes NeonGrid and Spencetron alike. Two
     installations that both hold data (never one that is half way through its
     migration) need the operator's explicit word for that. Read-only."""
     old_data = data_files(OLD_ETC, OLD_DATA, OLD_ENV_NAME)

@@ -10,8 +10,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 
-from cybertron import scheduler  # noqa: E402
-from cybertron.scheduler import ScheduleError, Scheduler, from_iso, next_run, parse_schedule, to_iso  # noqa: E402
+from spencetron import scheduler  # noqa: E402
+from spencetron.scheduler import ScheduleError, Scheduler, from_iso, next_run, parse_schedule, to_iso  # noqa: E402
 
 
 def nxt(expr, *moment):

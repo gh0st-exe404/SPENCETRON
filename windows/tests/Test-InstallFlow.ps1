@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs the install / update / uninstall flow of Install-Cybertron.ps1,
+    Runs the install / update / uninstall flow of Install-Spencetron.ps1,
     including the upgrade of an existing NeonGrid installation (WSL and ssh
     mode), against a simulated wsl.exe / ssh.exe. Needs no WSL, installs nothing
     and only writes below %TEMP%:
@@ -12,7 +12,7 @@
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $windowsDir = Split-Path -Parent $here
-$sandbox = Join-Path $env:TEMP ('cybertron-flow-' + [Guid]::NewGuid().ToString('N'))
+$sandbox = Join-Path $env:TEMP ('spencetron-flow-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path (Join-Path $sandbox 'tmp') -Force)
 $realLocalAppData = $env:LOCALAPPDATA
 $realTemp = $env:TEMP
@@ -31,7 +31,7 @@ function Check([string]$Name, $Actual, $Expected) {
     }
 }
 
-. (Join-Path $windowsDir 'Install-Cybertron.ps1')
+. (Join-Path $windowsDir 'Install-Spencetron.ps1')
 
 # A stand-in repository, so the test does not depend on the real vm/provision.sh.
 $RepoRoot = Join-Path $sandbox 'repo'
@@ -58,7 +58,7 @@ function Reset-World($Version) {
         sshFailCode = 0                 # not 0: ssh.exe cannot reach the VM and ends with this code
     }
     # (test folders below the sandbox, never a real installation)
-    Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Cybertron') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Spencetron') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'NeonGrid') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $sandbox 'shell') -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -107,22 +107,22 @@ function Invoke-FakeLinux($D, [string[]]$Command) {
         '^mkdir -m 700 (\S+)$' { $D.files[$Matches[1]] = 1; return @{ code = 0; out = @() } }
         '^rm -rf (.+)$' { foreach ($p in $Matches[1].Split(' ')) { $D.files.Remove($p) }; return @{ code = 0; out = @() } }
         '^grep -qiE \S+ /etc/wsl\.conf$' { if ($D.lockConfigured) { return @{ code = 0; out = @() } } else { return @{ code = 1; out = @() } } }
-        '^/opt/(cybertron|neongrid)/vm/gridctl wsl-lockdown$' { return @{ code = 0; out = @() } }
+        '^/opt/(spencetron|neongrid)/vm/gridctl wsl-lockdown$' { return @{ code = 0; out = @() } }
         '^grep -q drvfs /proc/mounts$' { if ($D.drvfs) { return @{ code = 0; out = @() } } else { return @{ code = 1; out = @() } } }
         '^grep -qsx enabled /proc/sys/fs/binfmt_misc/WSLInterop' { if ($D.interop) { return @{ code = 0; out = @() } } else { return @{ code = 1; out = @() } } }
         '^grep -qs -e --uninstall (\S+)$' { if ($D.files.ContainsKey($Matches[1])) { return @{ code = 0; out = @() } } else { return @{ code = 1; out = @() } } }
-        '^sed -n s/\^CYBERTRON_PORT=//p /etc/cybertron/cybertron\.env$' {
-            if ($D.files.ContainsKey('/etc/cybertron')) { return @{ code = 0; out = @($D.port) } }
-            return @{ code = 2; out = @('sed: cannot read /etc/cybertron/cybertron.env: No such file or directory') }
+        '^sed -n s/\^SPENCETRON_PORT=//p /etc/spencetron/spencetron\.env$' {
+            if ($D.files.ContainsKey('/etc/spencetron')) { return @{ code = 0; out = @($D.port) } }
+            return @{ code = 2; out = @('sed: cannot read /etc/spencetron/spencetron.env: No such file or directory') }
         }
         '^sed -n s/\^NEONGRID_PORT=//p /etc/neongrid/neongrid\.env$' {
             if ($D.files.ContainsKey('/etc/neongrid')) { return @{ code = 0; out = @($D.port) } }
             return @{ code = 2; out = @('sed: cannot read /etc/neongrid/neongrid.env: No such file or directory') }
         }
-        '^bash /opt/cybertron-bootstrap\.sh staged /opt/cybertron-src ?(.*)$' {
+        '^bash /opt/spencetron-bootstrap\.sh staged /opt/spencetron-src ?(.*)$' {
             $extra = $Matches[1]
             [void]$W.provisionRuns.Add($extra)
-            if (-not $D.files.ContainsKey('/opt/cybertron-src') -or -not $D.files.ContainsKey('/opt/cybertron-bootstrap.sh')) { return @{ code = 127; out = @() } }
+            if (-not $D.files.ContainsKey('/opt/spencetron-src') -or -not $D.files.ContainsKey('/opt/spencetron-bootstrap.sh')) { return @{ code = 127; out = @() } }
             if (-not $D.systemd) { $D.pendingSystemd = $true; return @{ code = 3; out = @() } }
             if ($W.provisionFailCode -ne 0) { return @{ code = $W.provisionFailCode; out = @() } }
             if ($D.files.ContainsKey('/etc/neongrid') -and $W.provisionKeepsLegacy) {
@@ -134,9 +134,9 @@ function Invoke-FakeLinux($D, [string[]]$Command) {
                 foreach ($old in @('/etc/neongrid', '/opt/neongrid', '/opt/neongrid/vm/provision.sh', '/opt/neongrid/vm/gridctl')) { $D.files.Remove($old) }
                 if ($D.files.ContainsKey('/etc/.neongrid-dedicated')) {
                     $D.files.Remove('/etc/.neongrid-dedicated')
-                    $D.files['/etc/.cybertron-dedicated'] = 1
+                    $D.files['/etc/.spencetron-dedicated'] = 1
                 }
-                $D.files['/etc/cybertron'] = 1
+                $D.files['/etc/spencetron'] = 1
             }
             if ($extra -match '--port (\d+)') { $D.port = $Matches[1] }
             if ($W.provisionLocksDown -and $extra -notmatch '--wsl-keep-windows-drives') {
@@ -145,8 +145,8 @@ function Invoke-FakeLinux($D, [string[]]$Command) {
             }
             return @{ code = 0; out = @() }
         }
-        '^bash /opt/(cybertron|neongrid)/vm/provision\.sh --uninstall$' {
-            foreach ($old in @('/etc/cybertron', '/etc/neongrid', '/opt/neongrid', '/opt/neongrid/vm/provision.sh', '/opt/neongrid/vm/gridctl', '/home/bot-alpha/brain')) { $D.files.Remove($old) }
+        '^bash /opt/(spencetron|neongrid)/vm/provision\.sh --uninstall$' {
+            foreach ($old in @('/etc/spencetron', '/etc/neongrid', '/opt/neongrid', '/opt/neongrid/vm/provision.sh', '/opt/neongrid/vm/gridctl', '/home/bot-alpha/brain')) { $D.files.Remove($old) }
             return @{ code = 0; out = @() }
         }
     }
@@ -210,7 +210,7 @@ function Invoke-Streamed([string]$Exe, [string[]]$Arguments) {
         }
         [void]$W.sshRuns.Add($remote)
         # the new provision.sh migrates a NeonGrid it finds
-        if ($remote -like 'sudo bash ./cybertron-bootstrap.sh *') { $W.vmLegacy = $false }
+        if ($remote -like 'sudo bash ./spencetron-bootstrap.sh *') { $W.vmLegacy = $false }
         return 0
     }
     if ($Exe -ne 'wsl.exe') { throw "unexpected program: $Exe" }
@@ -231,17 +231,17 @@ function New-GridShortcut([string]$Path, [string]$Arguments, [string]$Descriptio
 }
 function Invoke-CmdLine([string]$CommandLine, [string]$WorkingDirectory) {
     [void]$W.log.Add('CMD ' + $CommandLine)
-    if ($CommandLine -match '^tar\.exe -c(z)?f - .* \. > "%CYBERTRON_TAR%"$') {
+    if ($CommandLine -match '^tar\.exe -c(z)?f - .* \. > "%SPENCETRON_TAR%"$') {
         if ($WorkingDirectory -ne $RepoRoot) { throw 'tar must run inside the repository' }
         return 0
     }
-    if ($CommandLine -match '^wsl\.exe -d (\S+) -u root --exec tar -xf - -C /opt/cybertron-src --no-same-owner --no-same-permissions < "%CYBERTRON_TAR%"$') {
-        if (-not (Find-Distro $Matches[1]).files.ContainsKey('/opt/cybertron-src')) { return 2 }
+    if ($CommandLine -match '^wsl\.exe -d (\S+) -u root --exec tar -xf - -C /opt/spencetron-src --no-same-owner --no-same-permissions < "%SPENCETRON_TAR%"$') {
+        if (-not (Find-Distro $Matches[1]).files.ContainsKey('/opt/spencetron-src')) { return 2 }
         return 0
     }
-    if ($CommandLine -match '^wsl\.exe -d (\S+) -u root --exec dd of=/opt/cybertron-bootstrap\.sh status=none < "%CYBERTRON_BOOT%"$') {
-        if (-not (Test-Path -LiteralPath $env:CYBERTRON_BOOT)) { throw 'bootstrap file missing' }
-        (Find-Distro $Matches[1]).files['/opt/cybertron-bootstrap.sh'] = 1
+    if ($CommandLine -match '^wsl\.exe -d (\S+) -u root --exec dd of=/opt/spencetron-bootstrap\.sh status=none < "%SPENCETRON_BOOT%"$') {
+        if (-not (Test-Path -LiteralPath $env:SPENCETRON_BOOT)) { throw 'bootstrap file missing' }
+        (Find-Distro $Matches[1]).files['/opt/spencetron-bootstrap.sh'] = 1
         return 0
     }
     throw "unexpected cmd line: $CommandLine"
@@ -279,25 +279,25 @@ try {
     $W.distros['Ubuntu-24.04'].files['/home/me/work'] = 1
     $err = Invoke-Installer @{}
     Check '1 no error' $err ''
-    Check '1 dedicated distro created' ($null -ne (Find-Distro 'Cybertron')) $true
-    Check '1 used --name' (Log-Has '^--install -d Ubuntu-24\.04 --name Cybertron --no-launch$') $true
+    Check '1 dedicated distro created' ($null -ne (Find-Distro 'Spencetron')) $true
+    Check '1 used --name' (Log-Has '^--install -d Ubuntu-24\.04 --name Spencetron --no-launch$') $true
     Check '1 personal distro never addressed' (Log-Has '(-d|--terminate|--unregister|--export|--set-version) Ubuntu-24\.04( |$)(?!--name)') $false
     Check '1 personal distro untouched' @($W.distros['Ubuntu-24.04'].files.Keys) @('/home/me/work')
     Check '1 no wslpath, no /mnt' (Log-Has 'wslpath|/mnt/') $false
     Check '1 no --shutdown needed' (Log-Has '^--shutdown$') $false
     Check '1 provision ran twice (systemd restart) without --port' @($W.provisionRuns) @('', '')
-    Check '1 marker written' (Find-Distro 'Cybertron').files.ContainsKey('/etc/.cybertron-dedicated') $true
-    Check '1 staging cleaned up' ((Find-Distro 'Cybertron').files.ContainsKey('/opt/cybertron-src') -or (Find-Distro 'Cybertron').files.ContainsKey('/opt/cybertron-bootstrap.sh')) $false
-    Check '1 lock-down in effect' @((Find-Distro 'Cybertron').drvfs, (Find-Distro 'Cybertron').interop) @($false, $false)
+    Check '1 marker written' (Find-Distro 'Spencetron').files.ContainsKey('/etc/.spencetron-dedicated') $true
+    Check '1 staging cleaned up' ((Find-Distro 'Spencetron').files.ContainsKey('/opt/spencetron-src') -or (Find-Distro 'Spencetron').files.ContainsKey('/opt/spencetron-bootstrap.sh')) $false
+    Check '1 lock-down in effect' @((Find-Distro 'Spencetron').drvfs, (Find-Distro 'Spencetron').interop) @($false, $false)
     $c = Read-Config
-    Check '1 config' @($c.mode, $c.distro, $c.port, $c.createdDistro, $c.keepWindowsDrives) @('wsl', 'Cybertron', 7717, $true, $false)
-    Check '1 launcher copied' (Test-Path -LiteralPath (Join-Path $AppDir 'Start-Cybertron.ps1')) $true
+    Check '1 config' @($c.mode, $c.distro, $c.port, $c.createdDistro, $c.keepWindowsDrives) @('wsl', 'Spencetron', 7717, $true, $false)
+    Check '1 launcher copied' (Test-Path -LiteralPath (Join-Path $AppDir 'Start-Spencetron.ps1')) $true
     Check '1 temp files removed' @(Get-ChildItem -LiteralPath $env:TEMP -Force).Count 0
     Check '1 fresh install: no upgrade recorded, nothing of NeonGrid created' @($c.upgradeFrom, (Test-Path -LiteralPath $LegacyAppDir), (Test-Shortcut 'old' 'desktop')) @('', $false, $false)
     Check '1 shortcuts, no autostart' @((Test-Shortcut 'new' 'desktop'), (Test-Shortcut 'new' 'programs'), (Test-Shortcut 'new' 'startup')) @($true, $true, $false)
 
     # 2. plain re-run = update of the same distro, nothing recreated, port untouched
-    (Find-Distro 'Cybertron').port = '7800'     # changed inside the VM meanwhile
+    (Find-Distro 'Spencetron').port = '7800'     # changed inside the VM meanwhile
     $err = Invoke-Installer @{}
     Check '2 no error' $err ''
     Check '2 nothing installed' (Log-Has '^--install|^--import|^--unregister') $false
@@ -318,26 +318,26 @@ try {
     $mine = New-FakeDistro 'Ubuntu-24.04'
     $mine.wslVersion = '1'
     $err = Invoke-Installer @{ Distro = 'Ubuntu-24.04' }
-    Check '4 refused' ($err -like "*already exists and was not created by Cybertron*-Distro Ubuntu-24.04 -Force*") $true
+    Check '4 refused' ($err -like "*already exists and was not created by Spencetron*-Distro Ubuntu-24.04 -Force*") $true
     Check '4 not converted, not provisioned, not restarted' (Log-Has '--set-version|bash|--terminate|--shutdown|touch|mkdir') $false
     Check '4 no config written' (Test-Path -LiteralPath $ConfigPath) $false
     $err = Invoke-Installer @{ Distro = 'Ubuntu-24.04'; Force = $true }
     Check '4b -Force installs' $err ''
     Check '4b converted to WSL 2' $mine.wslVersion '2'
-    Check '4b not marked as dedicated' @($mine.files.ContainsKey('/etc/.cybertron-dedicated'), (Read-Config).createdDistro) @($false, $false)
+    Check '4b not marked as dedicated' @($mine.files.ContainsKey('/etc/.spencetron-dedicated'), (Read-Config).createdDistro) @($false, $false)
     $err = Invoke-Installer @{}
-    Check '4c update needs no -Force (distro from config, /etc/cybertron present)' $err ''
+    Check '4c update needs no -Force (distro from config, /etc/spencetron present)' $err ''
     $err = Invoke-Installer @{ Uninstall = $true; RemoveDistro = $true }
-    Check '4d -RemoveDistro refuses a personal distro' ($err -like '*was not created by the Cybertron installer*') $true
+    Check '4d -RemoveDistro refuses a personal distro' ($err -like '*was not created by the Spencetron installer*') $true
     Check '4d still registered' ($null -ne (Find-Distro 'Ubuntu-24.04')) $true
     Check '4d windows side kept' (Test-Path -LiteralPath $ConfigPath) $true
     $err = Invoke-Installer @{ Uninstall = $true }
     Check '4e uninstall without Linux uninstaller stops' ($err -like '*has no uninstaller*add -Force*') $true
     Check '4e windows side kept' (Test-Path -LiteralPath $ConfigPath) $true
-    $mine.files['/opt/cybertron/vm/provision.sh'] = 1
+    $mine.files['/opt/spencetron/vm/provision.sh'] = 1
     $err = Invoke-Installer @{ Uninstall = $true }
     Check '4f uninstall' $err ''
-    Check '4f Linux side removed, distro kept and not terminated' @($mine.files.ContainsKey('/etc/cybertron'), ($null -ne (Find-Distro 'Ubuntu-24.04')), (Log-Has '^--terminate|^--unregister')) @($false, $true, $false)
+    Check '4f Linux side removed, distro kept and not terminated' @($mine.files.ContainsKey('/etc/spencetron'), ($null -ne (Find-Distro 'Ubuntu-24.04')), (Log-Has '^--terminate|^--unregister')) @($false, $true, $false)
     Check '4f windows side removed' (Test-Path -LiteralPath $AppDir) $false
 
     # 5. old WSL (no --name)
@@ -350,8 +350,8 @@ try {
     $err = Invoke-Installer @{}
     Check '5b export/import route' $err ''
     Check '5b order' @($W.log | Where-Object { $_ -match '^--(install|export|import|unregister)' } | ForEach-Object { $_.Split(' ')[0] }) @('--install', '--export', '--import', '--unregister')
-    Check '5b only Cybertron remains' @($W.distros.Keys) @('Cybertron')
-    Check '5b imported below the app folder' (Log-Has ('^--import Cybertron ' + [regex]::Escape((Join-Path $AppDir 'distro')) + ' ')) $true
+    Check '5b only Spencetron remains' @($W.distros.Keys) @('Spencetron')
+    Check '5b imported below the app folder' (Log-Has ('^--import Spencetron ' + [regex]::Escape((Join-Path $AppDir 'distro')) + ' ')) $true
     Check '5b created' (Read-Config).createdDistro $true
 
     # 6. failed provisioning is remembered: plain re-run continues with the same custom target
@@ -382,19 +382,19 @@ try {
     Check '8 lock-down applied by provision.sh: no extra restart' @($W.log | Where-Object { $_ -match '^--terminate' }).Count 1
     Remove-Item -LiteralPath $ConfigPath -Force      # even with the settings lost ...
     $err = Invoke-Installer @{}
-    Check '8b re-run without config finds its own distro' @($err, @($W.distros.Keys), (Read-Config).createdDistro) @('', @('Cybertron'), $true)
+    Check '8b re-run without config finds its own distro' @($err, @($W.distros.Keys), (Read-Config).createdDistro) @('', @('Spencetron'), $true)
     $err = Invoke-Installer @{ Uninstall = $true; RemoveDistro = $true }
     Check '8c removed' @($err, $W.distros.Count, (Test-Path -LiteralPath $AppDir)) @('', 0, $false)
 
     # 9. systemd never comes up while other distributions run: no silent wsl --shutdown
     Reset-World '2.5.9'
     [void](New-FakeDistro 'Work')
-    $W.running = @('Work', 'Cybertron')
+    $W.running = @('Work', 'Spencetron')
     $W.systemdBroken = $true
     $err = Invoke-Installer @{}
     Check '9 asks instead of shutting everything down' ($err -like '*other distributions are running: Work*wsl --shutdown*') $true
     Check '9 no shutdown' (Log-Has '^--shutdown$') $false
-    $W.running = @('Cybertron')
+    $W.running = @('Spencetron')
     $err = Invoke-Installer @{}
     Check '9b alone: shutdown is used' (Log-Has '^--shutdown$') $true
 
@@ -415,19 +415,19 @@ try {
     Check '10b upgrade' $err ''
     Check '10b same distribution, no second one' @($W.distros.Keys) @('NeonGrid')
     Check '10b never created, exported, imported or unregistered' (Log-Has $destructive) $false
-    Check '10b provisioned once inside the old distribution with the saved options' @(@($W.provisionRuns), (Log-Has '^-d NeonGrid -u root --exec bash /opt/cybertron-bootstrap\.sh staged /opt/cybertron-src --with-node$')) @(@('--with-node'), $true)
-    Check '10b Linux side migrated, bot data still there' @($old.files.ContainsKey('/etc/cybertron'), $old.files.ContainsKey('/etc/neongrid'), $old.files.ContainsKey('/home/bot-alpha/brain')) @($true, $false, $true)
-    Check '10b still the installer''s own distribution' @($old.files.ContainsKey('/etc/.cybertron-dedicated'), $old.files.ContainsKey('/etc/.neongrid-dedicated')) @($true, $false)
+    Check '10b provisioned once inside the old distribution with the saved options' @(@($W.provisionRuns), (Log-Has '^-d NeonGrid -u root --exec bash /opt/spencetron-bootstrap\.sh staged /opt/spencetron-src --with-node$')) @(@('--with-node'), $true)
+    Check '10b Linux side migrated, bot data still there' @($old.files.ContainsKey('/etc/spencetron'), $old.files.ContainsKey('/etc/neongrid'), $old.files.ContainsKey('/home/bot-alpha/brain')) @($true, $false, $true)
+    Check '10b still the installer''s own distribution' @($old.files.ContainsKey('/etc/.spencetron-dedicated'), $old.files.ContainsKey('/etc/.neongrid-dedicated')) @($true, $false)
     $c = Read-Config
     Check '10b settings carried over' @($c.mode, $c.distro, $c.port, $c.withNode, $c.keepWindowsDrives, $c.createdDistro, $c.upgradeFrom) @('wsl', 'NeonGrid', 7800, $true, $false, $true, '')
-    Check '10b Cybertron launcher and shortcuts, autostart kept' @((Test-Path -LiteralPath (Join-Path $AppDir 'Start-Cybertron.ps1')), (Test-Shortcut 'new' 'desktop'), (Test-Shortcut 'new' 'programs'), (Test-Shortcut 'new' 'startup')) @($true, $true, $true, $true)
+    Check '10b Spencetron launcher and shortcuts, autostart kept' @((Test-Path -LiteralPath (Join-Path $AppDir 'Start-Spencetron.ps1')), (Test-Shortcut 'new' 'desktop'), (Test-Shortcut 'new' 'programs'), (Test-Shortcut 'new' 'startup')) @($true, $true, $true, $true)
     Check '10b NeonGrid shortcuts and launcher removed' @((Test-Shortcut 'old' 'desktop'), (Test-Shortcut 'old' 'programs'), (Test-Shortcut 'old' 'startup'), (Test-LegacyFile 'Start-NeonGrid.ps1'), (Test-LegacyFile 'neongrid.ico'), (Test-LegacyFile 'config.json'), (Test-LegacyFile 'keepalive.pid')) @($false, $false, $false, $false, $false, $false, $false)
     Check '10b the disk of the distribution is where it was' @((Test-LegacyFile 'distro\ext4.vhdx'), (Get-Content -LiteralPath (Join-Path $LegacyAppDir 'distro\ext4.vhdx') -Raw).Trim()) @($true, 'disk')
     Check '10b running keep-alive taken over' ((Get-Content -LiteralPath $KeepAlivePidFile) -join '|') '999999|NeonGrid'
     $err = Invoke-Installer @{}
     Check '10c re-run after the upgrade is a normal update (no -Force)' @($err, @($W.distros.Keys), @($W.provisionRuns), (Log-Has $destructive)) @('', @('NeonGrid'), @('--with-node'), $false)
     Check '10c disk still there, config unchanged' @((Test-LegacyFile 'distro\ext4.vhdx'), (Read-Config).distro, (Read-Config).port, (Read-Config).upgradeFrom) @($true, 'NeonGrid', 7800, '')
-    $old.files['/opt/cybertron/vm/provision.sh'] = 1
+    $old.files['/opt/spencetron/vm/provision.sh'] = 1
     $err = Invoke-Installer @{ Uninstall = $true }
     Check '10d a later uninstall leaves the disk and the distribution alone' @($err, (Test-LegacyFile 'distro\ext4.vhdx'), @($W.distros.Keys), (Log-Has '--unregister')) @('', $true, @('NeonGrid'), $false)
 
@@ -439,7 +439,7 @@ try {
     $err = Invoke-Installer @{ Force = $true; NoAutostart = $true }
     Check '11 provisioning failed' ($err -like '*Provisioning failed (exit code 1)*') $true
     Check '11 NeonGrid side complete' @((Test-LegacyFile 'config.json'), (Test-LegacyFile 'Start-NeonGrid.ps1'), (Test-LegacyFile 'keepalive.pid'), (Test-Shortcut 'old' 'desktop'), (Test-Shortcut 'old' 'startup'), (Test-LegacyFile 'distro\ext4.vhdx')) @($true, $true, $true, $true, $true, $true)
-    Check '11 no Cybertron launcher or shortcut yet' @((Test-Path -LiteralPath (Join-Path $AppDir 'Start-Cybertron.ps1')), (Test-Shortcut 'new' 'desktop')) @($false, $false)
+    Check '11 no Spencetron launcher or shortcut yet' @((Test-Path -LiteralPath (Join-Path $AppDir 'Start-Spencetron.ps1')), (Test-Shortcut 'new' 'desktop')) @($false, $false)
     Check '11 the started upgrade is remembered' @((Read-Config).distro, (Read-Config).upgradeFrom) @('NeonGrid', 'NeonGrid')
     $W.provisionFailCode = 0
     $err = Invoke-Installer @{}
@@ -457,7 +457,7 @@ try {
     Check '12b upgrade' @($err, @($W.distros.Keys), @($W.provisionRuns), (Log-Has $destructive)) @('', @('Grid2'), @('--wsl-keep-windows-drives'), $false)
     $c = Read-Config
     Check '12b settings' @($c.distro, $c.port, $c.keepWindowsDrives, $c.createdDistro, $c.upgradeFrom) @('Grid2', 7811, $true, $false, '')
-    Check '12b not turned into a dedicated distribution' $old.files.ContainsKey('/etc/.cybertron-dedicated') $false
+    Check '12b not turned into a dedicated distribution' $old.files.ContainsKey('/etc/.spencetron-dedicated') $false
     Check '12b -NoShortcuts -NoAutostart: old ones gone, none created' @((Test-Shortcut 'old' 'desktop'), (Test-Shortcut 'old' 'startup'), (Test-Shortcut 'new' 'desktop'), (Test-Shortcut 'new' 'startup')) @($false, $false, $false, $false)
     # ... and when the NeonGrid settings are lost: found inside the named distribution
     Reset-World '2.5.9'
@@ -476,8 +476,8 @@ try {
     Check '13 asks first' @(($err -like '*existing NeonGrid installation was found in the VM grid@10.0.0.5*snapshot*Nothing was changed*-Force*'), (Log-Has $changes)) @($true, $false)
     $err = Invoke-Installer @{ Force = $true }
     Check '13b upgrade over ssh' $err ''
-    Check '13b same VM, saved ssh port' @((Log-Has '^scp\.exe -P 2222 cybertron-src\.tgz cybertron-bootstrap\.sh grid@10\.0\.0\.5:$'), (Log-Has '^ssh\.exe -t -p 2222 grid@10\.0\.0\.5 ')) @($true, $true)
-    Check '13b new provisioning, saved options, stored allow list kept' ($W.sshRuns[0] -like 'sudo bash ./cybertron-bootstrap.sh tgz ./cybertron-src.tgz --allow-from-default=* --with-node *') $true
+    Check '13b same VM, saved ssh port' @((Log-Has '^scp\.exe -P 2222 spencetron-src\.tgz spencetron-bootstrap\.sh grid@10\.0\.0\.5:$'), (Log-Has '^ssh\.exe -t -p 2222 grid@10\.0\.0\.5 ')) @($true, $true)
+    Check '13b new provisioning, saved options, stored allow list kept' ($W.sshRuns[0] -like 'sudo bash ./spencetron-bootstrap.sh tgz ./spencetron-src.tgz --allow-from-default=* --with-node *') $true
     Check '13b no WSL distribution involved' @($W.distros.Count, (Log-Has '^-d |--install')) @(0, $false)
     $c = Read-Config
     Check '13b settings carried over' @($c.mode, $c.sshHost, $c.sshPort, $c.address, $c.port, $c.withNode, $c.upgradeFrom) @('ssh', 'grid@10.0.0.5', 2222, '10.0.0.5', 7801, $true, '')
@@ -489,24 +489,24 @@ try {
     Reset-World '2.5.9'
     $old = New-LegacyDistro 'NeonGrid' $true
     New-LegacyWindowsSide @{ mode = 'wsl'; distro = 'NeonGrid'; sshHost = ''; sshPort = 22; address = 'localhost'; port = 7717; withNode = $false; keepWindowsDrives = $false; createdDistro = $true }
-    $new = New-FakeDistro 'Cybertron'
-    $new.files['/etc/cybertron'] = 1
+    $new = New-FakeDistro 'Spencetron'
+    $new.files['/etc/spencetron'] = 1
     $err = Invoke-Installer @{ Force = $true }
-    Check '14 refuses, even with -Force' ($err -like '*Two installations were found*-Distro NeonGrid*-Distro Cybertron*') $true
+    Check '14 refuses, even with -Force' ($err -like '*Two installations were found*-Distro NeonGrid*-Distro Spencetron*') $true
     Check '14 nothing changed' @((Log-Has $changes), (Test-Path -LiteralPath $ConfigPath), (Test-LegacyFile 'config.json')) @($false, $false, $true)
     $err = Invoke-Installer @{ Uninstall = $true }
     Check '14b uninstall does not guess either' @(($err -like '*Two installations were found*'), (Log-Has $changes), (Test-LegacyFile 'config.json')) @($true, $false, $true)
     $err = Invoke-Installer @{ Distro = 'NeonGrid'; Force = $true }
-    Check '14c named: the NeonGrid one is upgraded, the other one is not addressed' @($err, (Read-Config).distro, (Log-Has '(-d|--terminate|--unregister) Cybertron( |$)'), $old.files.ContainsKey('/etc/cybertron')) @('', 'NeonGrid', $false, $true)
-    # Cybertron settings exist for another target: the NeonGrid installation is left alone
+    Check '14c named: the NeonGrid one is upgraded, the other one is not addressed' @($err, (Read-Config).distro, (Log-Has '(-d|--terminate|--unregister) Spencetron( |$)'), $old.files.ContainsKey('/etc/spencetron')) @('', 'NeonGrid', $false, $true)
+    # Spencetron settings exist for another target: the NeonGrid installation is left alone
     Reset-World '2.5.9'
     $old = New-LegacyDistro 'NeonGrid' $true
     New-LegacyWindowsSide @{ mode = 'wsl'; distro = 'NeonGrid'; sshHost = ''; sshPort = 22; address = 'localhost'; port = 7717; withNode = $false; keepWindowsDrives = $false; createdDistro = $true }
-    $err = Invoke-Installer @{ Distro = 'Cybertron' }
-    Check '14d explicit new installation next to it' @($err, ($null -ne (Find-Distro 'Cybertron')), (Log-Has '(-d|--terminate|--unregister) NeonGrid( |$)')) @('', $true, $false)
+    $err = Invoke-Installer @{ Distro = 'Spencetron' }
+    Check '14d explicit new installation next to it' @($err, ($null -ne (Find-Distro 'Spencetron')), (Log-Has '(-d|--terminate|--unregister) NeonGrid( |$)')) @('', $true, $false)
     Check '14d NeonGrid side untouched' @((Test-LegacyFile 'config.json'), (Test-LegacyFile 'Start-NeonGrid.ps1'), (Test-Shortcut 'old' 'desktop'), $old.files.ContainsKey('/etc/neongrid')) @($true, $true, $true, $true)
     $err = Invoke-Installer @{}
-    Check '14e plain re-run updates Cybertron only' @($err, (Read-Config).distro, (Log-Has '(-d|--terminate|--unregister) NeonGrid( |$)'), (Test-LegacyFile 'config.json')) @('', 'Cybertron', $false, $true)
+    Check '14e plain re-run updates Spencetron only' @($err, (Read-Config).distro, (Log-Has '(-d|--terminate|--unregister) NeonGrid( |$)'), (Test-LegacyFile 'config.json')) @('', 'Spencetron', $false, $true)
 
     # 15. no NeonGrid settings left, only its distribution
     Reset-World '2.5.9'
@@ -523,7 +523,7 @@ try {
     $mine = New-FakeDistro 'NeonGrid'
     $mine.files['/home/me/work'] = 1
     $err = Invoke-Installer @{}
-    Check '15d not an installation: fresh install next to it' @($err, ($null -ne (Find-Distro 'Cybertron')), @($mine.files.Keys), (Read-Config).distro) @('', $true, @('/home/me/work'), 'Cybertron')
+    Check '15d not an installation: fresh install next to it' @($err, ($null -ne (Find-Distro 'Spencetron')), @($mine.files.Keys), (Read-Config).distro) @('', $true, @('/home/me/work'), 'Spencetron')
     # the settings name a distribution that is gone: nothing is created in its place
     Reset-World '2.5.9'
     New-LegacyWindowsSide @{ mode = 'wsl'; distro = 'NeonGrid'; sshHost = ''; sshPort = 22; address = 'localhost'; port = 7717; withNode = $false; keepWindowsDrives = $false; createdDistro = $true }
@@ -538,7 +538,7 @@ try {
     $old.drvfs = $true      # so that the lock-down has something to do
     New-LegacyWindowsSide @{ mode = 'wsl'; distro = 'NeonGrid'; sshHost = ''; sshPort = 22; address = 'localhost'; port = 7717; withNode = $false; keepWindowsDrives = $false; createdDistro = $true }
     $err = Invoke-Installer @{ Force = $true }
-    Check '16 works before the Linux migration' @($err, (Read-Config).port, (Log-Has '--exec /opt/neongrid/vm/gridctl wsl-lockdown$'), (Log-Has '--exec /opt/cybertron/vm/gridctl ')) @('', 7822, $true, $false)
+    Check '16 works before the Linux migration' @($err, (Read-Config).port, (Log-Has '--exec /opt/neongrid/vm/gridctl wsl-lockdown$'), (Log-Has '--exec /opt/spencetron/vm/gridctl ')) @('', 7822, $true, $false)
 
     # 17. -Uninstall of a NeonGrid installation that was never upgraded
     Reset-World '2.5.9'
@@ -562,7 +562,7 @@ try {
     Check '18 looked once, with the saved ssh port' @($W.sshProbes.Count, (Log-Has '^ssh\.exe -p 2222 grid@192\.168\.64\.20 if test -e /etc/neongrid ')) @(1, $true)
     $err = Invoke-Installer @{ Mode = 'ssh'; SshHost = 'grid@192.168.64.20'; Force = $true }
     Check '18b upgrade' $err ''
-    Check '18b the new address, the saved ssh port and options' @((Log-Has '^scp\.exe -P 2222 cybertron-src\.tgz cybertron-bootstrap\.sh grid@192\.168\.64\.20:$'), ($W.sshRuns[0] -like 'sudo bash ./cybertron-bootstrap.sh tgz ./cybertron-src.tgz --allow-from-default=* --with-node *'), (Log-Has '192\.168\.64\.12')) @($true, $true, $false)
+    Check '18b the new address, the saved ssh port and options' @((Log-Has '^scp\.exe -P 2222 spencetron-src\.tgz spencetron-bootstrap\.sh grid@192\.168\.64\.20:$'), ($W.sshRuns[0] -like 'sudo bash ./spencetron-bootstrap.sh tgz ./spencetron-src.tgz --allow-from-default=* --with-node *'), (Log-Has '192\.168\.64\.12')) @($true, $true, $false)
     $c = Read-Config
     Check '18b settings carried over to the new address' @($c.mode, $c.sshHost, $c.sshPort, $c.address, $c.port, $c.withNode, $c.upgradeFrom) @('ssh', 'grid@192.168.64.20', 2222, '192.168.64.20', 7801, $true, '')
     Check '18b Windows side replaced, autostart carried over' @((Test-LegacyFile 'config.json'), (Test-LegacyFile 'Start-NeonGrid.ps1'), (Test-Shortcut 'old' 'desktop'), (Test-Shortcut 'old' 'startup'), (Test-Shortcut 'new' 'desktop'), (Test-Shortcut 'new' 'startup')) @($false, $false, $false, $false, $true, $true)
@@ -615,7 +615,7 @@ try {
     $left = New-FakeDistro 'NeonGrid'
     $left.files['/etc/.neongrid-dedicated'] = 1
     $err = Invoke-Installer @{}
-    Check '20 a fresh installation in its own distribution, without -Force' @($err, ($null -ne (Find-Distro 'Cybertron')), (Read-Config).distro, (Read-Config).upgradeFrom) @('', $true, 'Cybertron', '')
+    Check '20 a fresh installation in its own distribution, without -Force' @($err, ($null -ne (Find-Distro 'Spencetron')), (Read-Config).distro, (Read-Config).upgradeFrom) @('', $true, 'Spencetron', '')
     Check '20 nothing was put into the old distribution' @((Log-Has '^-d NeonGrid -u root --exec (bash|touch|mkdir|rm)'), @($left.files.Keys)) @($false, @('/etc/.neongrid-dedicated'))
 }
 finally {

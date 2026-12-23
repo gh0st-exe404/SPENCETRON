@@ -1,21 +1,21 @@
 """Opt-in live test of the macOS launcher: a real, throw-away grid VM on this Mac.
 
-Skipped unless CYBERTRON_LIVE_MAC=1 on an Apple silicon Mac with limactl. Run it with
+Skipped unless SPENCETRON_LIVE_MAC=1 on an Apple silicon Mac with limactl. Run it with
 
     make test-mac-live
 
-It installs a separate grid (its own CYBERTRON_HOME in a new folder under $HOME, a port other than
+It installs a separate grid (its own SPENCETRON_HOME in a new folder under $HOME, a port other than
 7717, a small VM), checks status, the UI and what the VM can see of the Mac, stops and starts it,
 and always uninstalls it again, also when a step fails or the run is interrupted with Ctrl-C
 (press it once and wait: the clean-up takes up to a few minutes). If uninstall fails, the VM is
 stopped and deleted with the Lima the launcher itself used, processes still running from the
-throw-away home are ended, and only then is the home removed. A real installation (~/.cybertron)
+throw-away home are ended, and only then is the home removed. A real installation (~/.spencetron)
 is never touched. Takes about 3 to 10 minutes (the Ubuntu image comes from Lima's download cache
 after the first time).
 
-    CYBERTRON_LIVE_PARENT   folder for the throw-away home (default $HOME; keep it short: Lima's
+    SPENCETRON_LIVE_PARENT   folder for the throw-away home (default $HOME; keep it short: Lima's
                             sockets live inside it and macOS allows 104 characters for those)
-    CYBERTRON_LIVE_PORT     the UI port (default 7737; 7717 is refused)
+    SPENCETRON_LIVE_PORT     the UI port (default 7737; 7717 is refused)
 """
 from __future__ import annotations
 
@@ -34,12 +34,12 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CLI = REPO / "mac" / "cybertron"
+CLI = REPO / "mac" / "spencetron"
 LIMACTL = shutil.which("limactl") or next((p for p in ("/opt/homebrew/bin/limactl", "/usr/local/bin/limactl")
                                            if os.access(p, os.X_OK)), None)
-ENABLED = os.environ.get("CYBERTRON_LIVE_MAC") == "1"
+ENABLED = os.environ.get("SPENCETRON_LIVE_MAC") == "1"
 APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
-PORT = int(os.environ.get("CYBERTRON_LIVE_PORT") or 7737)
+PORT = int(os.environ.get("SPENCETRON_LIVE_PORT") or 7737)
 
 
 def launcher_limactl(home: Path) -> str | None:
@@ -94,10 +94,10 @@ def teardown(home: Path, env: dict, cli: Path = CLI, timeout: int = 600) -> list
     if proc.returncode != 0:
         problems.append("uninstall failed (%d): %s" % (proc.returncode, (proc.stdout + proc.stderr)[-1500:]))
         limactl = launcher_limactl(home)
-        if (home / "lima" / "cybertron").exists() and limactl:
+        if (home / "lima" / "spencetron").exists() and limactl:
             lima_env = dict(env, LIMA_HOME=str(home / "lima"))
             for verb in ("stop", "delete"):
-                subprocess.run([limactl, verb, "--force", "cybertron"], env=lima_env, capture_output=True,
+                subprocess.run([limactl, verb, "--force", "spencetron"], env=lima_env, capture_output=True,
                                timeout=300)
     left = end_processes(home)
     if left:
@@ -115,7 +115,7 @@ def no_proxy_get(url, timeout=5):
         return resp.status, resp.read().decode("utf-8", "replace")
 
 
-@unittest.skipUnless(ENABLED, "live Mac test: set CYBERTRON_LIVE_MAC=1 (or run make test-mac-live)")
+@unittest.skipUnless(ENABLED, "live Mac test: set SPENCETRON_LIVE_MAC=1 (or run make test-mac-live)")
 @unittest.skipUnless(APPLE_SILICON, "needs an Apple silicon Mac")
 @unittest.skipUnless(LIMACTL, "needs limactl")
 class TestMacLive(unittest.TestCase):
@@ -126,18 +126,18 @@ class TestMacLive(unittest.TestCase):
         self.outside_before = None
         self.cleaned = False
         self.assertNotEqual(PORT, 7717, "the live test never uses the default port")
-        parent = Path(os.environ.get("CYBERTRON_LIVE_PARENT") or os.path.expanduser("~"))
-        sock = parent / ".ctl-XXXXXXXX" / "lima" / "cybertron" / "ssh.sock.0123456789abcdef"
-        self.assertLess(len(str(sock)), 104, "CYBERTRON_LIVE_PARENT is too long for Lima's sockets")
+        parent = Path(os.environ.get("SPENCETRON_LIVE_PARENT") or os.path.expanduser("~"))
+        sock = parent / ".ctl-XXXXXXXX" / "lima" / "spencetron" / "ssh.sock.0123456789abcdef"
+        self.assertLess(len(str(sock)), 104, "SPENCETRON_LIVE_PARENT is too long for Lima's sockets")
         self.outside_before = self.outside()
         self.home = Path(tempfile.mkdtemp(prefix=".ctl-", dir=str(parent)))
         self.addCleanup(self.cleanup)
-        self.assertNotEqual(self.home.resolve(), (Path.home() / ".cybertron").resolve())
+        self.assertNotEqual(self.home.resolve(), (Path.home() / ".spencetron").resolve())
         self.env = {
             "HOME": str(Path.home()),
             "PATH": "%s:/usr/bin:/bin:/usr/sbin:/sbin" % os.path.dirname(LIMACTL),
-            "CYBERTRON_HOME": str(self.home),
-            "CYBERTRON_NO_OPEN": "1",
+            "SPENCETRON_HOME": str(self.home),
+            "SPENCETRON_NO_OPEN": "1",
             "TERM": "dumb",
         }
 
@@ -155,9 +155,9 @@ class TestMacLive(unittest.TestCase):
     def outside():
         """What a separate home must never touch: the real app, ~/.lima, a LaunchAgent of its own."""
         out = []
-        for path in (Path.home() / "Applications" / "Cybertron.app", Path.home() / ".lima"):
+        for path in (Path.home() / "Applications" / "Spencetron.app", Path.home() / ".lima"):
             out.append((str(path), path.stat().st_mtime if path.exists() else None))
-        out.append(sorted(p.name for p in (Path.home() / "Library" / "LaunchAgents").glob("*cybertron.grid.ctl-*")))
+        out.append(sorted(p.name for p in (Path.home() / "Library" / "LaunchAgents").glob("*spencetron.grid.ctl-*")))
         return out
 
     def cli(self, *args, timeout=600, check=True):
@@ -190,8 +190,8 @@ class TestMacLive(unittest.TestCase):
     def test_install_status_isolation_stop_start_uninstall(self):
         proc = self.cli("install", "--port", str(PORT), "--cpus", "2", "--memory", "4", "--disk", "20",
                         "--no-open", "--yes", timeout=1800)
-        self.assertIn("Cybertron is ready", proc.stdout)
-        self.assertTrue((self.home / "Applications" / "Cybertron.app").is_dir())
+        self.assertIn("Spencetron is ready", proc.stdout)
+        self.assertTrue((self.home / "Applications" / "Spencetron.app").is_dir())
         self.assertEqual(self.outside(), self.outside_before, "the install wrote outside its home")
 
         st = self.status()
@@ -211,7 +211,7 @@ class TestMacLive(unittest.TestCase):
                         "http://192.168.5.2:%d/api/auth" % PORT, check=False)
         self.assertNotEqual(proc.returncode, 0, "the VM reached the Mac's loopback: %s" % proc.stdout)
         # the only port forward is the UI
-        forwards = subprocess.run([LIMACTL, "list", "--format", "{{json .Config.PortForwards}}", "cybertron"],
+        forwards = subprocess.run([LIMACTL, "list", "--format", "{{json .Config.PortForwards}}", "spencetron"],
                                   env=dict(self.env, LIMA_HOME=str(self.home / "lima")), capture_output=True,
                                   text=True, timeout=60).stdout
         rules = json.loads(forwards)
@@ -235,7 +235,7 @@ class TeardownTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="ctl-teardown-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = self.tmp / ".ctl-test"
-        (self.home / "lima" / "cybertron").mkdir(parents=True)
+        (self.home / "lima" / "spencetron").mkdir(parents=True)
         self.log = self.tmp / "calls"
         self.cli = self.tmp / "cli.sh"
         self.cli.write_text("#!/bin/bash\necho \"cli $*\" >> '%s'\nexit 1\n" % self.log)
@@ -247,15 +247,15 @@ class TeardownTests(unittest.TestCase):
     def test_the_launchers_own_lima_is_used_and_stray_processes_are_ended(self):
         (self.home / "config").write_text("PORT=7737\nLIMACTL=%s\n" % self.limactl)
         # stands in for a Lima host agent still running from the home
-        stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(self.home / "lima" / "cybertron" / "ha")])
+        stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(self.home / "lima" / "spencetron" / "ha")])
         self.addCleanup(stray.kill)
         problems = teardown(self.home, {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}, cli=self.cli, timeout=30)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("uninstall failed", problems[0])
         calls = self.log.read_text().splitlines()
         self.assertEqual(calls[0], "cli uninstall --yes")
-        self.assertEqual(calls[1:], ["limactl stop --force cybertron LIMA_HOME=%s" % (self.home / "lima"),
-                                     "limactl delete --force cybertron LIMA_HOME=%s" % (self.home / "lima")])
+        self.assertEqual(calls[1:], ["limactl stop --force spencetron LIMA_HOME=%s" % (self.home / "lima"),
+                                     "limactl delete --force spencetron LIMA_HOME=%s" % (self.home / "lima")])
         self.assertIsNotNone(stray.poll())
         self.assertFalse(self.home.exists())
 

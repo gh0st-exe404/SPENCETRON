@@ -1,6 +1,6 @@
 """Shared fixtures for the foundation tests (not a test module itself).
 
-Builds the real aiohttp application with CYBERTRON_FAKE-style backends and a small fake Runtime
+Builds the real aiohttp application with SPENCETRON_FAKE-style backends and a small fake Runtime
 injected through ``create_app(runtime_factory=...)``.
 """
 
@@ -20,10 +20,10 @@ for sub in ("server", "common"):
 import aiohttp  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from cybertron import serialize  # noqa: E402
-from cybertron.app import create_app  # noqa: E402
+from spencetron import serialize  # noqa: E402
+from spencetron.app import create_app  # noqa: E402
 
-H = {"X-Cybertron": "1"}
+H = {"X-Spencetron": "1"}
 PASSWORD = "correct horse battery"
 TOKEN = "setup-token-for-tests"
 

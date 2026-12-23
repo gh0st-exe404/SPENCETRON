@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""gridctl - Cybertron root helper (SPEC section 2).
+"""gridctl - Spencetron root helper (SPEC section 2).
 
-The control server (user "cybertron") runs this through
-    sudo -n /opt/cybertron/vm/gridctl <command> [args...]
+The control server (user "spencetron") runs this through
+    sudo -n /opt/spencetron/vm/gridctl <command> [args...]
 It is the privilege boundary: every argument is validated strictly, nothing is
 passed through a shell, and config files are parsed (never sourced).
 
@@ -51,21 +51,21 @@ CDP_BASE = 9300
 DEFAULT_GEOMETRY = "1440x900"
 DEFAULT_SERVER_PORT = 7717
 BOT_GROUP = "ngbots"
-SERVICE_GROUP = "cybertron"
-INSTALL_DIR = "/opt/cybertron"
+SERVICE_GROUP = "spencetron"
+INSTALL_DIR = "/opt/spencetron"
 MAX_ENV_BYTES = 256 * 1024
 
 # Per-bot private /tmp: both units of a bot bind-mount <base>/<slug> over /tmp,
 # so X lock files and the X socket of one bot are out of reach of every other
 # bot. The base is 0700 root, so the directories cannot be reached from outside
 # the units either. Emptied at boot by tmpfiles.d (like /tmp itself).
-BOT_TMP_BASE = "/var/lib/cybertron-tmp"
+BOT_TMP_BASE = "/var/lib/spencetron-tmp"
 
 # INTERNET=off: system services that resolve names or fetch things on behalf
 # of any local caller. nft cannot attribute their packets to the bot, so the
 # request itself is refused: D-Bus policy for the bus names, a deny ACL entry
 # on the unix sockets.
-OFFLINE_DBUS_POLICY = "/etc/dbus-1/system.d/cybertron-offline.conf"
+OFFLINE_DBUS_POLICY = "/etc/dbus-1/system.d/spencetron-offline.conf"
 OFFLINE_DBUS_NAMES = (
     "org.freedesktop.resolve1",
     "org.freedesktop.Avahi",
@@ -79,13 +79,13 @@ OFFLINE_SOCKETS = (
 ACL_XATTR = "system.posix_acl_access"
 
 # Bots get no cron/at and no `systemd --user` manager: both would run bot code
-# outside the Cybertron units (their cgroups, their sandbox, desktop-stop).
+# outside the Spencetron units (their cgroups, their sandbox, desktop-stop).
 CRON_DENY_FILES = ("/etc/cron.deny", "/etc/at.deny")
-MASKED_UIDS_FILE = "/etc/cybertron/masked-user-managers"
+MASKED_UIDS_FILE = "/etc/spencetron/masked-user-managers"
 
 # WSL: created by `provision.sh --wsl-keep-windows-drives`. Without it a bot
 # desktop refuses to start while Windows interop or Windows drives are live.
-WSL_OVERRIDE_FILE = "/etc/cybertron/allow-wsl-host-access"
+WSL_OVERRIDE_FILE = "/etc/spencetron/allow-wsl-host-access"
 
 # Variables a resource env file may not define: they would break the session
 # wrapper or shadow the per-bot config that systemd loads from <slug>.conf.
@@ -117,7 +117,7 @@ USAGE = """usage: gridctl <command> [args]
   firewall-check            verify the live rules, repair when missing (timer)
   access                    who may reach the UI port (read-only)
   wsl-lockdown              WSL: switch Windows interop off in the kernel
-  allow-from-check <list>   validate a CYBERTRON_ALLOW_FROM value (read-only)
+  allow-from-check <list>   validate a SPENCETRON_ALLOW_FROM value (read-only)
   list
   session-prep <slug>       (internal: ExecStartPre of the desktop unit)
   resolver-sync             (internal: ExecStartPost of systemd-resolved)"""
@@ -210,27 +210,27 @@ def bot_user(slug: str) -> str:
 
 
 def unit_desktop(slug: str) -> str:
-    return "cybertron-desktop@%s.service" % slug
+    return "spencetron-desktop@%s.service" % slug
 
 
 def unit_botd(slug: str) -> str:
-    return "cybertron-botd@%s.service" % slug
+    return "spencetron-botd@%s.service" % slug
 
 
 def conf_path(slug: str) -> str:
-    return P("/etc/cybertron/bots/%s.conf" % slug)
+    return P("/etc/spencetron/bots/%s.conf" % slug)
 
 
 def env_path(slug: str) -> str:
-    return P("/etc/cybertron/bots/%s.env" % slug)
+    return P("/etc/spencetron/bots/%s.env" % slug)
 
 
 def sudoers_path(slug: str) -> str:
-    return P("/etc/sudoers.d/cybertron-bot-%s" % slug)
+    return P("/etc/sudoers.d/spencetron-bot-%s" % slug)
 
 
 def run_dir(slug: str) -> str:
-    return P("/run/cybertron/%s" % slug)
+    return P("/run/spencetron/%s" % slug)
 
 
 def home_dir(slug: str) -> str:
@@ -399,7 +399,7 @@ def require_conf(slug: str) -> dict:
 
 def all_confs() -> list:
     """[(slug, conf)] for every valid conf file, sorted by slug. Bad files are skipped."""
-    directory = P("/etc/cybertron/bots")
+    directory = P("/etc/spencetron/bots")
     try:
         names = sorted(os.listdir(directory))
     except FileNotFoundError:
@@ -421,11 +421,11 @@ def all_confs() -> list:
 
 
 def server_port() -> int:
-    """CYBERTRON_PORT from /etc/cybertron/cybertron.env (parsed, never sourced)."""
+    """SPENCETRON_PORT from /etc/spencetron/spencetron.env (parsed, never sourced)."""
     try:
-        with open(P("/etc/cybertron/cybertron.env"), "r") as handle:
+        with open(P("/etc/spencetron/spencetron.env"), "r") as handle:
             for raw in handle.read(65536).splitlines():
-                match = re.fullmatch(r"\s*CYBERTRON_PORT=\"?([0-9]{1,5})\"?\s*", raw)
+                match = re.fullmatch(r"\s*SPENCETRON_PORT=\"?([0-9]{1,5})\"?\s*", raw)
                 if match and 1 <= int(match.group(1)) <= 65535:
                     return int(match.group(1))
     except OSError:
@@ -434,26 +434,26 @@ def server_port() -> int:
 
 
 # --------------------------------------------------------------------------
-# who may reach the UI port (CYBERTRON_AUTH / CYBERTRON_BIND / CYBERTRON_ALLOW_FROM)
+# who may reach the UI port (SPENCETRON_AUTH / SPENCETRON_BIND / SPENCETRON_ALLOW_FROM)
 # --------------------------------------------------------------------------
-# The same rule lives in server/cybertron/access.py (the server applies it to
+# The same rule lives in server/spencetron/access.py (the server applies it to
 # every connection as well); keep the two in step.
 
 ALLOW_ENTRY_RE = re.compile(r"[0-9A-Fa-f:.]{2,45}(/[0-9]{1,3})?")
-DEFAULT_BIND = "127.0.0.1"  # what `python3 -m cybertron` binds without CYBERTRON_BIND
+DEFAULT_BIND = "127.0.0.1"  # what `python3 -m spencetron` binds without SPENCETRON_BIND
 
 
 def server_env() -> dict:
-    """CYBERTRON_* assignments of /etc/cybertron/cybertron.env (parsed, never
+    """SPENCETRON_* assignments of /etc/spencetron/spencetron.env (parsed, never
     sourced; the last assignment wins, like systemd's EnvironmentFile=)."""
     values = {}
     try:
-        with open(P("/etc/cybertron/cybertron.env"), "r") as handle:
+        with open(P("/etc/spencetron/spencetron.env"), "r") as handle:
             text = handle.read(65536)
     except OSError:
         return values
     for raw in text.splitlines():
-        match = re.fullmatch(r"\s*(CYBERTRON_[A-Z0-9_]+)=(.*)", raw)
+        match = re.fullmatch(r"\s*(SPENCETRON_[A-Z0-9_]+)=(.*)", raw)
         if not match:
             continue
         value = match.group(2).strip()
@@ -464,7 +464,7 @@ def server_env() -> dict:
 
 
 def parse_allow_entry(entry: str):
-    """One CYBERTRON_ALLOW_FROM entry -> ip_network. Strict: an address or a CIDR
+    """One SPENCETRON_ALLOW_FROM entry -> ip_network. Strict: an address or a CIDR
     with no host bits set; no names, zones or ranges. Raises ValueError."""
     if not ALLOW_ENTRY_RE.fullmatch(entry):
         raise ValueError("not an IP address or CIDR: %r" % entry)
@@ -509,14 +509,14 @@ def ui_policy(env=None, port=None) -> dict:
     as none, so a typo closes the port instead of opening it): the port is the
     only thing between the network and full control of the bots. Unless the
     server is bound to loopback anyway, everything but loopback and
-    CYBERTRON_ALLOW_FROM is dropped. An invalid entry allows nothing.
-    auth "password": restricted only when CYBERTRON_ALLOW_FROM is set.
+    SPENCETRON_ALLOW_FROM is dropped. An invalid entry allows nothing.
+    auth "password": restricted only when SPENCETRON_ALLOW_FROM is set.
     """
     env = server_env() if env is None else env
     port = server_port() if port is None else port
-    auth = "password" if env.get("CYBERTRON_AUTH", "").strip().lower() == "password" else "none"
-    bind = env.get("CYBERTRON_BIND", "").strip() or DEFAULT_BIND
-    v4, v6, bad = parse_allow_from(env.get("CYBERTRON_ALLOW_FROM", ""))
+    auth = "password" if env.get("SPENCETRON_AUTH", "").strip().lower() == "password" else "none"
+    bind = env.get("SPENCETRON_BIND", "").strip() or DEFAULT_BIND
+    v4, v6, bad = parse_allow_from(env.get("SPENCETRON_ALLOW_FROM", ""))
     loopback = is_loopback_bind(bind)
     restricted = (not loopback) and (auth == "none" or bool(v4 or v6 or bad))
     v4_text = [net_text(n) for n in v4]
@@ -542,7 +542,7 @@ def ui_summary(ui: dict) -> str:
     if ui["loopback_only"]:
         return "this machine only (bound to %s)" % ui["bind"]
     if not ui["restricted"]:
-        return "any address that can reach this machine (password login, no CYBERTRON_ALLOW_FROM)"
+        return "any address that can reach this machine (password login, no SPENCETRON_ALLOW_FROM)"
     return ", ".join(["this machine"] + ui["allow_from"])
 
 
@@ -573,7 +573,7 @@ def ui_public(ui: dict) -> dict:
 # mirrored networking, a bridged VM): the router and the NAS have global
 # addresses there. Those networks change with the network, so they are part of
 # the chain's digest and firewall-check reloads the table when they change.
-# The same entry rules live in common/cybertron_common/localnet.py (the
+# The same entry rules live in common/spencetron_common/localnet.py (the
 # server checks before it calls us); keep the two in step.
 
 LAN_BLOCKED_V4 = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12",
@@ -746,7 +746,7 @@ def lan_tag(bots: list, nameservers: list, onlink=None) -> str:
 
 BOT_UI_MARK = "ui-port any"
 # Ollama on the host (windows/Setup-LocalLLM.ps1: reachable from WSL; macOS
-# `cybertron local-llm`: forwarded to this VM's 127.0.0.1) has no login: the
+# `spencetron local-llm`: forwarded to this VM's 127.0.0.1) has no login: the
 # control server talks to it, bots must not (they could delete or pull models).
 # Its default port, on every address - the forwarded loopback listener included.
 LOCAL_LLM_PORT = 11434
@@ -786,7 +786,7 @@ def lan_chain(bots: list, nameservers: list, onlink=None) -> list:
 
 
 def build_ruleset(bots: list, port: int, ui=None, nameservers=None, onlink=None) -> str:
-    """nft script for table `inet cybertron`.
+    """nft script for table `inet spencetron`.
 
     bots: [{"slug", "uid", "display", "cdp_port", "internet"[, "localnet"]}]
     (uid is an int; localnet: [(ip_network, port or None)], see bot-localnet).
@@ -803,9 +803,9 @@ def build_ruleset(bots: list, port: int, ui=None, nameservers=None, onlink=None)
     out = []
     out.append("# Generated by gridctl firewall-sync. Do not edit: rebuilt on every bot change.")
     # declare + delete + define = atomic replace that also works on first run
-    out.append("table inet cybertron")
-    out.append("delete table inet cybertron")
-    out.append("table inet cybertron {")
+    out.append("table inet spencetron")
+    out.append("delete table inet spencetron")
+    out.append("table inet spencetron {")
     out.append("    chain output {")
     out.append("        type filter hook output priority 0; policy accept;")
     if bots:
@@ -817,7 +817,7 @@ def build_ruleset(bots: list, port: int, ui=None, nameservers=None, onlink=None)
         # Without a login nothing else stands between a bot and the UI, and
         # "local" is not the only way to it: a port forward on the host (NAT
         # port forwarding, netsh portproxy) hands the connection back to us
-        # with the host's address as source, which CYBERTRON_ALLOW_FROM lets in.
+        # with the host's address as source, which SPENCETRON_ALLOW_FROM lets in.
         out.append("        # ... nor to that port anywhere else (a host-side port forward leads back here)")
         out.append(
             "        meta skuid { %s } tcp dport %d reject with tcp reset comment \"%s\""
@@ -863,7 +863,7 @@ def build_ruleset(bots: list, port: int, ui=None, nameservers=None, onlink=None)
     out.append("        # desktops are served over unix sockets only; never expose VNC/X11 TCP")
     out.append("        iifname != \"lo\" tcp dport %d-%d drop" % (vnc_lo, vnc_hi))
     if ui is not None and ui["restricted"]:
-        out.append("        # the UI has no login of its own: only this machine and CYBERTRON_ALLOW_FROM reach it")
+        out.append("        # the UI has no login of its own: only this machine and SPENCETRON_ALLOW_FROM reach it")
         out.append("        iifname \"lo\" tcp dport %d accept" % port)
         if ui["v4"]:
             out.append("        ip saddr { %s } tcp dport %d accept" % (", ".join(ui["v4"]), port))
@@ -1064,7 +1064,7 @@ def firewall_apply() -> dict:
     port = server_port()
     ui = ui_policy(port=port)
     for item in ui["invalid"]:
-        journal("CYBERTRON_ALLOW_FROM: ignoring invalid entry %r (it allows nothing)" % item)
+        journal("SPENCETRON_ALLOW_FROM: ignoring invalid entry %r (it allows nothing)" % item)
     onlink = onlink_networks()
     ruleset = build_ruleset(bots, port, ui, resolver_addresses(onlink), onlink)
     users = [bot_user(b["slug"]) for b in bots]
@@ -1105,7 +1105,7 @@ def firewall_missing(bots: list, port: int, everyone=None) -> list:
     everyone: all bots (default: bots), for the digest of the bot_lan chain."""
     if DRY:
         return []
-    rc, out, _ = run(["nft", "list", "table", "inet", "cybertron"], check=False, timeout=30)
+    rc, out, _ = run(["nft", "list", "table", "inet", "spencetron"], check=False, timeout=30)
     if rc != 0:
         return [b["slug"] for b in bots] or ["*"]
     onlink = onlink_networks()
@@ -1118,7 +1118,7 @@ UI_MARK = "(ui-port)"
 def ui_rules_stale(lines: list, port: int, ui: dict) -> bool:
     """True when the live UI-port rules are not the ones the env file asks for.
     The drop rule carries a digest of port + allow-list in its comment, so an
-    edited CYBERTRON_ALLOW_FROM is noticed (and loaded) by firewall-check."""
+    edited SPENCETRON_ALLOW_FROM is noticed (and loaded) by firewall-check."""
     tagged = [line for line in lines if ' comment "ui ' in line]
     if not ui["restricted"]:
         return bool(tagged)
@@ -1283,8 +1283,8 @@ def stop_units(slug: str, check: bool = True) -> None:
 # --------------------------------------------------------------------------
 
 def ensure_run_dir(slug: str) -> None:
-    """/run/cybertron/<slug> = 2770 bot-<slug>:cybertron (setgid so sockets get group cybertron)."""
-    base = P("/run/cybertron")
+    """/run/spencetron/<slug> = 2770 bot-<slug>:spencetron (setgid so sockets get group spencetron)."""
+    base = P("/run/spencetron")
     path = run_dir(slug)
     note("mkdir %s (2770 %s:%s)" % (path, bot_user(slug), SERVICE_GROUP))
     if not files_are_real():
@@ -1519,7 +1519,7 @@ def evict_display_squatters(slug: str, display: int) -> list:
                     evicted.append(name)
             else:
                 raise GridError(
-                    "X display :%d is in use by pid %d (uid %d, %s), which is not a Cybertron bot"
+                    "X display :%d is in use by pid %d (uid %d, %s), which is not a Spencetron bot"
                     % (display, pids[0], uid, name or "unknown user")
                 )
         deadline = time.time() + 2
@@ -1608,8 +1608,8 @@ def wsl_host_exposure() -> list:
 def try_lock():
     """The gridctl lock without waiting, or None when another command holds it."""
     try:
-        os.makedirs("/etc/cybertron", mode=0o755, exist_ok=True)
-        handle = open("/etc/cybertron/.gridctl.lock", "a")
+        os.makedirs("/etc/spencetron", mode=0o755, exist_ok=True)
+        handle = open("/etc/spencetron/.gridctl.lock", "a")
     except OSError:
         return None
     try:
@@ -1691,7 +1691,7 @@ def cmd_bot_create(slug: str, display: int, internet=None) -> dict:
     else:
         account_exists = user_entry(user) is not None
         if account_exists and not user_in_bot_group(user):
-            raise GridError("user %s exists but is not a Cybertron bot (not in %s)" % (user, BOT_GROUP))
+            raise GridError("user %s exists but is not a Spencetron bot (not in %s)" % (user, BOT_GROUP))
     if DRY or not group_entry(BOT_GROUP):
         run(["groupadd", "--force", "--system", BOT_GROUP])
     if not account_exists:
@@ -1701,7 +1701,7 @@ def cmd_bot_create(slug: str, display: int, internet=None) -> dict:
             "--home-dir", home_dir(slug),
             "--shell", "/bin/bash",
             "--groups", BOT_GROUP,
-            "--comment", "Cybertron bot %s" % slug,
+            "--comment", "Spencetron bot %s" % slug,
         ]
         if not DRY and group_entry(user):
             cmd += ["--gid", user]
@@ -1791,7 +1791,7 @@ def cmd_bot_delete(slug: str) -> dict:
     conf = read_conf(slug)
     entry = None if DRY else user_entry(user)
     if entry and not user_in_bot_group(user):
-        raise GridError("refusing to delete %s: not a Cybertron bot (not in %s)" % (user, BOT_GROUP))
+        raise GridError("refusing to delete %s: not a Spencetron bot (not in %s)" % (user, BOT_GROUP))
 
     run(["systemctl", "disable", unit_botd(slug), unit_desktop(slug)], check=False, timeout=60)
     stop_units(slug, check=False)
@@ -1885,7 +1885,7 @@ def validate_env_text(text: str) -> str:
         if any(ord(ch) < 32 and ch != "\t" for ch in line) or "\x7f" in line:
             raise GridError("env line %d contains control characters" % number)
         key = line.split("=", 1)[0]
-        if key in RESERVED_ENV or key.startswith("CYBERTRON_"):
+        if key in RESERVED_ENV or key.startswith("SPENCETRON_"):
             raise GridError("env variable %s is reserved" % key)
         if key in seen:
             raise GridError("env variable %s is defined twice" % key)
@@ -1925,7 +1925,7 @@ def cmd_bot_sudo(slug: str, state: str) -> dict:
         return {"ok": True, "slug": slug, "sudo": "off"}
     if not DRY and not user_entry(bot_user(slug)):
         raise GridError("user %s does not exist" % bot_user(slug))
-    content = "# Cybertron: passwordless sudo for this bot (toggled from the UI)\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n" % bot_user(slug)
+    content = "# Spencetron: passwordless sudo for this bot (toggled from the UI)\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n" % bot_user(slug)
     if DRY:
         note("visudo -cf <candidate>")
     else:
@@ -2007,7 +2007,7 @@ def cmd_firewall_sync() -> dict:
 
 
 def cmd_firewall_check() -> dict:
-    """Run by cybertron-firewall-check.timer: another tool may have flushed the
+    """Run by spencetron-firewall-check.timer: another tool may have flushed the
     ruleset (`nft flush ruleset`, a restart of nftables.service) or replaced a
     socket we restricted. Reload everything when anything is missing."""
     bots = firewall_bots()
@@ -2029,7 +2029,7 @@ def cmd_access() -> dict:
 
 
 def cmd_allow_from_check(value: str) -> dict:
-    """Used by provision.sh before a value is written to cybertron.env: strict,
+    """Used by provision.sh before a value is written to spencetron.env: strict,
     an invalid entry is an error here (firewall-sync would only ignore it)."""
     if len(value) > 4096:
         raise UsageError("allow-from list is too long")
@@ -2137,8 +2137,8 @@ def acquire_lock():
     """Serialise mutating commands (firewall rebuilds, user changes)."""
     if DRY:
         return None
-    path = "/etc/cybertron/.gridctl.lock"
-    os.makedirs("/etc/cybertron", mode=0o755, exist_ok=True)
+    path = "/etc/spencetron/.gridctl.lock"
+    os.makedirs("/etc/spencetron", mode=0o755, exist_ok=True)
     handle = open(path, "a")
     deadline = time.time() + 120
     while True:
@@ -2159,7 +2159,7 @@ def main(argv: list) -> int:
         if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
             raise UsageError(USAGE)
         if not DRY and os.geteuid() != 0:
-            raise GridError("gridctl must run as root (sudo -n /opt/cybertron/vm/gridctl ...)")
+            raise GridError("gridctl must run as root (sudo -n /opt/spencetron/vm/gridctl ...)")
         command = argv[1]
         lock = acquire_lock() if command in MUTATING else None
         try:

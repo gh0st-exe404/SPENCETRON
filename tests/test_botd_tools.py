@@ -18,12 +18,12 @@ for sub in ("common", "botd"):
 
 import aiohttp  # noqa: E402
 
-from cybertron_botd.config import Config  # noqa: E402
-from cybertron_botd.files import PathOutsideHome, confine_to_home  # noqa: E402
-from cybertron_botd.result import TEXT_CAP, ToolError, cap_text  # noqa: E402
-from cybertron_botd.server import serve  # noqa: E402
-from cybertron_botd.shell import TerminalLog, _MarkerFilter  # noqa: E402
-from cybertron_botd.tools import ToolRunner, coerce_args  # noqa: E402
+from spencetron_botd.config import Config  # noqa: E402
+from spencetron_botd.files import PathOutsideHome, confine_to_home  # noqa: E402
+from spencetron_botd.result import TEXT_CAP, ToolError, cap_text  # noqa: E402
+from spencetron_botd.server import serve  # noqa: E402
+from spencetron_botd.shell import TerminalLog, _MarkerFilter  # noqa: E402
+from spencetron_botd.tools import ToolRunner, coerce_args  # noqa: E402
 
 
 def make_config(base: Path) -> Config:

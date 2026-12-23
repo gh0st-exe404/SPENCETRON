@@ -1,4 +1,4 @@
-/* CYBERTRON Mobile UI - simple front end for the local Windows control server. */
+/* SPENCETRON Mobile UI - simple front end for the local Windows control server. */
 (() => {
   'use strict';
 
@@ -105,12 +105,12 @@
   async function api(path, { method = 'GET', body } = {}) {
     const headers = { 'Accept': 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (method !== 'GET') headers['X-Cybertron'] = '1';
+    if (method !== 'GET') headers['X-Spencetron'] = '1';
     let res;
     try {
       res = await fetch(path, { method, headers, credentials: 'same-origin', cache: 'no-store', body: body !== undefined ? JSON.stringify(body) : undefined });
     } catch (err) {
-      throw new Error('Cannot reach the local CYBERTRON server.');
+      throw new Error('Cannot reach the local SPENCETRON server.');
     }
     let data = null;
     const type = res.headers.get('Content-Type') || '';
@@ -747,7 +747,7 @@
       try { await api('/api/bots/' + bot.id + '/reset', { method: 'POST', body: {} }); await loadMessages(); renderMessages(); toast('Conversation cleared'); }
       catch (err) { toast(err.message, 'err'); }
     } }));
-    items.push(h('button', { class: 'menu-item', type: 'button', text: 'Open in full CYBERTRON UI', onClick: () => { closeSheet(); location.href = '/?ui=full#/bot/' + bot.id + '/chat'; } }));
+    items.push(h('button', { class: 'menu-item', type: 'button', text: 'Open in full SPENCETRON UI', onClick: () => { closeSheet(); location.href = '/?ui=full#/bot/' + bot.id + '/chat'; } }));
     items.push(h('button', { class: 'menu-item danger', type: 'button', text: 'Delete program…', onClick: async () => {
       closeSheet();
       if (!confirm('Delete ' + (bot.name || bot.slug) + ' and its folder on this PC? This cannot be undone.')) return;
@@ -785,12 +785,12 @@
       h('div', { class: 'row' },
         h('span', { class: 'diamond' }),
         h('div', { class: 'grow' },
-          h('strong', { text: 'CYBERTRON local mode' }),
+          h('strong', { text: 'SPENCETRON local mode' }),
           h('div', { class: 'hint', text: 'Runs directly on this Windows PC using its own CPU, memory and disk — no VM, no WSL.' }),
         ),
       ),
-      h('div', { class: 'hint', text: 'Server version ' + (state.version || '0.1.0') + '. Programs run tools as your Windows user; their file workspace is a folder per program under %LOCALAPPDATA%\\Cybertron-Android\\bots.' }),
-      h('button', { class: 'btn btn-block', type: 'button', onClick: () => { location.href = '/?ui=full'; } }, icon(ICONS.external, 18), 'Open full CYBERTRON UI'),
+      h('div', { class: 'hint', text: 'Server version ' + (state.version || '0.1.0') + '. Programs run tools as your Windows user; their file workspace is a folder per program under %LOCALAPPDATA%\\Spencetron-Android\\bots.' }),
+      h('button', { class: 'btn btn-block', type: 'button', onClick: () => { location.href = '/?ui=full'; } }, icon(ICONS.external, 18), 'Open full SPENCETRON UI'),
       h('div', { class: 'hint', text: 'The full UI has every advanced tab (brain files, resources, routines, MCP, audit log). Reopen the app to come back to this simple view.' }),
     ));
     view.scrollTop = scroll;

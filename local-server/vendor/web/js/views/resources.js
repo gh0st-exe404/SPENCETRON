@@ -270,7 +270,7 @@ export function mountResourceEditor(container, options) {
   function mcpBlock(draft, rerender, refreshHead) {
     const m = draft.mcp;
     const transport = segmented('Transport', [
-      ['http', 'HTTP', 'Streamable HTTP: Cybertron connects to a URL'],
+      ['http', 'HTTP', 'Streamable HTTP: Spencetron connects to a URL'],
       ['stdio', 'Command', 'A program started on the grid VM that speaks MCP on stdin/stdout'],
     ], m.transport, (value) => {
       m.transport = value;
@@ -302,7 +302,7 @@ export function mountResourceEditor(container, options) {
       });
       connection = [
         field('Server URL', urlInput,
-          '', 'The Streamable HTTP endpoint. Cybertron itself connects to it from the grid VM, so programs never see the address or the headers, and the server also works for programs with Internet off.'),
+          '', 'The Streamable HTTP endpoint. Spencetron itself connects to it from the grid VM, so programs never see the address or the headers, and the server also works for programs with Internet off.'),
         portWarning,
         secretBlock(m.headers, {
           label: 'Secret headers', addLabel: 'Add header', what: 'Header', namePlaceholder: 'Authorization', valuePlaceholder: 'Bearer …',
@@ -706,7 +706,7 @@ export function mountSharedResources(container) {
     testUrl: (rid, bot) => (bot == null ? `/api/resources/shared/${rid}/mcp/test` : `/api/resources/shared/${rid}/mcp/test?bot=${bot}`),
     acceptUrl: (rid) => `/api/resources/shared/${rid}/mcp/accept`,
     title: 'Shared resources',
-    hint: 'Systems and MCP servers several programs should know about. Each one is shared with every program or only with the programs chosen under "Shared with"; programs outside that list do not see it, its secret variables or its tools. Names, locations and notes go into the prompt of each program it is shared with; secret variables are set in their shells (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Cybertron itself, so they also work for programs with Internet off.',
+    hint: 'Systems and MCP servers several programs should know about. Each one is shared with every program or only with the programs chosen under "Shared with"; programs outside that list do not see it, its secret variables or its tools. Names, locations and notes go into the prompt of each program it is shared with; secret variables are set in their shells (a program\'s own resource wins on the same name). HTTP MCP servers are contacted by Spencetron itself, so they also work for programs with Internet off.',
     emptyText: 'Add what all programs share: the company wiki, a common file share, an MCP server everyone may use.',
   });
 }
@@ -730,7 +730,7 @@ export function mountResources(container, botId, ctx = null) {
     h('label', { class: 'toggle-row' },
       h('span', { class: 'switch' }, internet, h('span', { class: 'switch-track' })),
       h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Internet access' }),
-        h('span', { class: 'hint', id: 'net-hint', text: 'Off: the firewall confines this program to its own machine. It cannot browse or download. HTTP MCP servers (its own and shared ones) still work, because Cybertron contacts them.' }))),
+        h('span', { class: 'hint', id: 'net-hint', text: 'Off: the firewall confines this program to its own machine. It cannot browse or download. HTTP MCP servers (its own and shared ones) still work, because Spencetron contacts them.' }))),
     h('div', { class: 'lan-block' },
       h('span', { class: 'toggle-text' }, h('span', { class: 'toggle-title', text: 'Local network access' }),
         h('span', { class: 'hint', id: 'lan-hint', text: 'Programs cannot reach devices on your home or office network. Add an address here to allow one.' })),

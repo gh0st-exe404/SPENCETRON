@@ -16,10 +16,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 import test_runtime_loop as L  # noqa: E402
 
-from cybertron import compact, runtime as runtime_mod, scheduler  # noqa: E402
-from cybertron.llm import LLMError, ProviderConfig, ToolCallAssembler  # noqa: E402
-from cybertron.runtime import Runtime, is_context_overflow, reasoning_fallback  # noqa: E402
-from cybertron.scheduler import Scheduler, from_iso, next_run, to_iso  # noqa: E402
+from spencetron import compact, runtime as runtime_mod, scheduler  # noqa: E402
+from spencetron.llm import LLMError, ProviderConfig, ToolCallAssembler  # noqa: E402
+from spencetron.runtime import Runtime, is_context_overflow, reasoning_fallback  # noqa: E402
+from spencetron.scheduler import Scheduler, from_iso, next_run, to_iso  # noqa: E402
 
 
 class RoutineMixin:

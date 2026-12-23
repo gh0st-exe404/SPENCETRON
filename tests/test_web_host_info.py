@@ -43,7 +43,7 @@ rows = m.hostRows(busy);
 check('cpu_pct_capped', rows[1].pct === 100);
 check('hot_flags', rows[0].hot && rows[1].hot && !rows[2].hot);
 check('data_disk_row', rows.length === 4 && rows[3].label === 'Data disk');
-check('lima_hint', m.pressureHint(busy).includes('cybertron resources'));
+check('lima_hint', m.pressureHint(busy).includes('spencetron resources'));
 check('wsl_hint', m.pressureHint({ ...busy, platform: 'wsl' }).includes('.wslconfig'));
 check('linux_hint', m.pressureHint({ ...busy, platform: 'linux' }) === m.PRESSURE_HINTS.linux);
 check('unknown_platform_hint', m.pressureHint({ ...busy, platform: 'zzz' }) === m.PRESSURE_HINTS.linux);
@@ -108,7 +108,7 @@ class HostUsageStatic(unittest.TestCase):
         self.assertIn("fill.style.width", block)
 
     def test_hints_name_the_right_tool(self):
-        self.assertIn("cybertron resources", self.usage)
+        self.assertIn("spencetron resources", self.usage)
         self.assertRegex(self.usage, r"lima:|wsl:|linux:")
         for key in ("lima", "wsl", "linux"):
             self.assertRegex(self.usage, r"\b%s: '" % key)

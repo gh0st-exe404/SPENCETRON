@@ -6,7 +6,7 @@ another relies on (server <-> botd <-> gridctl <-> web).
 - "timed out and was cancelled" is only said when botd confirms it stopped something
 - bot.alerts: browser without sandbox / browser problem / firewall rules missing
 - control returns to the bot when nobody is watching the desktop any more
-- botd refuses requests addressed to another bot (X-Cybertron-Slug)
+- botd refuses requests addressed to another bot (X-Spencetron-Slug)
 - provider edits make the runtime forget what it learnt about the provider
 - gridctl bot-create warnings reach the caller
 """
@@ -28,11 +28,11 @@ from test_foundation_support import Harness  # noqa: E402
 
 import aiohttp  # noqa: E402
 
-from cybertron import bots as bots_mod  # noqa: E402
-from cybertron import botd_client  # noqa: E402
-from cybertron.botd_client import BotdClient, _normalize_health  # noqa: E402
-from cybertron_botd.config import Config  # noqa: E402
-from cybertron_botd.server import serve  # noqa: E402
+from spencetron import bots as bots_mod  # noqa: E402
+from spencetron import botd_client  # noqa: E402
+from spencetron.botd_client import BotdClient, _normalize_health  # noqa: E402
+from spencetron_botd.config import Config  # noqa: E402
+from spencetron_botd.server import serve  # noqa: E402
 
 
 # -- runtime: stream offsets and live text ---------------------------------------------------------
@@ -194,14 +194,14 @@ class BotdSlugHeaderTests(unittest.IsolatedAsyncioTestCase):
                                                "args": {"command": "touch %s" % marker}}}),
                 ("PUT", "/v1/file?path=x.txt", {"data": b"secret meant for another bot"})):
             async with self.http.request(method, "http://botd" + path,
-                                         headers={"X-Cybertron-Slug": "trace"}, **kw) as r:
+                                         headers={"X-Spencetron-Slug": "trace"}, **kw) as r:
                 self.assertEqual(r.status, 421, path)
                 self.assertIn("another program", (await r.json())["error"])
         self.assertFalse(marker.exists())
         self.assertFalse((self.cfg.inbox_dir / "x.txt").exists())
 
     async def test_own_slug_and_no_header_are_served(self):
-        for headers in ({"X-Cybertron-Slug": "scout"}, {}):
+        for headers in ({"X-Spencetron-Slug": "scout"}, {}):
             async with self.http.get("http://botd/v1/health", headers=headers) as r:
                 self.assertEqual(r.status, 200)
                 self.assertEqual((await r.json())["slug"], "scout")
@@ -393,37 +393,37 @@ class DeploymentContractTests(unittest.TestCase):
         """The session key belongs to the opt-in password login. Without a login (the default)
         the line is not written, and an upgrade removes the one earlier versions wrote."""
         text = self.read("vm/provision.sh")
-        self.assertEqual(text.count("'CYBERTRON_SESSION_KEY=required'"), 1)
-        self.assertEqual(text.count("CYBERTRON_SESSION_KEY=required"), 1)       # not in the new-file template
+        self.assertEqual(text.count("'SPENCETRON_SESSION_KEY=required'"), 1)
+        self.assertEqual(text.count("SPENCETRON_SESSION_KEY=required"), 1)       # not in the new-file template
         block = text[text.index('if [ "$AUTH_MODE" = password ]; then'):]
-        block = block[:block.index("# CYBERTRON_ALLOW_FROM:")]
+        block = block[:block.index("# SPENCETRON_ALLOW_FROM:")]
         password_part, none_part = block.split("\nelse\n", 1)
-        self.assertIn("grep -q 'CYBERTRON_SESSION_KEY' \"$ENV_FILE\"", password_part)   # an operator's choice is kept
-        self.assertIn("'CYBERTRON_SESSION_KEY=required'", password_part)
-        self.assertIn("-e '/^CYBERTRON_SESSION_KEY=/d'", none_part)
+        self.assertIn("grep -q 'SPENCETRON_SESSION_KEY' \"$ENV_FILE\"", password_part)   # an operator's choice is kept
+        self.assertIn("'SPENCETRON_SESSION_KEY=required'", password_part)
+        self.assertIn("-e '/^SPENCETRON_SESSION_KEY=/d'", none_part)
 
     def test_botd_unit_does_not_load_the_secrets_file(self):
-        unit = [line for line in self.read("vm/systemd/cybertron-botd@.service").splitlines()
+        unit = [line for line in self.read("vm/systemd/spencetron-botd@.service").splitlines()
                 if not line.startswith("#")]
         self.assertFalse([line for line in unit if ".env" in line])
         # ... because botd reads it itself, from the same path gridctl writes
-        self.assertIn("parse_env_file_raw(self.env_file)", self.read("botd/cybertron_botd/config.py"))
+        self.assertIn("parse_env_file_raw(self.env_file)", self.read("botd/spencetron_botd/config.py"))
 
     def test_server_unit_has_a_memory_backstop(self):
-        unit = self.read("vm/systemd/cybertron.service")
+        unit = self.read("vm/systemd/spencetron.service")
         self.assertIn("\nMemoryMax=2G\n", unit)
         self.assertIn("\nMemoryHigh=", unit)
         self.assertNotIn("\nNoNewPrivileges", unit)      # sudo -> gridctl must keep working
 
     def test_sandbox_opt_in_file_is_the_same_everywhere(self):
-        marker = "/etc/cybertron/allow-no-sandbox"
-        self.assertRegex(self.read("common/cybertron_common/paths.py"),
+        marker = "/etc/spencetron/allow-no-sandbox"
+        self.assertRegex(self.read("common/spencetron_common/paths.py"),
                          r'ALLOW_NO_SANDBOX_FILE = ETC_DIR / "allow-no-sandbox"')
         self.assertIn(marker, self.read("vm/provision.sh"))
         self.assertIn(marker, self.read("vm/session/browser.sh"))
 
     def test_prompt_explains_uploads(self):
-        text = self.read("server/cybertron/prompt.py")
+        text = self.read("server/spencetron/prompt.py")
         self.assertIn("file-input", text)
         self.assertIn("opened a file chooser", text)
 

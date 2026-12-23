@@ -208,7 +208,7 @@ class ModuleTests(unittest.TestCase):
                 self.assertIsNone(re.search(pattern, src), f"{path.name}: forbidden construct /{pattern}/")
 
     def test_fetch_goes_through_the_api_wrapper(self):
-        """Only api.js (JSON wrapper with X-Cybertron + 401 handling) and events.js (SSE) call fetch."""
+        """Only api.js (JSON wrapper with X-Spencetron + 401 handling) and events.js (SSE) call fetch."""
         for path in JS_FILES:
             src = strip_js_comments(read(path))
             if path.name in ("api.js", "events.js"):
@@ -216,15 +216,15 @@ class ModuleTests(unittest.TestCase):
             self.assertIsNone(re.search(r"(?<![\w.])fetch\s*\(", src), f"{path.name} calls fetch() directly")
             self.assertNotIn("XMLHttpRequest", src, f"{path.name} uses XMLHttpRequest directly")
         api = read(WEB / "js" / "api.js")
-        self.assertIn("headers['X-Cybertron'] = '1'", api)
-        self.assertIn("xhr.setRequestHeader('X-Cybertron', '1')", api)
+        self.assertIn("headers['X-Spencetron'] = '1'", api)
+        self.assertIn("xhr.setRequestHeader('X-Spencetron', '1')", api)
         self.assertIn("res.status === 401", api)
 
     def test_session_key_is_sent_everywhere(self):
-        """SPEC 4.1: the cookie alone is not the session. Every request carries X-Cybertron-Key
+        """SPEC 4.1: the cookie alone is not the session. Every request carries X-Spencetron-Key
         from origin-scoped storage; header-less URLs use a ticket or a fetched blob."""
         api = strip_js_comments(read(WEB / "js" / "api.js"))
-        self.assertIn("const KEY_HEADER = 'X-Cybertron-Key';", api)
+        self.assertIn("const KEY_HEADER = 'X-Spencetron-Key';", api)
         self.assertIn("if (sentKey) headers[KEY_HEADER] = sentKey;", api)            # fetch wrapper
         self.assertIn("if (sentKey) xhr.setRequestHeader(KEY_HEADER, sentKey);", api)  # upload
         self.assertIn("'/api/ticket'", api)

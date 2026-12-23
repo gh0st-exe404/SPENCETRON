@@ -20,11 +20,11 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 import mock_mcp  # noqa: E402
 
-from cybertron import mcp  # noqa: E402
-from cybertron import runtime as runtime_mod  # noqa: E402
-from cybertron.app import create_app  # noqa: E402
+from spencetron import mcp  # noqa: E402
+from spencetron import runtime as runtime_mod  # noqa: E402
+from spencetron.app import create_app  # noqa: E402
 
-H = {"X-Cybertron": "1"}
+H = {"X-Spencetron": "1"}
 TOKEN = "mcp-setup-token"
 SECRET = "Bearer tok-SECRET-0123456789"
 SHARED = "/api/resources/shared"
@@ -694,7 +694,7 @@ class GrantTests(Case):
 
 class StoreRaceTests(Case):
     async def test_state_written_while_a_save_was_in_progress_is_kept(self):
-        from cybertron import api_resources
+        from spencetron import api_resources
         res = (await self.put(self.res()))["resources"][0]
         old_rows = api_resources._resource_rows(self.ctx, self.bot["id"])
         new = api_resources._parse_items([dict(self.res(headers={"Authorization": ""}), id=res["id"])], old_rows)

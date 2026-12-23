@@ -16,15 +16,15 @@ import test_runtime_support as S  # noqa: E402
 try:
     import aiohttp
     from aiohttp.test_utils import TestClient, TestServer
-    from cybertron.app import create_app
-    from cybertron.runtime import Runtime
+    from spencetron.app import create_app
+    from spencetron.runtime import Runtime
     HAVE_APP = True
     WHY = ""
 except Exception as exc:        # pragma: no cover - foundation not built yet
     HAVE_APP = False
     WHY = "control server not importable: %s" % exc
 
-H = {"X-Cybertron": "1"}
+H = {"X-Spencetron": "1"}
 TOKEN = "integration-setup-token"
 
 
@@ -56,7 +56,7 @@ class ServerIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reply.get("session_key"))
         resp = await self.client.get("/api/state")
         self.assertEqual(resp.status, 401)
-        self.headers["X-Cybertron-Key"] = reply["session_key"]
+        self.headers["X-Spencetron-Key"] = reply["session_key"]
         self.assertTrue((await self.call("GET", "/api/auth"))["authenticated"])
         self.provider = (await self.call("POST", "/api/providers", {
             "name": "Stub", "base_url": self.stub.base_url, "model": "stub-model", "api_key": "sk-test"},

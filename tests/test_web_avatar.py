@@ -282,7 +282,7 @@ class AvatarStaticTests(unittest.TestCase):
         self.assertIn("AVATAR_MAX_BYTES = 200 * 1024", av)
 
     def test_client_limits_are_the_servers(self):
-        from cybertron import bots
+        from spencetron import bots
         self.assertEqual(bots.AVATAR_MAX_BYTES, 200 * 1024)
         self.assertEqual(bots.AVATAR_MAX_SIDE, 512)
 

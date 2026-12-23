@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 from test_mcp_runtime import MOCK, Case as RuntimeCase  # noqa: E402
 
-from cybertron import audience  # noqa: E402
-from cybertron.db import Database  # noqa: E402
+from spencetron import audience  # noqa: E402
+from spencetron.db import Database  # noqa: E402
 
 SHARED = "/api/resources/shared"
 ALWAYS_TEXT = "TEAM-ALWAYS-7f3a house rule"
@@ -294,8 +294,8 @@ class RevocationReviewTests(Case):
     """Review findings: a revocation must not depend on this process's memory."""
 
     async def test_failed_env_write_is_retried_after_a_restart(self):
-        from cybertron import api_resources
-        from cybertron.db import PersistedIdSet
+        from spencetron import api_resources
+        from spencetron.db import PersistedIdSet
 
         out = await self.put({"name": "Vault", "kind": "api", "location": "https://vault",
                               "env": {"VAULT_TOKEN": VAULT_SECRET}}, url=SHARED)
@@ -319,7 +319,7 @@ class RevocationReviewTests(Case):
     async def test_env_retry_runs_at_start_up(self):
         self.ctx.env_dirty.add(self.other["id"])
         self.fake.bots["other"]["env"] = "STALE=1\n"
-        from cybertron import app as app_mod
+        from spencetron import app as app_mod
         await app_mod._retry_env(self.ctx)
         self.assertNotIn("STALE", self.fake.bots["other"]["env"])
         self.assertNotIn(self.other["id"], self.ctx.env_dirty)
@@ -350,7 +350,7 @@ class RevocationReviewTests(Case):
         self.assertNotIn(("other", "stop", "r%d" % rid), backend.mcp_calls)   # it did not lose it
 
     async def test_revoke_retries_a_failed_stop_and_audits_giving_up(self):
-        from cybertron.botd_client import BotdError
+        from spencetron.botd_client import BotdError
 
         rid, backend = await self._stdio_used_by_scout()
         self.ctx.mcp.REVOKE_STOP_DELAYS = (0, 0, 0)
@@ -376,7 +376,7 @@ class RevocationReviewTests(Case):
     async def test_audience_put_looks_up_the_resource_after_reading_the_body(self):
         from unittest import mock
 
-        from cybertron import api_resources
+        from spencetron import api_resources
 
         out = await self.put({"name": "Vault", "kind": "api", "location": "https://vault",
                               "env": {"VAULT_TOKEN": VAULT_SECRET}}, url=SHARED)
@@ -411,7 +411,7 @@ class StdioLimitTests(Case):
 class MigrationTests(unittest.TestCase):
     def test_existing_items_stay_shared_with_every_program(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "cybertron.db")
+            path = os.path.join(tmp, "spencetron.db")
             conn = sqlite3.connect(path)
             conn.executescript(
                 "CREATE TABLE bots(id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT);"
@@ -463,8 +463,8 @@ class UnitTests(unittest.TestCase):
         """Defence in depth: a shared file read by name (not through a listing) is refused too."""
         import asyncio
 
-        from cybertron.brain import BrainNotFound, BrainStore
-        from cybertron.tools_server import BrainAccess
+        from spencetron.brain import BrainNotFound, BrainStore
+        from spencetron.tools_server import BrainAccess
 
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(":memory:")

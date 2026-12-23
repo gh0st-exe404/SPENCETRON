@@ -280,7 +280,7 @@ class ProviderFormSourceTests(unittest.TestCase):
         self.assertIn("const hasProvider = state.providers.some((p) => modelOf(p));", app)
         self.assertIn("step(hasProvider, 1, 'Connect a model'", app)
         # the server knows the same placeholder
-        llm_src = (REPO / "server" / "cybertron" / "llm.py").read_text(encoding="utf-8")
+        llm_src = (REPO / "server" / "spencetron" / "llm.py").read_text(encoding="utf-8")
         placeholder = re.search(r"MODEL_UNSET = '([^']+)'", self.presets).group(1)
         self.assertIn('MODEL_UNSET = "%s"' % placeholder, llm_src)
 

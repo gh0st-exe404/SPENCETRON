@@ -18,7 +18,7 @@ from test_mcp_runtime import SHARED, Case, stdio  # noqa: E402
 
 import mock_mcp  # noqa: E402
 
-from cybertron import mcp  # noqa: E402
+from spencetron import mcp  # noqa: E402
 
 
 class PureTests(unittest.TestCase):

@@ -10,7 +10,7 @@ for sub in ("common", "botd"):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from cybertron_common import paths, toolspecs  # noqa: E402
+from spencetron_common import paths, toolspecs  # noqa: E402
 
 SPEC_TOOLS = [
     "shell_exec", "shell_background", "shell_job", "file_read", "file_write", "file_edit",
@@ -72,8 +72,8 @@ class PathTests(unittest.TestCase):
         self.assertTrue(str(paths.vnc_socket("scout")).endswith("/scout/vnc.sock"))
         self.assertTrue(str(paths.bot_conf("scout")).endswith("/bots/scout.conf"))
         self.assertTrue(str(paths.bot_env("scout")).endswith("/bots/scout.env"))
-        self.assertEqual(paths.desktop_unit("scout"), "cybertron-desktop@scout.service")
-        self.assertEqual(paths.botd_unit("scout"), "cybertron-botd@scout.service")
+        self.assertEqual(paths.desktop_unit("scout"), "spencetron-desktop@scout.service")
+        self.assertEqual(paths.botd_unit("scout"), "spencetron-botd@scout.service")
 
     def test_parse_kv(self):
         import tempfile

@@ -1,13 +1,13 @@
-# CYBERTRON developer targets. Nothing here is needed on the VM; the product has no build step.
+# SPENCETRON developer targets. Nothing here is needed on the VM; the product has no build step.
 #
 #   make test        unit tests (no VM needed)
 #   make lint        byte-compile all Python, syntax-check all shell scripts
-#   make run-fake    mock LLM + control server with CYBERTRON_FAKE=1 on http://127.0.0.1:7717
+#   make run-fake    mock LLM + control server with SPENCETRON_FAKE=1 on http://127.0.0.1:7717
 #   make smoke-fake  same stack, then scripts/e2e_smoke.py --lenient against it, then stop
 #   make test-mac-live  opt-in: a real throw-away grid VM on this Mac (Apple silicon, limactl):
 #                    install, status, isolation checks, stop, start, uninstall (about 3-10 min)
 #
-# The fake grid has no login, like a real install (CYBERTRON_AUTH=none). To exercise the
+# The fake grid has no login, like a real install (SPENCETRON_AUTH=none). To exercise the
 # opt-in password login instead:  make run-fake AUTH=password   /   make smoke-fake AUTH=password
 #
 # Run from the repository root. All paths are relative on purpose: make cannot cope with
@@ -21,7 +21,7 @@ PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 PORT ?= 7717
 MOCK_PORT ?= 8099
 AUTH ?= none
-FAKE_PASSWORD ?= cybertron-dev
+FAKE_PASSWORD ?= spencetron-dev
 
 PY_DIRS := common server botd scripts tests
 SH_DIRS := vm scripts windows mac
@@ -32,7 +32,7 @@ test:
 	PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd:$$PWD/scripts" $(PY) -m pytest
 
 test-mac-live:
-	CYBERTRON_LIVE_MAC=1 PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd:$$PWD/scripts" $(PY) -m pytest -o addopts="-q -p no:cacheprovider" -s tests/test_mac_live.py
+	SPENCETRON_LIVE_MAC=1 PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd:$$PWD/scripts" $(PY) -m pytest -o addopts="-q -p no:cacheprovider" -s tests/test_mac_live.py
 
 lint:
 	@dirs=""; for d in $(PY_DIRS); do if [ -d "$$d" ]; then dirs="$$dirs $$d"; fi; done; \
@@ -68,7 +68,7 @@ lint:
 # The shell variables $tmp, $token, $mock and $server stay available to the calling recipe;
 # everything is stopped and the directory tree removed when the recipe's shell exits.
 define FAKE_STACK
-tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/cybertron-fake.XXXXXX")"; \
+tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/spencetron-fake.XXXXXX")"; \
 mkdir -p "$$tmp/etc/bots" "$$tmp/run" "$$tmp/data"; \
 token="$$($(PY) -c 'import secrets; print(secrets.token_urlsafe(18))')"; \
 ( umask 077; printf '%s\n' "$$token" > "$$tmp/etc/setup-token" ); \
@@ -78,15 +78,15 @@ cleanup() { \
 	if [ -n "$$server" ]; then kill "$$server" 2>/dev/null || true; fi; \
 	if [ -n "$$mock" ]; then kill "$$mock" 2>/dev/null || true; fi; \
 	wait 2>/dev/null || true; \
-	case "$$tmp" in */cybertron-fake.*) if [ -d "$$tmp" ]; then rm -rf "$$tmp"; fi ;; esac; \
+	case "$$tmp" in */spencetron-fake.*) if [ -d "$$tmp" ]; then rm -rf "$$tmp"; fi ;; esac; \
 }; \
 trap 'cleanup; exit 130' INT TERM; \
 trap cleanup EXIT; \
 export PYTHONPATH="$$PWD/common:$$PWD/server:$$PWD/botd"; \
 $(PY) scripts/mock_llm.py --port $(MOCK_PORT) & mock=$$!; \
-CYBERTRON_FAKE=1 CYBERTRON_FAKE_MCP=1 CYBERTRON_ROOT="$$PWD" CYBERTRON_ETC="$$tmp/etc" CYBERTRON_RUN="$$tmp/run" \
-CYBERTRON_DATA="$$tmp/data" CYBERTRON_BIND=127.0.0.1 CYBERTRON_PORT=$(PORT) CYBERTRON_AUTH=$(AUTH) \
-	$(PY) -m cybertron & server=$$!; \
+SPENCETRON_FAKE=1 SPENCETRON_FAKE_MCP=1 SPENCETRON_ROOT="$$PWD" SPENCETRON_ETC="$$tmp/etc" SPENCETRON_RUN="$$tmp/run" \
+SPENCETRON_DATA="$$tmp/data" SPENCETRON_BIND=127.0.0.1 SPENCETRON_PORT=$(PORT) SPENCETRON_AUTH=$(AUTH) \
+	$(PY) -m spencetron & server=$$!; \
 up=0; \
 for _ in $$(seq 1 150); do \
 	if ! kill -0 "$$server" 2>/dev/null; then \
@@ -105,7 +105,7 @@ if ! kill -0 "$$server" 2>/dev/null; then \
 fi; \
 token="$$(tr -d '[:space:]' < "$$tmp/etc/setup-token")"; \
 echo; \
-echo "  CYBERTRON (fake grid)  http://127.0.0.1:$(PORT)"; \
+echo "  SPENCETRON (fake grid)  http://127.0.0.1:$(PORT)"; \
 if [ "$(AUTH)" = password ]; then echo "  setup token           $$token"; \
 else echo "  login                 none (AUTH=none): just open the URL"; fi; \
 echo "  mock LLM              http://127.0.0.1:$(MOCK_PORT)/v1   model mock-1"; \

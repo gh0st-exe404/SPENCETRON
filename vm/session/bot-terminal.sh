@@ -1,10 +1,10 @@
 #!/bin/bash
 # "BOT TERMINAL": a read-only view of every shell command the bot runs
-# (botd appends to ~/.cybertron/terminal.log).
+# (botd appends to ~/.spencetron/terminal.log).
 #   bot-terminal.sh --window   open the terminal window (XFCE autostart)
 #   bot-terminal.sh            follow the log in the current terminal
 set -u
-log="${HOME}/.cybertron/terminal.log"
+log="${HOME}/.spencetron/terminal.log"
 
 if [ "${1:-}" = "--window" ]; then
     exec xfce4-terminal --disable-server \
@@ -14,7 +14,7 @@ if [ "${1:-}" = "--window" ]; then
         -x "$0"
 fi
 
-mkdir -p "${HOME}/.cybertron"
+mkdir -p "${HOME}/.spencetron"
 touch "$log"
 printf '\033[1;36m== BOT TERMINAL == %s == live transcript of this program'"'"'s shell ==\033[0m\n' "${USER:-bot}"
 # -F survives truncation/rotation of the log

@@ -39,16 +39,16 @@ and the selected program's live computer on the right.*
 ```
  Windows PC / host                       Ubuntu 24.04 VM or WSL2 distro
 ┌─────────────────────────┐  HTTP/WS   ┌──────────────────────────────────────────────────────┐
-│ SPENCETRON.exe          │───────────▶│ cybertron.service          port 7717                 │
+│ SPENCETRON.exe          │───────────▶│ spencetron.service          port 7717                 │
 │  WebView2 native shell  │   :7717    │  control server: UI, API, SSE, agent loop,           │
-│                         │            │  scheduler, SQLite /var/lib/cybertron/grid.db, brain  │
+│                         │            │  scheduler, SQLite /var/lib/spencetron/grid.db, brain  │
 │ Browser UI              │            │  holds LLM API keys ─────────▶ LLM endpoint           │
 └─────────────────────────┘            │       │ sudo gridctl                               │
                                        │       ▼                                              │
                                        │  per program: bot-<slug> (own Linux user/home)       │
                                        │  ┌────────────────────────────────────────────────┐  │
-                                       │  │ cybertron-desktop@<slug>  Xtigervnc + XFCE     │  │
-                                       │  │ cybertron-botd@<slug>     shell/file/browser   │  │
+                                       │  │ spencetron-desktop@<slug>  Xtigervnc + XFCE     │  │
+                                       │  │ spencetron-botd@<slug>     shell/file/browser   │  │
                                        │  │ Chromium (CDP on loopback 9300+N)              │  │
                                        │  └────────────────────────────────────────────────┘  │
                                        │  nftables guard: programs cannot reach the server,   │
@@ -62,7 +62,7 @@ and the selected program's live computer on the right.*
   mouse/keyboard, screenshots) executing as that program's Linux user.
 - **Live view** uses `/api/bots/<id>/vnc`, a same-origin WebSocket relayed to the program's VNC
   Unix socket — there is no public VNC TCP port.
-- Legacy internal names such as the WSL distro/service `Cybertron` and `CYBERTRON_URL` are kept for
+- Legacy internal names such as the WSL distro/service `Spencetron` and `SPENCETRON_URL` are kept for
   compatibility; the user-facing product is **SPENCETRON**.
 
 ---
@@ -71,15 +71,15 @@ and the selected program's live computer on the right.*
 
 | Path | What it contains |
 | --- | --- |
-| `server/cybertron/` | Python control server: REST API, SSE events, agent runtime, LLM clients, auth, SQLite, attachments, MCP, scheduler |
-| `botd/cybertron_botd/` | Per-program tool daemon: shell, files, browser CDP, desktop/GUI tools, MCP supervisor |
-| `common/cybertron_common/` | Shared constants, tool schemas, network helpers, image handling |
+| `server/spencetron/` | Python control server: REST API, SSE events, agent runtime, LLM clients, auth, SQLite, attachments, MCP, scheduler |
+| `botd/spencetron_botd/` | Per-program tool daemon: shell, files, browser CDP, desktop/GUI tools, MCP supervisor |
+| `common/spencetron_common/` | Shared constants, tool schemas, network helpers, image handling |
 | `web/` | Vanilla HTML/CSS/JS UI (SPENCETRON theme in `web/css/tron.css`) |
 | `vm/` | Ubuntu provisioning, systemd units, root helper `gridctl`, firewall rules, session scripts |
 | `windows/` | Windows installer/launcher scripts and local-LLM setup for the WSL2 grid |
 | `mac/` | macOS Lima VM launcher and tooling |
 | `SpencetronDesktop/` | Native Windows WPF/WebView2 desktop shell with SPENCETRON icon/manifest/metadata |
-| `src/CybertronChat/` | Compact standalone WPF chat client with streaming, attachments and DPAPI-protected keys |
+| `src/SpencetronChat/` | Compact standalone WPF chat client with streaming, attachments and DPAPI-protected keys |
 | `tools/` | C# smoke tests, UI harness, SPENCETRON icon generator |
 | `local-server/` | Windows-local, no-VM control server + mobile-first UI on port 7727 |
 | `android/` | Android WebView shell, build scripts and JVM unit tests |
@@ -99,8 +99,8 @@ Requirements: Windows 10 2004+ or Windows 11, virtualization enabled, WSL2, abou
 and 8 GB+ RAM (each active desktop with a browser uses roughly 0.5–1 GB).
 
 ```powershell
-# One-time provisioning of the WSL2 grid (creates the "Cybertron" distribution and service)
-powershell -ExecutionPolicy Bypass -File .\windows\Install-Cybertron.ps1
+# One-time provisioning of the WSL2 grid (creates the "Spencetron" distribution and service)
+powershell -ExecutionPolicy Bypass -File .\windows\Install-Spencetron.ps1
 ```
 
 Then open the desktop app:
@@ -116,9 +116,9 @@ dotnet publish SpencetronDesktop\SpencetronDesktop.csproj -c Release -r win-x64 
 .\dist\SPENCETRON.exe
 ```
 
-- The app starts `cybertron.service` in the WSL distribution automatically and shows a splash/retry
+- The app starts `spencetron.service` in the WSL distribution automatically and shows a splash/retry
   screen until `http://localhost:7717` is ready.
-- Override the UI address with `SPENCETRON_URL` (the legacy `CYBERTRON_URL` is also accepted).
+- Override the UI address with `SPENCETRON_URL` (the legacy `SPENCETRON_URL` is also accepted).
 - The exe is self-contained and needs only Microsoft Edge WebView2 Runtime (preinstalled on Windows
   11). Its metadata is SPENCETRON-only: ProductName/CompanyName `SPENCETRON`, copyright
   `© 2026 SPENCETRON. All rights reserved.`
@@ -127,12 +127,12 @@ dotnet publish SpencetronDesktop\SpencetronDesktop.csproj -c Release -r win-x64 
 
 ### 2. Compact WPF chat client
 
-`src/CybertronChat` is a lightweight DirectChat-style WPF client that streams tokens from any
+`src/SpencetronChat` is a lightweight DirectChat-style WPF client that streams tokens from any
 OpenAI-compatible `/chat/completions` endpoint, stores the API key encrypted with Windows DPAPI
-under `%APPDATA%\Cybertron`, and supports image/document attachments.
+under `%APPDATA%\Spencetron`, and supports image/document attachments.
 
 ```powershell
-dotnet run --project src\CybertronChat
+dotnet run --project src\SpencetronChat
 ```
 
 ### 3. Local mode on Windows (no VM / no WSL)
@@ -155,7 +155,7 @@ The Android app is a native WebView shell for either local mode (`http://127.0.0
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\android\build-apk.ps1
-powershell -ExecutionPolicy Bypass -File .\android\Start-Cybertron-Android.ps1 -InstallApk
+powershell -ExecutionPolicy Bypass -File .\android\Start-Spencetron-Android.ps1 -InstallApk
 ```
 
 Details: [`android/README.md`](android/README.md).
@@ -164,8 +164,8 @@ Details: [`android/README.md`](android/README.md).
 
 ## Attachments and binary analysis
 
-The web UI and server handle attachments in `server/cybertron/attachments.py` and
-`server/cybertron/binaries.py`; the Files tab uses the same **1 GB** per-file ceiling.
+The web UI and server handle attachments in `server/spencetron/attachments.py` and
+`server/spencetron/binaries.py`; the Files tab uses the same **1 GB** per-file ceiling.
 
 | Kind | Accepted formats | Max size each | Limit per message |
 | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ The web UI and server handle attachments in `server/cybertron/attachments.py` an
 ## AI providers and models
 
 Open **Settings → LLM providers** in the UI. Each provider stores its base URL, model, optional
-headers and API key server-side in SQLite (`/var/lib/cybertron/grid.db`), encrypted where
+headers and API key server-side in SQLite (`/var/lib/spencetron/grid.db`), encrypted where
 configured. Supported protocols:
 
 - **OpenAI Chat Completions** — streaming and tool calls (`openai` protocol, default).
@@ -203,7 +203,7 @@ loop stops until the provider is fixed in Settings.
 
 ```bash
 # Python server/web tests (use unittest for the focused web checks)
-cd /opt/cybertron
+cd /opt/spencetron
 PYTHONPATH=common:server:botd:scripts:tests python3 -m unittest \
   tests.test_web_static tests.test_web_attachments
 
@@ -218,7 +218,7 @@ make smoke-fake
 dotnet run --project tools\ChatClient.SmokeTests
 
 # Android JVM unit tests + release APK
-# (supply a signing key via CYBERTRON_KEYSTORE* env vars, or create the local keystore first)
+# (supply a signing key via SPENCETRON_KEYSTORE* env vars, or create the local keystore first)
 gradle -p android testDebugUnitTest assembleRelease
 ```
 
@@ -237,7 +237,7 @@ and [`mac/README.md`](mac/README.md) for platform setup details.
 
 - The server listens on loopback/local-only interfaces; default install has no login and relies on
   the host's own sign-in. Password login can be enabled for network-exposed installs
-  (`--auth password` / `CYBERTRON_AUTH=password`).
+  (`--auth password` / `SPENCETRON_AUTH=password`).
 - Programs are separate Linux accounts with their own home directories. `nftables` rules block
   programs from reaching the control server, each other's browser debugging ports and (optionally)
   the internet.
@@ -258,5 +258,5 @@ Full details, limits and threat model: [`SPEC.md`](SPEC.md) and the platform REA
 ## License and credits
 
 MIT — see [`LICENSE`](LICENSE). SPENCETRON is a rebranded and extended build of the open-source
-Cybertron workspace by MrLazerus, with SPENCETRON theming, desktop shell, attachment handling,
+Spencetron workspace by MrLazerus, with SPENCETRON theming, desktop shell, attachment handling,
 local mode and Android client additions.

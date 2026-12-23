@@ -22,7 +22,7 @@ WINDOWS = REPO / "windows"
 BASH = shutil.which("bash")
 
 SHELL_SCRIPTS = sorted(list((VM / "session").glob("*.sh")) + [VM / "provision.sh", REPO / "scripts/dev-parallels.sh"])
-UNITS = ["cybertron.service", "cybertron-firewall.service", "cybertron-desktop@.service", "cybertron-botd@.service"]
+UNITS = ["spencetron.service", "spencetron-firewall.service", "spencetron-desktop@.service", "spencetron-botd@.service"]
 
 # Options that imply NoNewPrivileges=yes for a service with User= set. They would silently
 # break `sudo` for bots (allow_sudo) and for the control server (sudo gridctl).
@@ -139,20 +139,20 @@ class TestDesktopSession(unittest.TestCase):
         text = (VM / "session/browser.sh").read_text()
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         self.assertEqual(code.count("--no-sandbox"), 1)
-        self.assertLess(code.index("if [ -e /etc/cybertron/allow-no-sandbox ]; then"), code.index("--no-sandbox"))
+        self.assertLess(code.index("if [ -e /etc/spencetron/allow-no-sandbox ]; then"), code.index("--no-sandbox"))
         self.assertIn("xmessage", code)
 
     def test_bot_terminal_follows_the_log(self):
         text = (VM / "session/bot-terminal.sh").read_text()
         self.assertIn('--title="BOT TERMINAL"', text)
         self.assertIn('tail -n 200 -F "$log"', text)
-        self.assertIn(".cybertron/terminal.log", text)
+        self.assertIn(".spencetron/terminal.log", text)
 
     def test_browser_wrapper_uses_spec_flags(self):
         text = (VM / "session/browser.sh").read_text()
         for flag in ("--remote-debugging-port=", "--remote-debugging-address=127.0.0.1", "--user-data-dir=",
-                     "--no-first-run", "--no-default-browser-check", "/etc/cybertron/browser",
-                     ".cybertron/chrome-profile"):
+                     "--no-first-run", "--no-default-browser-check", "/etc/spencetron/browser",
+                     ".spencetron/chrome-profile"):
             self.assertIn(flag, text)
 
 
@@ -171,19 +171,19 @@ class TestSystemdUnits(unittest.TestCase):
             self.assertEqual(keys & NNP_OPTIONS, set(), "%s would break sudo" % name)
 
     def test_server_unit(self):
-        unit = read_unit("cybertron.service")
-        self.assertEqual(values(unit, "Service", "User"), ["cybertron"])
-        self.assertEqual(values(unit, "Service", "Group"), ["cybertron"])
-        self.assertEqual(values(unit, "Service", "EnvironmentFile"), ["/etc/cybertron/cybertron.env"])
-        self.assertEqual(values(unit, "Service", "ExecStart"), ["/usr/bin/python3 -m cybertron"])
-        self.assertIn("PYTHONPATH=/opt/cybertron/common:/opt/cybertron/server:/opt/cybertron/botd",
+        unit = read_unit("spencetron.service")
+        self.assertEqual(values(unit, "Service", "User"), ["spencetron"])
+        self.assertEqual(values(unit, "Service", "Group"), ["spencetron"])
+        self.assertEqual(values(unit, "Service", "EnvironmentFile"), ["/etc/spencetron/spencetron.env"])
+        self.assertEqual(values(unit, "Service", "ExecStart"), ["/usr/bin/python3 -m spencetron"])
+        self.assertIn("PYTHONPATH=/opt/spencetron/common:/opt/spencetron/server:/opt/spencetron/botd",
                       values(unit, "Service", "Environment"))
         # gridctl creates users/homes from inside this unit's namespace
         keys = {k for k, _ in unit["Service"]}
         self.assertEqual(keys & {"ProtectSystem", "ProtectHome", "PrivateTmp", "ReadOnlyPaths"}, set())
 
     def test_desktop_unit(self):
-        unit = read_unit("cybertron-desktop@.service")
+        unit = read_unit("spencetron-desktop@.service")
         svc = "Service"
         self.assertEqual(values(unit, svc, "User"), ["bot-%i"])
         # no PAM session: it would move the desktop into a logind scope and start a
@@ -191,33 +191,33 @@ class TestSystemdUnits(unittest.TestCase):
         self.assertEqual(values(unit, svc, "PAMName"), [])
         self.assertEqual(values(unit, svc, "KillMode"), ["control-group"])
         # one private /tmp per bot (X lock + socket out of reach of other bots)
-        self.assertEqual(values(unit, svc, "BindPaths"), ["/var/lib/cybertron-tmp/%i:/tmp"])
+        self.assertEqual(values(unit, svc, "BindPaths"), ["/var/lib/spencetron-tmp/%i:/tmp"])
         hidden = " ".join(values(unit, svc, "InaccessiblePaths")).split()
-        for path in ("-/var/lib/cybertron", "-/etc/cybertron/setup-token", "-/mnt/wslg", "-/run/WSL"):
+        for path in ("-/var/lib/spencetron", "-/etc/spencetron/setup-token", "-/mnt/wslg", "-/run/WSL"):
             self.assertIn(path, hidden)
         # fail closed without Requires= (which would stop desktops on a firewall restart)
-        self.assertIn("cybertron-firewall.service", " ".join(values(unit, "Unit", "After")))
+        self.assertIn("spencetron-firewall.service", " ".join(values(unit, "Unit", "After")))
         self.assertEqual(values(unit, "Unit", "Requires"), [])
         self.assertEqual(values(unit, "Unit", "BindsTo"), [])
-        self.assertEqual(values(unit, svc, "EnvironmentFile"), ["/etc/cybertron/bots/%i.conf"])
-        self.assertEqual(values(unit, svc, "ExecStart"), ["/opt/cybertron/vm/session/desktop-session.sh %i"])
-        self.assertEqual(values(unit, svc, "ExecStartPre"), ["+/opt/cybertron/vm/gridctl session-prep %i"])
+        self.assertEqual(values(unit, svc, "EnvironmentFile"), ["/etc/spencetron/bots/%i.conf"])
+        self.assertEqual(values(unit, svc, "ExecStart"), ["/opt/spencetron/vm/session/desktop-session.sh %i"])
+        self.assertEqual(values(unit, svc, "ExecStartPre"), ["+/opt/spencetron/vm/gridctl session-prep %i"])
         self.assertEqual(values(unit, svc, "Restart"), ["on-failure"])
         self.assertEqual(values(unit, svc, "Group"), [])  # primary group must stay bot-<slug>
         self.assertEqual({k for k, _ in unit[svc]} & {"PrivateTmp", "ProtectSystem", "ProtectHome"}, set())
-        self.assertIn("cybertron-botd@%i.service", " ".join(values(unit, "Unit", "Wants")))
+        self.assertIn("spencetron-botd@%i.service", " ".join(values(unit, "Unit", "Wants")))
 
     def test_botd_unit(self):
-        unit = read_unit("cybertron-botd@.service")
+        unit = read_unit("spencetron-botd@.service")
         svc = "Service"
         self.assertEqual(values(unit, svc, "User"), ["bot-%i"])
-        self.assertEqual(values(unit, "Unit", "After"), ["cybertron-desktop@%i.service"])
-        self.assertEqual(values(unit, "Unit", "BindsTo"), ["cybertron-desktop@%i.service"])
+        self.assertEqual(values(unit, "Unit", "After"), ["spencetron-desktop@%i.service"])
+        self.assertEqual(values(unit, "Unit", "BindsTo"), ["spencetron-desktop@%i.service"])
         self.assertEqual(values(unit, svc, "EnvironmentFile"),
-                         ["/etc/cybertron/bots/%i.conf"])   # the .env is read by botd, verbatim
-        self.assertEqual(values(unit, svc, "ExecStart"), ["/opt/cybertron/vm/session/botd-run.sh %i"])
+                         ["/etc/spencetron/bots/%i.conf"])   # the .env is read by botd, verbatim
+        self.assertEqual(values(unit, svc, "ExecStart"), ["/opt/spencetron/vm/session/botd-run.sh %i"])
         # same private /tmp and the same hidden paths as the desktop unit
-        desktop = read_unit("cybertron-desktop@.service")
+        desktop = read_unit("spencetron-desktop@.service")
         self.assertEqual(values(unit, svc, "BindPaths"), values(desktop, svc, "BindPaths"))
         self.assertEqual(sorted(" ".join(values(unit, svc, "InaccessiblePaths")).split()),
                          sorted(" ".join(values(desktop, svc, "InaccessiblePaths")).split()))
@@ -228,13 +228,13 @@ class TestSystemdUnits(unittest.TestCase):
         self.assertIn('while [ ! -s "$session_env" ]; do', code)
         self.assertNotIn("/tmp/.X11-unix", code)
         self.assertIn('export DISPLAY=":${DISPLAY_NUM}"', wrapper)
-        self.assertIn('exec /usr/bin/python3 -m cybertron_botd --slug "$slug"', wrapper)
-        self.assertIn("PYTHONPATH=/opt/cybertron/common:/opt/cybertron/server:/opt/cybertron/botd", wrapper)
+        self.assertIn('exec /usr/bin/python3 -m spencetron_botd --slug "$slug"', wrapper)
+        self.assertIn("PYTHONPATH=/opt/spencetron/common:/opt/spencetron/server:/opt/spencetron/botd", wrapper)
 
     def test_firewall_unit(self):
-        unit = read_unit("cybertron-firewall.service")
+        unit = read_unit("spencetron-firewall.service")
         self.assertEqual(values(unit, "Service", "Type"), ["oneshot"])
-        self.assertEqual(values(unit, "Service", "ExecStart"), ["/opt/cybertron/vm/gridctl firewall-sync"])
+        self.assertEqual(values(unit, "Service", "ExecStart"), ["/opt/spencetron/vm/gridctl firewall-sync"])
         self.assertEqual(values(unit, "Service", "RemainAfterExit"), ["yes"])
         # a restart/reload of nftables.service (which flushes the ruleset) re-applies ours
         self.assertEqual(values(unit, "Unit", "PartOf"), ["nftables.service"])
@@ -242,26 +242,26 @@ class TestSystemdUnits(unittest.TestCase):
         self.assertIn("nftables.service", " ".join(values(unit, "Unit", "After")))
 
     def test_firewall_watchdog_timer(self):
-        service = read_unit("cybertron-firewall-check.service")
+        service = read_unit("spencetron-firewall-check.service")
         self.assertEqual(values(service, "Service", "Type"), ["oneshot"])
-        self.assertEqual(values(service, "Service", "ExecStart"), ["/opt/cybertron/vm/gridctl firewall-check"])
+        self.assertEqual(values(service, "Service", "ExecStart"), ["/opt/spencetron/vm/gridctl firewall-check"])
         self.assertNotIn("Install", service)  # started by the timer only
-        timer = read_unit("cybertron-firewall-check.timer")
+        timer = read_unit("spencetron-firewall-check.timer")
         self.assertEqual(values(timer, "Install", "WantedBy"), ["timers.target"])
         self.assertTrue(values(timer, "Timer", "OnUnitActiveSec"))
         self.assertTrue(values(timer, "Timer", "OnBootSec"))
         provision = (VM / "provision.sh").read_text()
-        self.assertIn("systemctl enable --now cybertron-firewall-check.timer", provision)
-        for name in ("cybertron-firewall-check.service", "cybertron-firewall-check.timer"):
+        self.assertIn("systemctl enable --now spencetron-firewall-check.timer", provision)
+        for name in ("spencetron-firewall-check.service", "spencetron-firewall-check.timer"):
             self.assertRegex(provision, r"for unit in [^;]*%s" % re.escape(name))
 
     def test_exec_paths_point_at_files_in_the_repo(self):
-        for name in UNITS + ["cybertron-firewall-check.service"]:
+        for name in UNITS + ["spencetron-firewall-check.service"]:
             for key in ("ExecStart", "ExecStartPre", "ExecReload"):
                 for value in values(read_unit(name), "Service", key):
                     path = value.lstrip("+-").split()[0]
-                    if path.startswith("/opt/cybertron/"):
-                        self.assertTrue((REPO / path[len("/opt/cybertron/"):]).is_file(), path)
+                    if path.startswith("/opt/spencetron/"):
+                        self.assertTrue((REPO / path[len("/opt/spencetron/"):]).is_file(), path)
 
 
 @unittest.skipUnless(BASH, "bash not available")
@@ -272,8 +272,8 @@ class TestBotDefaults(unittest.TestCase):
         self.themes = self.home / "_themes"
         self.env = {
             "HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "CYBERTRON_THEME_DIR": str(self.themes), "CYBERTRON_ICON_DIR": str(self.home / "_icons"),
-            "CYBERTRON_ALLOW_ROOT": "1",
+            "SPENCETRON_THEME_DIR": str(self.themes), "SPENCETRON_ICON_DIR": str(self.home / "_icons"),
+            "SPENCETRON_ALLOW_ROOT": "1",
         }
 
     def tearDown(self):
@@ -302,7 +302,7 @@ class TestBotDefaults(unittest.TestCase):
         self.run_defaults()
         desktop = self.channel("xfce4-desktop")
         image = self.prop(desktop, "/backdrop/screen0/monitorVNC-0/workspace0/last-image")
-        self.assertTrue(image.startswith("/opt/cybertron/vm/assets/wallpaper."))
+        self.assertTrue(image.startswith("/opt/spencetron/vm/assets/wallpaper."))
         self.assertEqual(self.prop(self.channel("xfwm4"), "/general/use_compositing"), "false")
         session = self.channel("xfce4-session")
         self.assertEqual(self.prop(session, "/general/SaveOnExit"), "false")
@@ -335,7 +335,7 @@ class TestBotDefaults(unittest.TestCase):
     def test_launchers_and_autostart(self):
         self.run_defaults()
         desktop = self.home / "Desktop"
-        for name in ("cybertron-browser.desktop", "cybertron-terminal.desktop"):
+        for name in ("spencetron-browser.desktop", "spencetron-terminal.desktop"):
             path = desktop / name
             self.assertTrue(path.is_file(), name)
             self.assertTrue(path.stat().st_mode & stat.S_IXUSR, "%s must be executable" % name)
@@ -344,16 +344,16 @@ class TestBotDefaults(unittest.TestCase):
             parser.read(str(path))
             self.assertEqual(parser["Desktop Entry"]["Type"], "Application")
             self.assertTrue(parser["Desktop Entry"]["Exec"])
-        browser = (desktop / "cybertron-browser.desktop").read_text()
-        self.assertIn("Exec=/opt/cybertron/vm/session/browser.sh %U", browser)
+        browser = (desktop / "spencetron-browser.desktop").read_text()
+        self.assertIn("Exec=/opt/spencetron/vm/session/browser.sh %U", browser)
         autostart = self.home / ".config/autostart"
-        terminal = (autostart / "cybertron-terminal.desktop").read_text()
+        terminal = (autostart / "spencetron-terminal.desktop").read_text()
         self.assertIn("Name=BOT TERMINAL", terminal)
-        self.assertIn("Exec=/opt/cybertron/vm/session/bot-terminal.sh --window", terminal)
+        self.assertIn("Exec=/opt/spencetron/vm/session/bot-terminal.sh --window", terminal)
         for blocked in ("xfce4-screensaver", "light-locker", "xfce4-power-manager", "xscreensaver"):
             self.assertIn("Hidden=true", (autostart / (blocked + ".desktop")).read_text())
-        self.assertTrue((self.home / ".cybertron/inbox").is_dir())
-        self.assertTrue((self.home / ".cybertron/terminal.log").is_file())
+        self.assertTrue((self.home / ".spencetron/inbox").is_dir())
+        self.assertTrue((self.home / ".spencetron/terminal.log").is_file())
 
     def test_idempotent_and_respects_user_changes_until_forced(self):
         self.run_defaults()
@@ -408,19 +408,19 @@ class TestProvision(unittest.TestCase):
         self.assertIn('> "$ETC_DIR/browser"', self.text)
 
     def test_sudoers_validated_and_units_enabled(self):
-        self.assertIn("cybertron ALL=(root) NOPASSWD: /opt/cybertron/vm/gridctl", self.text)
+        self.assertIn("spencetron ALL=(root) NOPASSWD: /opt/spencetron/vm/gridctl", self.text)
         self.assertIn('visudo -cf "$sudoers_tmp"', self.text)
-        self.assertIn("d /run/cybertron 0755 root root -", self.text)
-        self.assertIn("systemctl enable cybertron-firewall.service cybertron.service", self.text)
-        self.assertIn('chown root:cybertron "$ETC_DIR/setup-token"; chmod 0640 "$ETC_DIR/setup-token"', self.text)
+        self.assertIn("d /run/spencetron 0755 root root -", self.text)
+        self.assertIn("systemctl enable spencetron-firewall.service spencetron.service", self.text)
+        self.assertIn('chown root:spencetron "$ETC_DIR/setup-token"; chmod 0640 "$ETC_DIR/setup-token"', self.text)
         for unit in UNITS:
             self.assertIn(unit, self.text)
 
     def test_tool_daemons_are_restarted_on_every_update(self):
         code = "\n".join(line for line in self.text.splitlines() if not line.lstrip().startswith("#"))
-        restart_botd = code.index("systemctl try-restart 'cybertron-botd@*.service'")
-        restart_server = code.index("systemctl restart cybertron.service")
-        reload_units = code.index("systemctl daemon-reload", code.index("cybertron-firewall-check.timer 'cybertron-desktop@.service'"))
+        restart_botd = code.index("systemctl try-restart 'spencetron-botd@*.service'")
+        restart_server = code.index("systemctl restart spencetron.service")
+        reload_units = code.index("systemctl daemon-reload", code.index("spencetron-firewall-check.timer 'spencetron-desktop@.service'"))
         self.assertLess(reload_units, restart_botd)   # the new unit file is used
         self.assertLess(restart_botd, restart_server)  # the new server finds new daemons
         block = code[code.rindex('if [ "$OPT_NO_START" -eq 0 ]; then', 0, restart_botd):restart_botd]
@@ -429,15 +429,15 @@ class TestProvision(unittest.TestCase):
 
     def test_chromium_gets_an_apparmor_userns_profile(self):
         text = self.text
-        self.assertIn("/etc/apparmor.d/cybertron-chromium", text)
+        self.assertIn("/etc/apparmor.d/spencetron-chromium", text)
         match = re.search(r"<<PROFILE\n(.*?)\nPROFILE\n", text, re.S)
         self.assertIsNotNone(match)
         body = "\n".join(line for line in match.group(1).splitlines() if line.strip() and not line.startswith("#"))
         self.assertEqual(body.split("\n")[0], "abi <abi/4.0>,")
         self.assertIn("include <tunables/global>", body)
-        self.assertIn("profile cybertron-chromium ${elf} flags=(unconfined) {", body)
+        self.assertIn("profile spencetron-chromium ${elf} flags=(unconfined) {", body)
         self.assertRegex(body, r"\{\n\s+userns,\n")
-        self.assertIn("include if exists <local/cybertron-chromium>", body)
+        self.assertIn("include if exists <local/spencetron-chromium>", body)
         # attached to the real ELF, not to the /usr/bin/chromium shell wrapper
         self.assertIn("for candidate in /usr/lib/chromium/chromium ", text)
         self.assertIn('apparmor_parser -r "$profile"', text)
@@ -459,16 +459,16 @@ class TestProvision(unittest.TestCase):
 
     def test_bot_accounts_are_locked_down(self):
         text = self.text
-        self.assertIn("/etc/polkit-1/rules.d/49-cybertron.rules", text)
+        self.assertIn("/etc/polkit-1/rules.d/49-spencetron.rules", text)
         self.assertIn('subject.isInGroup("ngbots")', text)
         self.assertIn("return polkit.Result.NO;", text)
-        self.assertIn("D /var/lib/cybertron-tmp 0700 root root -", text)
-        self.assertIn("ExecStartPost=+-/opt/cybertron/vm/gridctl resolver-sync", text)
-        self.assertIn("/etc/systemd/system/systemd-resolved.service.d/cybertron.conf", text)
+        self.assertIn("D /var/lib/spencetron-tmp 0700 root root -", text)
+        self.assertIn("ExecStartPost=+-/opt/spencetron/vm/gridctl resolver-sync", text)
+        self.assertIn("/etc/systemd/system/systemd-resolved.service.d/spencetron.conf", text)
 
     def test_env_file_documents_allowed_hosts(self):
-        self.assertEqual(self.text.count("#CYBERTRON_ALLOWED_HOSTS="), 2)  # new file and upgrade path
-        self.assertNotRegex(self.text, r"(?m)^CYBERTRON_ALLOWED_HOSTS=")
+        self.assertEqual(self.text.count("#SPENCETRON_ALLOWED_HOSTS="), 2)  # new file and upgrade path
+        self.assertNotRegex(self.text, r"(?m)^SPENCETRON_ALLOWED_HOSTS=")
 
     def test_wsl_lockdown_is_written_and_reported(self):
         text = self.text
@@ -565,7 +565,7 @@ class TestProvision(unittest.TestCase):
 
 
 class TestWindowsScripts(unittest.TestCase):
-    SCRIPTS = ["Install-Cybertron.ps1", "Start-Cybertron.ps1"]
+    SCRIPTS = ["Install-Spencetron.ps1", "Start-Spencetron.ps1"]
 
     def read(self, name):
         return (WINDOWS / name).read_text(encoding="ascii")  # 5.1 reads BOM-less files as ANSI
@@ -595,8 +595,8 @@ class TestWindowsScripts(unittest.TestCase):
             self.assertNotIn("-Parallel", code, name)
 
     def test_installer_contract(self):
-        text = self.read("Install-Cybertron.ps1")
-        for needle in ("[ValidateSet('wsl', 'ssh')]", "[string]$SshHost", "[string]$Distro = 'Cybertron'",
+        text = self.read("Install-Spencetron.ps1")
+        for needle in ("[ValidateSet('wsl', 'ssh')]", "[string]$SshHost", "[string]$Distro = 'Spencetron'",
                        "'--install', '-d', $BaseDistro, '--name', $Name, '--no-launch'", "'--terminate', $Distro", "'--shutdown'",
                        "vm/provision.sh", "CreateShortcut", "config.json", "Set-StrictMode"):
             self.assertIn(needle, text)
@@ -613,13 +613,13 @@ class TestWindowsScripts(unittest.TestCase):
                 os.unlink(handle.name)
 
     def test_launcher_contract(self):
-        text = self.read("Start-Cybertron.ps1")
+        text = self.read("Start-Spencetron.ps1")
         for needle in ("/api/auth", "'--app=' + $Url", "msedge.exe", "chrome.exe", "Start-Process $Url",
-                       "--exec sleep infinity", "setup_required", "/etc/cybertron/setup-token"):
+                       "--exec sleep infinity", "setup_required", "/etc/spencetron/setup-token"):
             self.assertIn(needle, text)
 
     def test_icon_is_a_valid_ico(self):
-        data = (WINDOWS / "cybertron.ico").read_bytes()
+        data = (WINDOWS / "spencetron.ico").read_bytes()
         reserved, kind, count = struct.unpack("<HHH", data[:6])
         self.assertEqual((reserved, kind), (0, 1))
         self.assertGreaterEqual(count, 3)
@@ -641,11 +641,11 @@ class TestAssetsAndDocs(unittest.TestCase):
 
     def test_readmes_cover_the_required_topics(self):
         readme = (REPO / "README.md").read_text()
-        for topic in ("DeepSeek", "Ollama", "OpenAI-compatible", "Install-Cybertron.ps1", "setup token",
+        for topic in ("DeepSeek", "Ollama", "OpenAI-compatible", "Install-Spencetron.ps1", "setup token",
                       "TAKE CONTROL", "IDENTITY.md", "Troubleshooting", "Security", "7717"):
             self.assertIn(topic, readme)
         windows = (WINDOWS / "README.md").read_text()
-        for topic in ("WSL", "Hyper-V", "VMware", "VirtualBox", "Start-Cybertron.ps1", "-Mode ssh"):
+        for topic in ("WSL", "Hyper-V", "VMware", "VirtualBox", "Start-Spencetron.ps1", "-Mode ssh"):
             self.assertIn(topic, windows)
 
 

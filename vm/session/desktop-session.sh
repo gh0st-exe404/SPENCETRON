@@ -1,10 +1,10 @@
 #!/bin/bash
-# Cybertron desktop session for one bot. Runs as bot-<slug> from
-# cybertron-desktop@<slug>.service (which loads /etc/cybertron/bots/<slug>.conf
+# Spencetron desktop session for one bot. Runs as bot-<slug> from
+# spencetron-desktop@<slug>.service (which loads /etc/spencetron/bots/<slug>.conf
 # into the environment and runs `gridctl session-prep` as root first).
 #
 #   1. clean stale X locks/sockets, create the X authority cookie
-#   2. start Xtigervnc on the unix socket /run/cybertron/<slug>/vnc.sock
+#   2. start Xtigervnc on the unix socket /run/spencetron/<slug>/vnc.sock
 #   3. start XFCE inside its own D-Bus session
 #   4. exit non-zero when X or the session dies, so systemd restarts the unit
 #
@@ -17,7 +17,7 @@ set -u
 if [ "${1:-}" = "--inner" ]; then
     # Second stage: we are inside `dbus-run-session`, DBUS_SESSION_BUS_ADDRESS is set.
     slug="${2:?slug}"
-    run_dir="/run/cybertron/${slug}"
+    run_dir="/run/spencetron/${slug}"
     umask 027
     {
         printf 'DISPLAY=%s\n' "$DISPLAY"
@@ -34,7 +34,7 @@ case "$slug" in
     ""|*[!a-z0-9-]*|[!a-z]*) echo "desktop-session: invalid slug" >&2; exit 64 ;;
 esac
 
-conf="/etc/cybertron/bots/${slug}.conf"
+conf="/etc/spencetron/bots/${slug}.conf"
 if [ -z "${DISPLAY_NUM:-}" ] && [ -r "$conf" ]; then
     # root-owned 0644 file with KEY=value lines only
     # shellcheck disable=SC1090
@@ -48,7 +48,7 @@ case "$GEOMETRY" in
     *[!0-9x]*|x*|*x) GEOMETRY=1440x900 ;;
 esac
 
-run_dir="/run/cybertron/${slug}"
+run_dir="/run/spencetron/${slug}"
 vnc_sock="${run_dir}/vnc.sock"
 if [ ! -d "$run_dir" ] || [ ! -w "$run_dir" ]; then
     echo "desktop-session: ${run_dir} missing or not writable (gridctl session-prep did not run?)" >&2
@@ -96,7 +96,7 @@ xauth -q -f "$XAUTHORITY" add "$(hostname)/unix:${DISPLAY_NUM}" . "$cookie"
 #     ss -lxp  | grep vnc.sock      -> the unix socket
 #
 # The viewer connection is the unix socket only; authentication is the socket's
-# file permission (0660, group cybertron through the setgid run dir), hence
+# file permission (0660, group spencetron through the setgid run dir), hence
 # SecurityTypes None.
 #
 # Disabling the TCP listener - alternatives, in order of preference:
@@ -111,16 +111,16 @@ xauth -q -f "$XAUTHORITY" add "$(hostname)/unix:${DISPLAY_NUM}" . "$cookie"
 #      uids on loopback (gridctl firewall-sync) regardless of the above
 # If a) makes Xtigervnc refuse to start on some build, put the replacement
 # flags (for example "-localhost" or "-UseIPv4=0 -UseIPv6=0") into
-# /etc/cybertron/xvnc-tcp-flags (one line); it overrides XVNC_TCP_FLAGS here.
+# /etc/spencetron/xvnc-tcp-flags (one line); it overrides XVNC_TCP_FLAGS here.
 # ---------------------------------------------------------------------------
 XVNC_TCP_FLAGS="-rfbport -1 -localhost"
-if [ -r /etc/cybertron/xvnc-tcp-flags ]; then
-    XVNC_TCP_FLAGS="$(head -n 1 /etc/cybertron/xvnc-tcp-flags | tr -cd 'A-Za-z0-9=_ .-')"
+if [ -r /etc/spencetron/xvnc-tcp-flags ]; then
+    XVNC_TCP_FLAGS="$(head -n 1 /etc/spencetron/xvnc-tcp-flags | tr -cd 'A-Za-z0-9=_ .-')"
 fi
 # shellcheck disable=SC2086
 Xtigervnc ":${DISPLAY_NUM}" \
     -geometry "$GEOMETRY" -depth 24 -dpi 96 \
-    -desktop "CYBERTRON ${slug}" \
+    -desktop "SPENCETRON ${slug}" \
     -auth "$XAUTHORITY" -nolisten tcp \
     -SecurityTypes None \
     -rfbunixpath "$vnc_sock" -rfbunixmode 0660 \
@@ -147,14 +147,14 @@ on_term() {
 trap on_term TERM INT HUP
 
 # A home that was created by NeonGrid (the old name): ~/.neongrid becomes
-# ~/.cybertron before anything is created there. Normally already done by
+# ~/.spencetron before anything is created there. Normally already done by
 # provisioning; this covers homes that were restored or skipped. Fast no-op.
-/opt/cybertron/vm/session/home-migrate.sh || echo "desktop-session: home-migrate reported a problem (continuing)" >&2
+/opt/spencetron/vm/session/home-migrate.sh || echo "desktop-session: home-migrate reported a problem (continuing)" >&2
 
 # Bot state dir (SPEC section 1) and desktop defaults (no-op once applied).
-mkdir -p "${HOME}/.cybertron/inbox" "${HOME}/.cybertron/chrome-profile"
-touch "${HOME}/.cybertron/terminal.log"
-/opt/cybertron/vm/session/bot-defaults.sh || echo "desktop-session: bot-defaults failed (continuing)" >&2
+mkdir -p "${HOME}/.spencetron/inbox" "${HOME}/.spencetron/chrome-profile"
+touch "${HOME}/.spencetron/terminal.log"
+/opt/spencetron/vm/session/bot-defaults.sh || echo "desktop-session: bot-defaults failed (continuing)" >&2
 
 # Wait for the X socket (up to ~20 s), failing fast if X died.
 tries=0

@@ -4,7 +4,7 @@
   "checked": "2026-12-12",
   "source": "https://ollama.com/library/<model> and https://ollama.com/library/<model>/tags (tag exists, download size, context window, 'tools' badge), read on the date in 'checked'",
   "how_to_update": "Before changing a tag: open its library page, confirm the 'tools' badge and copy the size and context window from the tags page. Then update 'checked'. tests/test_mac_local_llm.py checks the invariants of this file (the same ones as for windows/local-llm-models.json).",
-  "memory_model": "est_memory_gb = download size (the weights) + the attention cache (f16) for context_tokens + 1.0 GB for the GPU runtime and Ollama's compute graph (both about 0.5 GB at these sizes). The cache is computed from the published architecture where it is known (qwen3, llama3.x, gpt-oss, mistral-small3.2; tests/test_windows_local_llm.py repeats the calculation) and with a pessimistic rule of thumb (0.3 to 0.4 GB per 1000 tokens) where it is not (gemma4, qwen3.8). It is an estimate: 'cybertron local-llm' shows 'ollama ps' after the test, which says how much really was loaded.",
+  "memory_model": "est_memory_gb = download size (the weights) + the attention cache (f16) for context_tokens + 1.0 GB for the GPU runtime and Ollama's compute graph (both about 0.5 GB at these sizes). The cache is computed from the published architecture where it is known (qwen3, llama3.x, gpt-oss, mistral-small3.2; tests/test_windows_local_llm.py repeats the calculation) and with a pessimistic rule of thumb (0.3 to 0.4 GB per 1000 tokens) where it is not (gemma4, qwen3.8). It is an estimate: 'spencetron local-llm' shows 'ollama ps' after the test, which says how much really was loaded.",
   "budget": {
     "macos_reserve_gb": 6,
     "max_fraction": 0.7,
@@ -12,7 +12,7 @@
   },
   "floor": {
     "min_usable_gpu_gb": 7,
-    "message": "With less than about 8 GB of memory to spare for a model, a local model is too slow or too unreliable for agent work: Cybertron bots make many tool calls in a row, and small models lose the thread, call tools with broken arguments or stop half way. Use a cloud provider (DeepSeek, Claude, OpenAI) or your company's LLM gateway for real work (Settings > LLM Providers). You can still set a small local model up to try it."
+    "message": "With less than about 8 GB of memory to spare for a model, a local model is too slow or too unreliable for agent work: Spencetron bots make many tool calls in a row, and small models lose the thread, call tools with broken arguments or stop half way. Use a cloud provider (DeepSeek, Claude, OpenAI) or your company's LLM gateway for real work (Settings > LLM Providers). You can still set a small local model up to try it."
   },
   "ollama": {
     "brew_cask": "ollama",
@@ -148,7 +148,7 @@
           "est_memory_gb": 14.6,
           "tools": true,
           "vision": true,
-          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page, not of experience with Cybertron; the memory figure is a cautious guess."
+          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page, not of experience with Spencetron; the memory figure is a cautious guess."
         },
         {
           "tag": "qwen3:8b",
@@ -238,7 +238,7 @@
           "est_memory_gb": 28.8,
           "tools": true,
           "vision": true,
-          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Cybertron; the memory figure is a cautious guess."
+          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Spencetron; the memory figure is a cautious guess."
         },
         {
           "tag": "gpt-oss:20b",
@@ -283,7 +283,7 @@
           "est_memory_gb": 32.6,
           "tools": true,
           "vision": true,
-          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Cybertron; the memory figure is a cautious guess."
+          "note": "Sees screenshots (vision). A 2026 release: listed on the strength of its library page (tools and vision badges), not of experience with Spencetron; the memory figure is a cautious guess."
         },
         {
           "tag": "qwen3:32b",

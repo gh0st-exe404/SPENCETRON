@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_foundation_support import Harness  # noqa: E402
 
-from cybertron.db import Database  # noqa: E402
+from spencetron.db import Database  # noqa: E402
 
 # The bots table as builds before the position column created it.
 OLD_BOTS = (

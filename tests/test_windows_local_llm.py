@@ -1,6 +1,6 @@
 """The guided local-LLM set-up for Windows (windows/Setup-LocalLLM.ps1).
 
-The PowerShell logic itself is covered by windows/tests/Test-CybertronScripts.ps1 (run on
+The PowerShell logic itself is covered by windows/tests/Test-SpencetronScripts.ps1 (run on
 Windows); here: the model table (windows/local-llm-models.json) and static guarantees about the
 scripts that hold on every platform.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 WINDOWS = REPO / "windows"
 TABLE = WINDOWS / "local-llm-models.json"
-HOST_NAME = "windows-host.cybertron.internal"
+HOST_NAME = "windows-host.spencetron.internal"
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*:[a-z0-9][A-Za-z0-9._-]*$")
 OVERHEAD_GB = 1.0
 # f16 K+V bytes per token = 2 * layers * kv_heads * head_dim * 2 (published configs; gpt-oss counted
@@ -214,7 +214,7 @@ class TestSetupScriptStatic(unittest.TestCase):
                        "Replace([string][char]0, '')", "exit $exitCode"):
             self.assertIn(needle, self.text, needle)
         # same helpers as the installer, so the two read alike
-        installer = read("Install-Cybertron.ps1")
+        installer = read("Install-Spencetron.ps1")
         for name in ("Test-IsAdmin", "Invoke-Captured", "Format-Argument", "Invoke-Streamed", "Get-Field"):
             self.assertIn("function " + name, self.text)
             self.assertIn("function " + name, installer)
@@ -404,7 +404,7 @@ class TestSetupScriptStatic(unittest.TestCase):
         self.assertIn("$LlmHostName = '%s'" % HOST_NAME, self.text)
         self.assertTrue(HOST_NAME.endswith(".internal"))        # Ollama accepts such names on a loopback bind
         setter = function_body(self.text, "Set-DistroHostName")
-        launcher = read("Start-Cybertron.ps1")
+        launcher = read("Start-Spencetron.ps1")
         update = function_body(launcher, "Update-LocalLlmHost")
         for body in (setter, update):
             self.assertIn("('/[[:space:]]' + $escaped + '$/d'), '/etc/hosts'", body)
@@ -422,7 +422,7 @@ class TestSetupScriptStatic(unittest.TestCase):
             self.assertNotIn(word, mirrored)        # mirrored mode changes nothing on the PC
 
     def test_provider_registration(self):
-        self.assertIn("@{ 'X-Cybertron' = '1' }", function_body(self.text, "Invoke-GridApi"))
+        self.assertIn("@{ 'X-Spencetron' = '1' }", function_body(self.text, "Invoke-GridApi"))
         register = function_body(self.text, "Register-Provider")
         self.assertLess(register.index("Find-OwnProvider"), register.index("'POST' '/api/providers'"))
         self.assertLess(register.index("'PUT' ('/api/providers/' + $id)"), register.index("'POST' '/api/providers'"))
@@ -475,7 +475,7 @@ class TestSetupScriptStatic(unittest.TestCase):
 
 class TestInstallerAndLauncherHooks(unittest.TestCase):
     def test_installer_hook_is_opt_in(self):
-        text = read("Install-Cybertron.ps1")
+        text = read("Install-Spencetron.ps1")
         self.assertIn("[switch]$LocalLLM,", text)
         self.assertEqual(text.count("Invoke-LocalLlmGuide"), 2)             # the function and its one caller
         main = function_body(text, "Invoke-Main")
@@ -491,7 +491,7 @@ class TestInstallerAndLauncherHooks(unittest.TestCase):
             self.assertNotIn(word, text)
 
     def test_launcher_refreshes_the_name_and_never_fails_on_it(self):
-        text = read("Start-Cybertron.ps1")
+        text = read("Start-Spencetron.ps1")
         self.assertIn("$LocalLlmStatePath = Join-Path $AppDir 'local-llm.json'", text)
         self.assertIn("$StatePath = Join-Path $AppDir 'local-llm.json'", read("Setup-LocalLLM.ps1"))
         self.assertIn("try { $llmAdvice = [string](Update-LocalLlmHost $config) } catch { $llmAdvice = '' }", text)
@@ -510,7 +510,7 @@ class TestInstallerAndLauncherHooks(unittest.TestCase):
         self.assertLess(main.index("Update-LocalLlmHost $config"), main.index("Open-GridWindow $url"))
 
     def test_powershell_self_test_covers_the_guide(self):
-        text = read("tests/Test-CybertronScripts.ps1")
+        text = read("tests/Test-SpencetronScripts.ps1")
         for needle in ("'Setup-LocalLLM.ps1')) {", ". (Join-Path $windowsDir 'Setup-LocalLLM.ps1')", "Select-ModelTier",
                        "Get-ComplementRanges", "ConvertFrom-OllamaHost", "Find-OwnProvider", "Get-LocalLlmAdvice",
                        "Get-BlockRemoteAddresses", "Get-BlockLocalAddresses", "Get-FirewallEnforcementProblem",
@@ -523,8 +523,8 @@ class TestInstallerAndLauncherHooks(unittest.TestCase):
         for doc in (readme, windows):
             for needle in ("Setup-LocalLLM.ps1", "-DryRun", "-Remove", HOST_NAME, "OLLAMA_HOST"):
                 self.assertIn(needle, doc, needle)
-        for needle in ("local-llm-models.json", "-LocalLLM", "Cybertron-LocalLLM-Allow-WSL", "Cybertron-LocalLLM-Block-Others",
-                       "Cybertron-LocalLLM-Block-OtherAddresses", "IPv6", "Public networks",
+        for needle in ("local-llm-models.json", "-LocalLLM", "Spencetron-LocalLLM-Allow-WSL", "Spencetron-LocalLLM-Block-Others",
+                       "Spencetron-LocalLLM-Block-OtherAddresses", "IPv6", "Public networks",
                        "mirrored", "NAT", "local-llm.json", "ollama rm", "-Mode ssh", "-NoElevate", "-Model"):
             self.assertIn(needle, windows, needle)
 

@@ -1,4 +1,4 @@
-"""The web client without a login (CYBERTRON_AUTH=none, the default) - web/js/api.js behaviour
+"""The web client without a login (SPENCETRON_AUTH=none, the default) - web/js/api.js behaviour
 under Node plus static checks of the pages that used to deal with the login.
 
 Behaviour part: runs the real ES module with a fake fetch, a fake localStorage that counts every
@@ -44,13 +44,13 @@ URL.createObjectURL = (blob) => `blob:test/${blob.size}`;
 
 const results = {};
 const check = (name, cond, detail = '') => { results[name] = cond ? true : `FAILED ${detail}`; };
-const KEY = 'X-Cybertron-Key';
+const KEY = 'X-Spencetron-Key';
 
 // ============ no login ===========================================================================
 {
   const api = await load('api.js', 'none');
   // a key left behind by an earlier password install must never be read or sent
-  store.set('cybertron.session-key', JSON.stringify('OLD-KEY'));
+  store.set('spencetron.session-key', JSON.stringify('OLD-KEY'));
   storageTouched = 0;
   respond = (call) => (call.url === '/api/auth' ? json({ setup_required: false, authenticated: true, auth: 'none' }) : json({ ok: true }));
 
@@ -63,7 +63,7 @@ const KEY = 'X-Cybertron-Key';
   await api.api.get('/api/state');
   await api.api.post('/api/kill', { on: true });
   check('no_key_header_on_any_request', calls.every((c) => !(KEY in c.headers)));
-  check('csrf_header_still_sent', calls.at(-1).headers['X-Cybertron'] === '1' && !('X-Cybertron' in calls.at(-2).headers));
+  check('csrf_header_still_sent', calls.at(-1).headers['X-Spencetron'] === '1' && !('X-Spencetron' in calls.at(-2).headers));
   check('session_key_is_null', api.sessionKey() === null && Object.keys(api.authHeaders()).length === 0);
 
   const before = calls.length;
@@ -71,7 +71,7 @@ const KEY = 'X-Cybertron-Key';
 
   check('set_key_is_a_noop', api.setSessionKey('NEW-KEY') === true && api.sessionKey() === null);
   api.clearSessionKey();
-  check('old_key_left_alone', store.get('cybertron.session-key') === JSON.stringify('OLD-KEY'));
+  check('old_key_left_alone', store.get('spencetron.session-key') === JSON.stringify('OLD-KEY'));
 
   respond = () => new Response(new Blob([new Uint8Array(4)], { type: 'image/png' }), { status: 200 });
   await api.imageUrl('/api/bots/3/screenshot');

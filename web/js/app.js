@@ -1,4 +1,4 @@
-// CYBERTRON single-page app: boot, topbar, routing, live state.
+// SPENCETRON single-page app: boot, topbar, routing, live state.
 //
 // Routes (location.hash):  #/grid   |   #/bot/<id>/<tab>   |   #/  (last or first program)
 
@@ -16,7 +16,7 @@ import { modelOf } from './provider-presets.js';
 import { initComputerPane } from './desktop.js';
 import { initApprovalsIndicator } from './approvals.js';
 
-const KEY_LAST = 'cybertron.last';
+const KEY_LAST = 'spencetron.last';
 
 const app = $('#app');
 const centre = $('#centre');

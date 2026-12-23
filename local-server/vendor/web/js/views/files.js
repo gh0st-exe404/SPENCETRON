@@ -1,4 +1,4 @@
-// Files tab: browse the program's home, download, upload to ~/.cybertron/inbox (SPEC §5).
+// Files tab: browse the program's home, download, upload to ~/.spencetron/inbox (SPEC §5).
 
 import { api, withQuery, upload, errorText, sessionKey, download } from '../api.js';
 import { add, h, button, icon, clear, replace, bytes, relTime, fullTime, dropZone } from '../dom.js';
@@ -31,7 +31,7 @@ export function mountFiles(container, botId) {
   const picker = h('input', { type: 'file', multiple: true, hidden: true });
   const uploadBtn = button('Upload', { icon: 'upload', onClick: () => picker.click() });
   const refreshBtn = button('Refresh', { icon: 'restart', iconOnly: true, cls: 'ghost', onClick: () => load() });
-  const inboxBtn = button('Inbox', { icon: 'download', cls: 'ghost', title: 'Open ~/.cybertron/inbox, where uploads land', onClick: () => openInbox() });
+  const inboxBtn = button('Inbox', { icon: 'download', cls: 'ghost', title: 'Open ~/.spencetron/inbox, where uploads land', onClick: () => openInbox() });
   const body = h('div', { class: 'files-body' });
   const uploads = h('div', { class: 'uploads', hidden: true });
   const dropHint = h('div', { class: 'drop-veil' }, icon('upload', 'big'), h('p', { text: 'Drop to upload to the program\'s inbox' }));
@@ -149,7 +149,7 @@ export function mountFiles(container, botId) {
 
   function openInbox(known = null) {
     if (known) navigate(known);
-    else if (home) navigate(joinPath(home, '.cybertron/inbox'));
+    else if (home) navigate(joinPath(home, '.spencetron/inbox'));
     else toast('The home folder is not loaded yet.', { kind: 'info' });
   }
 
@@ -183,7 +183,7 @@ export function mountFiles(container, botId) {
       }
       ui.state.textContent = 'Uploading';
       try {
-        // A bare file name lands in the default directory, ~/.cybertron/inbox.
+        // A bare file name lands in the default directory, ~/.spencetron/inbox.
         const res = await upload(withQuery(`/api/bots/${id}/file`, { path: file.name }), file, {
           signal: ui.abort.signal,
           onProgress: (ratio) => {
@@ -202,7 +202,7 @@ export function mountFiles(container, botId) {
       ui.cancel.remove();
     }
     if (done) {
-      toast(`${done} file${done === 1 ? '' : 's'} uploaded to the program's inbox (~/.cybertron/inbox).`, {
+      toast(`${done} file${done === 1 ? '' : 's'} uploaded to the program's inbox (~/.spencetron/inbox).`, {
         kind: 'ok',
         action: { label: 'Open inbox', onClick: () => openInbox(lastDir) },
       });

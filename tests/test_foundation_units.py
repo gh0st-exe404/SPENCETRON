@@ -15,12 +15,12 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_foundation_support  # noqa: F401,E402  (sets sys.path)
 
-from cybertron import auth, brain, serialize  # noqa: E402
-from cybertron.botd_client import BotdClient, image_mime, make_png  # noqa: E402
-from cybertron.bots import BotDict, slugify  # noqa: E402
-from cybertron.db import Database  # noqa: E402
-from cybertron.events import MAX_QUEUE, EventBus  # noqa: E402
-from cybertron.gridctl import Gridctl, GridctlError, _RealBackend  # noqa: E402
+from spencetron import auth, brain, serialize  # noqa: E402
+from spencetron.botd_client import BotdClient, image_mime, make_png  # noqa: E402
+from spencetron.bots import BotDict, slugify  # noqa: E402
+from spencetron.db import Database  # noqa: E402
+from spencetron.events import MAX_QUEUE, EventBus  # noqa: E402
+from spencetron.gridctl import Gridctl, GridctlError, _RealBackend  # noqa: E402
 
 
 class DatabaseTests(unittest.TestCase):
@@ -383,7 +383,7 @@ class FakeBotdTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listing["path"], "/home/bot-scout")
         self.assertIn({"name": "notes", "type": "dir", "size": 0, "mtime": 0}, listing["entries"])
         await botd.write_file("scout", "upload.bin", b"\x00\x01")
-        async with botd.open_file("scout", "/home/bot-scout/.cybertron/inbox/upload.bin") as f:
+        async with botd.open_file("scout", "/home/bot-scout/.spencetron/inbox/upload.bin") as f:
             data = b"".join([c async for c in f.chunks()])
         self.assertEqual((data, f.size, f.name), (b"\x00\x01", 2, "upload.bin"))
 

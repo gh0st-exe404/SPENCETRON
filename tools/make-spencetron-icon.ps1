@@ -1,7 +1,7 @@
 # Generates the SPENCETRON app icon (Interspence Solutions logo palette: orange #EE9E20,
 # arcs in light warm gray #D0D3D7 on a charcoal #16181B tile with a faint #58595B grid).
-# Writes a multi-size .ico (16..256) to CybertronDesktop\app.ico.
-param([string]$Out = (Join-Path (Split-Path $PSScriptRoot -Parent) 'CybertronDesktop\app.ico'))
+# Writes a multi-size .ico (16..256) to SpencetronDesktop\app.ico.
+param([string]$Out = (Join-Path (Split-Path $PSScriptRoot -Parent) 'SpencetronDesktop\app.ico'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 

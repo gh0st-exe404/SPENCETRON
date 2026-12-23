@@ -11,8 +11,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_support as S  # noqa: E402
 
-from cybertron import llm  # noqa: E402
-from cybertron.llm import LLMClient, LLMError, SSEParser, ThinkSplitter, ToolCallAssembler  # noqa: E402
+from spencetron import llm  # noqa: E402
+from spencetron.llm import LLMClient, LLMError, SSEParser, ThinkSplitter, ToolCallAssembler  # noqa: E402
 
 
 def provider(base_url, **over):

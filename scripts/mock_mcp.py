@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mock_mcp — a dependency-free mock MCP server for CYBERTRON tests and manual VM testing.
+"""mock_mcp — a dependency-free mock MCP server for SPENCETRON tests and manual VM testing.
 
     python3 scripts/mock_mcp.py --stdio
     python3 scripts/mock_mcp.py --http --port 8765 [--host 127.0.0.1] [--sse]

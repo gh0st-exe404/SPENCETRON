@@ -63,7 +63,7 @@ check('moved_same_place_is_null', movedOrder(2, 1) === null && movedOrder(9, 0) 
   await tick();
   const req = waiting[0];
   check('put_to_order_route', req && req.url === '/api/bots/order' && req.init.method === 'PUT');
-  check('csrf_header_sent', req && req.init.headers['X-Cybertron'] === '1');
+  check('csrf_header_sent', req && req.init.headers['X-Spencetron'] === '1');
   check('body_is_order', req && JSON.parse(req.init.body).order.join() === '3,1,2');
   // A live update (old position) while the save runs must not move the row back.
   store.applyEvent('bot.updated', { bot: bot(3, 3, { status: 'working' }) });

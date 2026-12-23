@@ -11,7 +11,7 @@
 #   --bots         also restart every bot desktop (kills their browsers). The
 #                  tool daemons are restarted on every provisioning anyway;
 #                  desktops need this only when their systemd units changed.
-#   --no-provision only copy the code to ~/cybertron-src on the VM
+#   --no-provision only copy the code to ~/spencetron-src on the VM
 #   -p PORT        ssh port (default 22)
 #
 # Examples
@@ -52,7 +52,7 @@ esac
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 [ -f "$repo/vm/provision.sh" ] || { echo "cannot find vm/provision.sh under $repo" >&2; exit 1; }
 
-remote_dir="cybertron-src"
+remote_dir="spencetron-src"
 ssh_opts=(-p "$ssh_port" -o ConnectTimeout=10)
 excludes=(.git .venv .pytest_cache node_modules __pycache__ .DS_Store)
 
@@ -79,8 +79,8 @@ fi
 
 args=""
 if [ "$full" -eq 0 ]; then
-    # /etc/cybertron/browser exists once a full provisioning has completed
-    if ssh "${ssh_opts[@]}" "$target" 'test -s /etc/cybertron/browser && command -v Xtigervnc >/dev/null 2>&1'; then
+    # /etc/spencetron/browser exists once a full provisioning has completed
+    if ssh "${ssh_opts[@]}" "$target" 'test -s /etc/spencetron/browser && command -v Xtigervnc >/dev/null 2>&1'; then
         args="--skip-packages"
     else
         echo "   first run on this VM: doing the full provisioning"
@@ -103,6 +103,6 @@ echo ">> provisioning: sudo bash ~/$remote_dir/vm/provision.sh $args"
 ssh -t "${ssh_opts[@]}" "$target" "sudo bash ~/$remote_dir/vm/provision.sh --allow-from-default \"\${SSH_CLIENT%% *}\" $args"
 
 echo ">> service state"
-ssh "${ssh_opts[@]}" "$target" 'systemctl is-active cybertron.service cybertron-firewall.service || true'
+ssh "${ssh_opts[@]}" "$target" 'systemctl is-active spencetron.service spencetron-firewall.service || true'
 host="${target#*@}"
 echo ">> done: http://${host}:7717/"

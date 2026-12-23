@@ -1,4 +1,4 @@
-// Login and first-run setup (SPEC §4.1), for grids that run with CYBERTRON_AUTH=password. Served
+// Login and first-run setup (SPEC §4.1), for grids that run with SPENCETRON_AUTH=password. Served
 // for "/" while unauthenticated. A grid without a login (the default) never serves this page
 // for "/"; opened by hand it goes straight to the app.
 
@@ -16,7 +16,7 @@ const loginError = $('#login-error');
 const setupError = $('#setup-error');
 const retryBtn = $('#login-retry');
 
-const NO_STORAGE = 'This browser blocks site storage for this page, which Cybertron needs to keep you signed in. '
+const NO_STORAGE = 'This browser blocks site storage for this page, which Spencetron needs to keep you signed in. '
   + 'Allow storage (leave private mode or relax the tracking protection for this address) and sign in again.';
 
 /** Keep the session key from a login/setup reply. Throws if it cannot survive the page change. */
